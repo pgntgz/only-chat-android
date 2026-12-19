@@ -6,10 +6,10 @@
 
 ## 0. 上下文压缩快速交接卡片 (Handoff Checkpoint)
 
-* **当前版本**：`v0.3.0` (`versionCode = 3`)，Git Tag `v0.3.0`
+* **当前版本**：`v0.4.0` (`versionCode = 4`)，Git Tag `v0.4.0`
 * **稳定 APK 输出目录**：`releases/`（已列入 `.gitignore`）
-  * **Release（自用测流畅度推荐）**：`releases/OnlyChat-v0.3.0-release.apk`（`3.7 MB`，启用 R8 混淆压缩与 Baseline Profile，包名 `dev.onlychat.app`，使用 debug key 签名便于自用）
-  * **Debug**：`releases/OnlyChat-v0.3.0-debug.apk`（`32 MB`，包名 `dev.onlychat.app.debug`，可与 Release 并存但数据互相独立）
+  * **Release（推荐日常使用）**：`releases/OnlyChat-v0.4.0-release.apk`（`3.7 MB`，启用 R8 混淆压缩与 Baseline Profile，包名 `dev.onlychat.app`，debug key 签名便于自用）
+  * **Debug**：`releases/OnlyChat-v0.4.0-debug.apk`（`32 MB`，包名 `dev.onlychat.app.debug`，可与 Release 并存但数据互相独立）
 * **后续版本发布规范**：每次可测里程碑递增 `app/build.gradle.kts` 中的 `versionCode` / `versionName`，执行 `exportDebugApk` 与 `exportReleaseApk` 导出到 `releases/`，更新本 `DEVLOG.md` 并提交 Git Commit + Tag。
 * **工具链**：AGP `8.10.1`、`compileSdk = 36`（已安装 `platforms;android-36`）、`minSdk = 29`、`targetSdk = 35`、Compose BOM `2025.10.00`、`material3 = 1.4.0`、`profileinstaller = 1.4.1`。
 * **本机已验证构建命令**（Gradle 需要本机 native 库/Maven 访问，需 `BypassSandbox: true`）：
@@ -22,7 +22,7 @@
   3. **UI 规范**：严格遵循 Material Design 3（参考 sing-box for Android 的清爽风格）+ 统一 Material Symbols Rounded 矢量图标；参数面板必须用直白中文解释每个参数的含义并标注实际线上传输名（如 `便宜优先 (:floor)`），绝不阉割 API 能力。
   4. **拒绝臃肿**：不做本地 Agent、不做 MCP、不做终端沙盒。
 * **代码模块地图 (`app/src/main/java/dev/onlychat/app/`)**：
-  * `data/model/`：`ApiPolicy.kt`（三大服务商策略 + 四层合并 + `extra_body` 深度合并）、`MessageModels.kt`（`MessagePart` + `metadataJson`、`ModelSnapshot`、`MessageUsage`、`WireTrace`）、`PromptAssembler.kt`（角色核心提示词 + 模块组合与会话覆写解析）
+  * `data/model/`：`ApiPolicy.kt`（2026 三大服务商策略 + `autoMinThinking` + 四层合并）、`ThinkingCapabilityRegistry.kt`（热门模型最低思考能力表）、`MessageModels.kt`、`PromptAssembler.kt`
   * `data/db/`：`Entities.kt`、`Daos.kt`、`OnlyChatDatabase.kt`（Room v2 + `MIGRATION_1_2` + `PromptModuleEntity` + `AssistantEntity` + 多版本节点 `MessageNode`/`MessageVariant` + `MessageVariantFtsEntity` FTS4）
   * `data/importer/`：`ImportModels.kt`、`StreamingJsonReader.kt`（零依赖流式 JSON 读取器）、`CherryStudioImporter.kt`（`.zip`/`.json` 流式导入 + 临时 SQLite 块索引）、`RikkaHubImporter.kt`（`.zip`/`.db` 只读游标分页导入 + 全变体与元数据保真）
   * `data/prefs/`：`UiPrefs.kt`（主题模式、动态取色、纯黑背景、触感反馈偏好）
@@ -221,3 +221,20 @@
      * 新增合成数据单元测试：`PromptAssemblerTest`、`CherryStudioImporterTest`、`RikkaHubImporterTest`。
      * 执行 `testDebugUnitTest assembleDebug assembleRelease exportDebugApk exportReleaseApk --no-daemon`，全部通过（`BUILD SUCCESSFUL in 1m 33s`），导出 `releases/OnlyChat-v0.3.0-debug.apk`（`32 MB`）与 `releases/OnlyChat-v0.3.0-release.apk`（`3.7 MB`）。
 * **下一步**：用户在真机使用 `v0.3.0` Release 包实际导入两份历史备份并开始日常自用；根据真实体验继续打磨细节、导入性能或 FTS 中文分词检索。
+
+### 2026-12-19 — Session #7：v0.4.0 角色优先抽屉、服务商还原、远程模型筛选、2026 API/自动最低思考、厂商 Logo 与底部快捷栏
+* **完成内容**：
+  1. **角色优先抽屉交互**：重构 `ConversationDrawer.kt` 与 `ChatViewModel.kt`，去掉默认「全部」列表；一级列表**仅显示当前角色下的对话**，顶部显示角色名与编辑按钮，底部放置横向角色切换栏与「管理」入口，切到其他角色即自动切换到该角色最近对话。
+  2. **备份还原同时还原服务商与模型**：新增 `ProviderRestoreHelper.kt` 与 `RestorableProvider`/`RestorableModel`，支持从 Cherry Studio（双层 JSON `persist:cherry-studio.llm`）与 RikkaHub（`settings.json.providers`）提取已填 Key 或已启用的服务商、API Key 与模型列表，自动合并进内置模板或按 `baseUrl` 去重；`ImportScreen` 增加预扫描「可还原服务商」统计与默认开启的开关。
+  3. **修复旧对话时间归类错误**：新增 `normalizeEpochMillis`（自动将秒级时间戳转毫秒）；两家导入器无元数据时优先取实际消息 `min/max` 时间戳，仍无则存 `0L`（绝不回退 `System.currentTimeMillis()`）；抽屉 `bucketFor` 将 `updatedAt <= 0L` 归入「更早」。
+  4. **远程模型筛选弹窗**：`ProviderDetailScreen.kt` 拉取远程 `/models` 后改为弹出 `FetchedModelsPickerSheet`（支持实时搜索、品牌 Logo、Checkbox 多选、已添加徽标、全选当前/清空、确认添加已选），不再一口气塞入 150 个模型。
+  5. **2026 默认模型与最新 API 策略**：
+     * 预置模型更新为 2026 阵容：OpenRouter（`claude-opus-5.5`、`claude-fable-5-2`、`gpt-6.3-astra`、`gemini-3.6-flash`、`deepseek-v4.1-flash-1214`）、NanoGPT（`deepseek-v4.1-flash-1214`、`claude-opus-5.5`、`gpt-6.3-astra`）、Google AI Studio（`gemini-3.6-flash`、`gemini-3.1-pro-preview`、`gemini-4-carbon`、`gemini-4-neon`）。
+     * OpenRouter `reasoning.effort` 补全 `none / minimal / low / medium / high / xhigh / max`；NanoGPT `reasoningEffort` 补全 `none / low / medium / high / xhigh / max`，并新增 **`X-Provider` 与路由后缀冲突防呆**（填写 `X-Provider` 时自动省略 `:floor/:fast/...`）。
+     * 新增 **`ThinkingCapabilityRegistry.kt`** 与 `ApiPolicy.autoMinThinking`，实现一键「自动选择最低思考」：能关的发 `none` / `budget=0`，不能关的（如 Gemini 2.5 Pro / 3.1 Pro / 4 代 / o1-o4 / R1）自动发支持的最低值（`low` / `minimal` / `budget=128`）。
+  6. **厂商矢量 Logo (`BrandBadge`)**：新增 9 个简洁单色矢量品牌图标（Google/Gemini、Anthropic/Claude、OpenAI、DeepSeek、OpenRouter、NanoGPT、Meta、Qwen、xAI），接入顶栏模型胶囊、`ModelPickerSheet`、`SettingsScreen`、`EmptyChatState` 与 `AssistantHeaderView`。
+  7. **输入框底部紧凑快捷栏**：重构 `Composer.kt`，在文本输入框卡片内正下方放置单行紧凑快捷胶囊（`思考/最低思考/高思考`、`联网`、`路由 :floor/:nitro`、`提示词`、`策略`），不再把高频开关藏进二级菜单。
+* **验证结果**：
+  * 新增 `ThinkingCapabilityRegistryTest`，更新 `RequestBuilderTest`（`X-Provider` 冲突防呆与 `autoMinThinking`）与 `RikkaHubImporterTest`（服务商过滤还原）。
+  * 执行 `testDebugUnitTest assembleDebug assembleRelease exportDebugApk exportReleaseApk --no-daemon` 全部通过（`BUILD SUCCESSFUL in 1m 27s`）。
+* **下一步**：请用户安装 `releases/OnlyChat-v0.4.0-release.apk`（建议清空旧导入数据或覆盖后重新导入一次备份以还原服务商与修正旧对话时间戳），继续反馈真实日常使用体验。

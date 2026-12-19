@@ -110,9 +110,53 @@ class RequestBuilderTest {
 
         assertEquals("https://api.nano-gpt.com/api/v1legacy/chat/completions", built.url)
         assertEquals("deepinfra", built.headers["X-Provider"])
-        assertEquals("deepseek-chat:floor:thinking:reasoning-effort/high:online", built.effectiveModelId)
+        // NanoGPT forbids combining routing suffixes (:floor) with X-Provider
+        assertEquals("deepseek-chat:thinking:reasoning-effort/high:online", built.effectiveModelId)
         val body = json.parseToJsonElement(built.bodyJson).jsonObject
         assertEquals("high", body["reasoning"]!!.jsonObject["effort"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun autoMinThinking_appliesLowestSafeParamPerProvider() {
+        val autoPolicy = ApiPolicy(autoMinThinking = true)
+
+        val orReq = RequestBuilder.buildRequest(
+            providerType = ProviderType.OPENROUTER,
+            baseUrl = "https://openrouter.ai/api/v1",
+            apiKey = "sk-or-test",
+            baseModelId = "anthropic/claude-opus-5.5",
+            systemPrompt = "",
+            turns = sampleTurns,
+            policy = autoPolicy
+        )
+        val orBody = json.parseToJsonElement(orReq.bodyJson).jsonObject
+        assertEquals("none", orBody["reasoning"]!!.jsonObject["effort"]!!.jsonPrimitive.content)
+
+        val gemReq = RequestBuilder.buildRequest(
+            providerType = ProviderType.GOOGLE_AI_STUDIO,
+            baseUrl = "https://generativelanguage.googleapis.com",
+            apiKey = "AIzaTest",
+            baseModelId = "gemini-4-carbon",
+            systemPrompt = "",
+            turns = sampleTurns,
+            policy = autoPolicy
+        )
+        val gemBody = json.parseToJsonElement(gemReq.bodyJson).jsonObject
+        assertEquals(
+            "low",
+            gemBody["generationConfig"]!!.jsonObject["thinkingConfig"]!!.jsonObject["thinkingLevel"]!!.jsonPrimitive.content
+        )
+
+        val nanoReq = RequestBuilder.buildRequest(
+            providerType = ProviderType.NANOGPT,
+            baseUrl = "https://api.nano-gpt.com/api/v1",
+            apiKey = "sk-nano",
+            baseModelId = "deepseek/deepseek-v4.1-flash-1214",
+            systemPrompt = "",
+            turns = sampleTurns,
+            policy = autoPolicy
+        )
+        assertEquals("deepseek/deepseek-v4.1-flash-1214:reasoning-effort/none", nanoReq.effectiveModelId)
     }
 
     @Test
