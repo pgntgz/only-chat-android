@@ -1,25 +1,25 @@
 package dev.onlychat.app.ui.chat
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,7 +27,6 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
@@ -44,24 +43,21 @@ import dev.onlychat.app.ui.common.rememberHaptics
 import dev.onlychat.app.ui.theme.Motion
 import dev.onlychat.app.ui.theme.pressScale
 
-private fun policyChipIconRes(label: String): Int? {
-    val l = label.lowercase()
-    return when {
-        l.contains("floor") || l.contains("便宜") || l.contains("price") -> R.drawable.ic_savings
-        l.contains("nitro") || l.contains("fast") || l.contains("快") || l.contains("speed") || l.contains("latency") -> R.drawable.ic_bolt
-        l.contains("web") || l.contains("online") || l.contains("联网") || l.contains("搜索") -> R.drawable.ic_public
-        l.contains("think") || l.contains("reason") || l.contains("思考") -> R.drawable.ic_psychology
-        l.contains("json") || l.contains("extra") -> R.drawable.ic_data_object
-        else -> null
-    }
-}
-
 @Composable
 fun ChatComposer(
     inputText: String,
     onInputChange: (String) -> Unit,
     isStreaming: Boolean,
-    policyChips: List<String>,
+    thinkingLabel: String,
+    thinkingActive: Boolean,
+    onCycleThinking: () -> Unit,
+    webSearchActive: Boolean,
+    onToggleWebSearch: () -> Unit,
+    routingLabel: String?,
+    routingActive: Boolean,
+    onCycleRouting: (() -> Unit)?,
+    hasSystemPromptOverride: Boolean,
+    onOpenSystemPrompt: () -> Unit,
     onOpenPolicy: () -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
@@ -75,60 +71,19 @@ fun ChatComposer(
         modifier = modifier.fillMaxWidth()
     ) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(26.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .imePadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                AnimatedVisibility(
-                    visible = policyChips.isNotEmpty(),
-                    enter = expandVertically(Motion.spatialDefault()) + fadeIn(Motion.effectsDefault()),
-                    exit = shrinkVertically(Motion.spatialDefault()) + fadeOut(Motion.effectsFast())
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(start = 12.dp, end = 12.dp, top = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        policyChips.forEach { chipText ->
-                            val iconRes = policyChipIconRes(chipText)
-                            SuggestionChip(
-                                onClick = {
-                                    haptics.tick()
-                                    onOpenPolicy()
-                                },
-                                icon = iconRes?.let { res ->
-                                    {
-                                        Icon(
-                                            painter = painterResource(res),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                },
-                                label = {
-                                    Text(
-                                        text = chipText,
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                },
-                                modifier = Modifier.height(28.dp)
-                            )
-                        }
-                    }
-                }
-
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 6.dp),
+                        .padding(start = 6.dp, end = 6.dp, top = 2.dp),
                     verticalAlignment = Alignment.Bottom
                 ) {
                     TextField(
@@ -154,7 +109,7 @@ fun ChatComposer(
                                 (scaleOut(Motion.expressiveFast()) + fadeOut(Motion.effectsFast()))
                         },
                         label = "sendStopToggle",
-                        modifier = Modifier.padding(end = 2.dp, bottom = 2.dp)
+                        modifier = Modifier.padding(end = 2.dp, bottom = 4.dp)
                     ) { streaming ->
                         if (streaming) {
                             FilledIconButton(
@@ -168,13 +123,13 @@ fun ChatComposer(
                                     contentColor = MaterialTheme.colorScheme.onErrorContainer
                                 ),
                                 modifier = Modifier
-                                    .size(48.dp)
+                                    .size(44.dp)
                                     .pressScale(sendInteraction)
                             ) {
                                 Icon(
                                     painter = painterResource(R.drawable.ic_stop_filled),
                                     contentDescription = "停止生成",
-                                    modifier = Modifier.size(24.dp)
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                         } else {
@@ -193,19 +148,126 @@ fun ChatComposer(
                                 ),
                                 interactionSource = sendInteraction,
                                 modifier = Modifier
-                                    .size(48.dp)
+                                    .size(44.dp)
                                     .pressScale(sendInteraction)
                             ) {
                                 Icon(
                                     painter = painterResource(R.drawable.ic_arrow_upward),
                                     contentDescription = "发送",
-                                    modifier = Modifier.size(24.dp)
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                         }
                     }
                 }
+
+                // Compact quick-action bar tucked directly under input
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ComposerQuickPill(
+                        iconRes = if (thinkingActive) R.drawable.ic_psychology_filled else R.drawable.ic_psychology,
+                        label = thinkingLabel,
+                        active = thinkingActive,
+                        onClick = {
+                            haptics.tick()
+                            onCycleThinking()
+                        }
+                    )
+                    ComposerQuickPill(
+                        iconRes = R.drawable.ic_public,
+                        label = "联网",
+                        active = webSearchActive,
+                        onClick = {
+                            haptics.toggle(!webSearchActive)
+                            onToggleWebSearch()
+                        }
+                    )
+                    if (routingLabel != null && onCycleRouting != null) {
+                        ComposerQuickPill(
+                            iconRes = when {
+                                routingLabel.contains("便宜") || routingLabel.contains("floor") -> R.drawable.ic_savings
+                                routingLabel.contains("极速") || routingLabel.contains("快") -> R.drawable.ic_bolt
+                                else -> R.drawable.ic_route
+                            },
+                            label = routingLabel,
+                            active = routingActive,
+                            onClick = {
+                                haptics.tick()
+                                onCycleRouting()
+                            }
+                        )
+                    }
+                    ComposerQuickPill(
+                        iconRes = R.drawable.ic_edit,
+                        label = "提示词",
+                        active = hasSystemPromptOverride,
+                        onClick = {
+                            haptics.tick()
+                            onOpenSystemPrompt()
+                        }
+                    )
+                    ComposerQuickPill(
+                        iconRes = R.drawable.ic_tune,
+                        label = "策略",
+                        active = false,
+                        onClick = {
+                            haptics.tick()
+                            onOpenPolicy()
+                        }
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun ComposerQuickPill(
+    iconRes: Int,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    val container = if (active) {
+        MaterialTheme.colorScheme.secondaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f)
+    }
+    val content = if (active) {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Surface(
+        shape = CircleShape,
+        color = container,
+        modifier = Modifier
+            .height(28.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                tint = content,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = content,
+                maxLines = 1
+            )
         }
     }
 }

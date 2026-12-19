@@ -79,6 +79,7 @@ fun ImportScreen(
     var stagedFile by remember { mutableStateOf<File?>(null) }
     var stagedSize by remember { mutableStateOf(0L) }
     var conflictStrategy by remember { mutableStateOf(ConflictStrategy.SKIP) }
+    var restoreProviders by remember { mutableStateOf(true) }
 
     var isScanning by remember { mutableStateOf(false) }
     var scanResult by remember { mutableStateOf<ImportScanResult?>(null) }
@@ -272,6 +273,16 @@ fun ImportScreen(
                     SettingsGroup(title = "预扫描结果（Dry-Run）") {
                         item {
                             ListItem(
+                                headlineContent = { Text("可还原服务商") },
+                                supportingContent = { Text("仅提取已填写 API Key 或已启用的服务商及其模型") },
+                                trailingContent = {
+                                    Text("${scan.providerCount}", style = CodeTextStyle)
+                                },
+                                colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+                            )
+                        }
+                        item {
+                            ListItem(
                                 headlineContent = { Text("角色 / 助手") },
                                 trailingContent = {
                                     Text("${scan.assistantCount}", style = CodeTextStyle)
@@ -316,6 +327,20 @@ fun ImportScreen(
                     }
                 }
 
+                item(key = "restore_providers") {
+                    SettingsGroup(title = "还原选项") {
+                        item {
+                            dev.onlychat.app.ui.common.SwitchItem(
+                                leadingIconRes = R.drawable.ic_key,
+                                title = "同时还原服务商与 API Key",
+                                subtitle = "自动合并到已有模板或新增服务商，并导入对应模型列表",
+                                checked = restoreProviders,
+                                onCheckedChange = { restoreProviders = it }
+                            )
+                        }
+                    }
+                }
+
                 item(key = "strategy") {
                     SettingsGroup(title = "冲突处理策略") {
                         ConflictStrategy.entries.forEach { st ->
@@ -347,10 +372,10 @@ fun ImportScreen(
                                     when (scan.source) {
                                         BackupSource.CHERRY_STUDIO ->
                                             CherryStudioImporter(app.database, context.cacheDir)
-                                                .import(file, conflictStrategy) { p -> progress = p }
+                                                .import(file, conflictStrategy, restoreProviders) { p -> progress = p }
                                         BackupSource.RIKKAHUB ->
                                             RikkaHubImporter(app.database, context.cacheDir)
-                                                .import(file, conflictStrategy) { p -> progress = p }
+                                                .import(file, conflictStrategy, restoreProviders) { p -> progress = p }
                                     }
                                 }
                                 isImporting = false
@@ -438,6 +463,7 @@ fun ImportScreen(
                                 supportingContent = {
                                     Text(
                                         "节点 ${sum.nodesImported} · 变体 ${sum.variantsImported}" +
+                                            (if (sum.providersImported > 0) " · 服务商 ${sum.providersImported} · 模型 ${sum.modelsImported}" else "") +
                                             " · 跳过 ${sum.conversationsSkipped} · 覆盖 ${sum.conversationsOverwritten}"
                                     )
                                 },

@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -43,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
@@ -64,6 +66,7 @@ private enum class DateBucket(val label: String) {
 
 private fun bucketFor(summary: ConversationSummary, startOfToday: Long): DateBucket {
     if (summary.isPinned) return DateBucket.PINNED
+    if (summary.updatedAt <= 0L) return DateBucket.OLDER
     val dayMs = 86_400_000L
     return when {
         summary.updatedAt >= startOfToday -> DateBucket.TODAY
@@ -85,12 +88,13 @@ private fun startOfTodayMillis(): Long {
 @Composable
 fun ConversationDrawerContent(
     assistants: List<AssistantEntity>,
-    selectedAssistantFilterId: String?,
+    selectedAssistantId: String,
     summaries: List<ConversationSummary>,
     searchQuery: String,
     searchResults: List<ConversationSummary>,
     activeConversationId: String?,
-    onSelectAssistantFilter: (String?) -> Unit,
+    onSelectAssistant: (String) -> Unit,
+    onEditAssistant: (String) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onNewConversation: () -> Unit,
     onSelectConversation: (String) -> Unit,
@@ -103,16 +107,19 @@ fun ConversationDrawerContent(
     val haptics = rememberHaptics()
     var movingSummary by remember { mutableStateOf<ConversationSummary?>(null) }
 
+    val activeAssistant = remember(assistants, selectedAssistantId) {
+        assistants.firstOrNull { it.id == selectedAssistantId }
+            ?: assistants.firstOrNull()
+    }
+    val effectiveAssistantId = activeAssistant?.id ?: selectedAssistantId
+
+    // Primary list ONLY shows conversations belonging to the active assistant
     val baseList = if (searchQuery.isBlank()) summaries else searchResults
-    val listToShow = remember(baseList, selectedAssistantFilterId) {
-        if (selectedAssistantFilterId == null) baseList
-        else baseList.filter { it.assistantId == selectedAssistantFilterId }
+    val listToShow = remember(baseList, effectiveAssistantId) {
+        baseList.filter { it.assistantId == effectiveAssistantId }
     }
     val convCountByAssistant = remember(summaries) {
         summaries.groupingBy { it.assistantId }.eachCount()
-    }
-    val activeFilterAssistant = remember(assistants, selectedAssistantFilterId) {
-        assistants.firstOrNull { it.id == selectedAssistantFilterId }
     }
 
     val startOfToday = remember { startOfTodayMillis() }
@@ -123,52 +130,46 @@ fun ConversationDrawerContent(
         }
     }
 
-    ModalDrawerSheet(modifier = Modifier.width(308.dp)) {
+    ModalDrawerSheet(modifier = Modifier.width(312.dp)) {
         Column(modifier = Modifier.fillMaxHeight()) {
+            // Top header: current role + edit button + New chat + Search
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "OnlyChat",
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
-
-                // Assistant filter chips
-                if (assistants.isNotEmpty()) {
-                    Row(
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_person),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        FilterChip(
-                            selected = selectedAssistantFilterId == null,
+                            .padding(start = 6.dp)
+                            .size(24.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = activeAssistant?.name ?: "默认助手",
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    activeAssistant?.let { a ->
+                        IconButton(
                             onClick = {
-                                if (selectedAssistantFilterId != null) haptics.tick()
-                                onSelectAssistantFilter(null)
-                            },
-                            label = { Text("全部 (${summaries.size})") }
-                        )
-                        assistants.forEach { assistant ->
-                            val count = convCountByAssistant[assistant.id] ?: 0
-                            val selected = selectedAssistantFilterId == assistant.id
-                            FilterChip(
-                                selected = selected,
-                                onClick = {
-                                    if (!selected) haptics.tick()
-                                    onSelectAssistantFilter(assistant.id)
-                                },
-                                label = {
-                                    Text(
-                                        text = "${assistant.name} ($count)",
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                haptics.tick()
+                                onEditAssistant(a.id)
+                            }
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_edit),
+                                contentDescription = "编辑当前角色",
+                                modifier = Modifier.size(24.dp)
                             )
                         }
                     }
@@ -188,24 +189,14 @@ fun ConversationDrawerContent(
                             modifier = Modifier.size(24.dp)
                         )
                     },
-                    text = {
-                        Text(
-                            text = if (activeFilterAssistant != null) {
-                                "与「${activeFilterAssistant.name}」新建"
-                            } else {
-                                "新对话"
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
+                    text = { Text("新对话") },
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 TextField(
                     value = searchQuery,
                     onValueChange = onSearchQueryChange,
-                    placeholder = { Text("搜索会话或全文…") },
+                    placeholder = { Text("搜索当前角色对话…") },
                     leadingIcon = {
                         Icon(
                             painter = painterResource(R.drawable.ic_search),
@@ -236,6 +227,7 @@ fun ConversationDrawerContent(
                 )
             }
 
+            // Primary conversation list for current assistant
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
@@ -244,7 +236,7 @@ fun ConversationDrawerContent(
                 if (grouped.isEmpty()) {
                     item {
                         Text(
-                            text = if (searchQuery.isBlank()) "暂无会话" else "没有匹配的记录",
+                            text = if (searchQuery.isBlank()) "该角色下暂无对话" else "没有匹配的记录",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp)
@@ -273,25 +265,70 @@ fun ConversationDrawerContent(
                 }
             }
 
-            Spacer(Modifier.height(4.dp))
+            // Bottom role switcher strip (primary navigation between roles)
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Column(modifier = Modifier.padding(vertical = 6.dp)) {
-                NavigationDrawerItem(
-                    selected = false,
-                    onClick = {
-                        haptics.tick()
-                        onOpenAssistants()
-                    },
-                    icon = {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_person),
-                            contentDescription = null,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    },
-                    label = { Text("角色与提示词模块") },
-                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, bottom = 4.dp)
+            ) {
+                Text(
+                    text = "切换角色",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp)
                 )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    assistants.forEach { assistant ->
+                        val count = convCountByAssistant[assistant.id] ?: 0
+                        val selected = effectiveAssistantId == assistant.id
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                if (!selected) haptics.tick()
+                                onSelectAssistant(assistant.id)
+                            },
+                            leadingIcon = if (selected) {
+                                {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_check_circle_filled),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            } else null,
+                            label = {
+                                Text(
+                                    text = "${assistant.name} · $count",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        )
+                    }
+                    AssistChip(
+                        onClick = {
+                            haptics.tick()
+                            onOpenAssistants()
+                        },
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_add),
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        label = { Text("管理") }
+                    )
+                }
+
                 NavigationDrawerItem(
                     selected = false,
                     onClick = {
@@ -306,7 +343,9 @@ fun ConversationDrawerContent(
                         )
                     },
                     label = { Text("服务商与设置") },
-                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                    modifier = Modifier
+                        .padding(NavigationDrawerItemDefaults.ItemPadding)
+                        .padding(bottom = 6.dp)
                 )
             }
         }

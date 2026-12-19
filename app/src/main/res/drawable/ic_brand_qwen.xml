@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Minimal diamond-star mark (Qwen style) -->
+    <path
+        android:fillColor="@android:color/black"
+        android:pathData="M12,2.5l3.2,6.3 6.3,3.2 -6.3,3.2L12,21.5l-3.2,-6.3L2.5,12l6.3,-3.2L12,2.5zM12,8.2L10.2,12l1.8,3.8L13.8,12L12,8.2z"
+        android:fillType="evenOdd" />
+</vector>

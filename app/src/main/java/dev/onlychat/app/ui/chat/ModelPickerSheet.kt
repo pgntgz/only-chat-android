@@ -43,6 +43,8 @@ import androidx.compose.ui.unit.dp
 import dev.onlychat.app.R
 import dev.onlychat.app.data.db.ModelPresetEntity
 import dev.onlychat.app.data.db.ProviderEntity
+import dev.onlychat.app.data.model.ProviderType
+import dev.onlychat.app.ui.common.BrandBadge
 import dev.onlychat.app.ui.common.groupItemShape
 import dev.onlychat.app.ui.common.rememberHaptics
 import dev.onlychat.app.ui.theme.CodeTextStyle
@@ -201,6 +203,14 @@ fun ModelPickerSheet(
                                 }
                         ) {
                             ListItem(
+                                leadingContent = {
+                                    BrandBadge(
+                                        modelId = model.baseModelId,
+                                        providerType = runCatching { ProviderType.valueOf(prov.type) }.getOrNull(),
+                                        providerName = prov.name,
+                                        size = 34.dp
+                                    )
+                                },
                                 headlineContent = {
                                     Text(
                                         text = model.displayName,

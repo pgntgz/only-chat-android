@@ -64,7 +64,11 @@ import dev.onlychat.app.data.db.ConversationSummary
 import dev.onlychat.app.data.db.ModelPresetEntity
 import dev.onlychat.app.data.db.ProviderEntity
 import dev.onlychat.app.data.model.ApiPolicy
+import dev.onlychat.app.data.model.GeminiThinkingMode
+import dev.onlychat.app.data.model.NanoGptRoutingSuffix
+import dev.onlychat.app.data.model.OpenRouterSuffix
 import dev.onlychat.app.data.model.ProviderType
+import dev.onlychat.app.ui.common.BrandBadge
 import dev.onlychat.app.ui.common.rememberHaptics
 import dev.onlychat.app.ui.inspector.WireInspectorSheet
 import dev.onlychat.app.ui.markdown.MarkdownBlockView
@@ -92,7 +96,8 @@ fun ChatScreen(
     onInspectWire: (String?) -> Unit,
     onCloseWireInspector: () -> Unit,
     onClearBanner: () -> Unit,
-    onSelectAssistantFilter: (String?) -> Unit,
+    onSelectAssistant: (String) -> Unit,
+    onEditAssistant: (String) -> Unit,
     onMoveConversation: (String, String) -> Unit,
     onOpenAssistants: () -> Unit,
     onOpenSettings: () -> Unit
@@ -194,12 +199,16 @@ fun ChatScreen(
         drawerContent = {
             ConversationDrawerContent(
                 assistants = state.assistants,
-                selectedAssistantFilterId = state.selectedAssistantFilterId,
+                selectedAssistantId = state.selectedAssistantFilterId,
                 summaries = visibleSummaries,
                 searchQuery = state.searchQuery,
                 searchResults = visibleSearchResults,
                 activeConversationId = state.activeConversation?.id,
-                onSelectAssistantFilter = onSelectAssistantFilter,
+                onSelectAssistant = onSelectAssistant,
+                onEditAssistant = { id ->
+                    scope.launch { drawerState.close() }
+                    onEditAssistant(id)
+                },
                 onSearchQueryChange = onSearchQueryChange,
                 onNewConversation = {
                     onNewConversation()
@@ -258,9 +267,16 @@ fun ChatScreen(
                                 )
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(start = 8.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                BrandBadge(
+                                    modelId = state.activeModel?.baseModelId,
+                                    providerType = providerType,
+                                    providerName = state.activeProvider?.name,
+                                    size = 28.dp
+                                )
+                                Spacer(Modifier.width(8.dp))
                                 Column {
                                     Text(
                                         text = state.activeModel?.displayName ?: "选择模型",
@@ -370,11 +386,109 @@ fun ChatScreen(
                 )
             },
             bottomBar = {
+                val p = state.sessionPolicyOverride
+                val eff = state.effectivePolicy
+                val isAutoMin = eff.autoMinThinking == true
+                val isHighThinking = when (providerType) {
+                    ProviderType.OPENROUTER -> !isAutoMin && eff.openRouter.reasoningEffort == "high"
+                    ProviderType.NANOGPT -> !isAutoMin && eff.nanoGpt.reasoningEffort == "high"
+                    ProviderType.GOOGLE_AI_STUDIO -> !isAutoMin && eff.gemini.thinkingMode == GeminiThinkingMode.LEVEL && eff.gemini.thinkingLevel == "high"
+                    ProviderType.OPENAI_COMPAT -> false
+                }
+                val thinkingLabel = when {
+                    isAutoMin -> "最低思考"
+                    isHighThinking -> "高思考"
+                    else -> "思考"
+                }
+                val webActive = when (providerType) {
+                    ProviderType.OPENROUTER -> eff.openRouter.webSearch
+                    ProviderType.NANOGPT -> eff.nanoGpt.online
+                    ProviderType.GOOGLE_AI_STUDIO -> eff.gemini.googleSearch
+                    ProviderType.OPENAI_COMPAT -> false
+                }
+                val routingLabel = when (providerType) {
+                    ProviderType.OPENROUTER -> when (eff.openRouter.suffix) {
+                        OpenRouterSuffix.NONE -> "路由"
+                        OpenRouterSuffix.FLOOR -> "便宜 :floor"
+                        OpenRouterSuffix.NITRO -> "极速 :nitro"
+                        OpenRouterSuffix.EXACTO -> "质量 :exacto"
+                    }
+                    ProviderType.NANOGPT -> when (eff.nanoGpt.routingSuffix) {
+                        NanoGptRoutingSuffix.NONE -> "路由"
+                        NanoGptRoutingSuffix.FLOOR -> "便宜 :floor"
+                        NanoGptRoutingSuffix.FAST -> "快 :fast"
+                        else -> eff.nanoGpt.routingSuffix.label
+                    }
+                    else -> null
+                }
+                val routingActive = when (providerType) {
+                    ProviderType.OPENROUTER -> eff.openRouter.suffix != OpenRouterSuffix.NONE
+                    ProviderType.NANOGPT -> eff.nanoGpt.routingSuffix != NanoGptRoutingSuffix.NONE
+                    else -> false
+                }
+
                 ChatComposer(
                     inputText = inputText,
                     onInputChange = { inputText = it },
                     isStreaming = state.isStreaming,
-                    policyChips = policyChips,
+                    thinkingLabel = thinkingLabel,
+                    thinkingActive = isAutoMin || isHighThinking,
+                    onCycleThinking = {
+                        val next = when {
+                            isAutoMin -> when (providerType) {
+                                ProviderType.OPENROUTER -> p.copy(autoMinThinking = false, openRouter = p.openRouter.copy(reasoningEffort = "high"))
+                                ProviderType.NANOGPT -> p.copy(autoMinThinking = false, nanoGpt = p.nanoGpt.copy(reasoningEffort = "high"))
+                                ProviderType.GOOGLE_AI_STUDIO -> p.copy(autoMinThinking = false, gemini = p.gemini.copy(thinkingMode = GeminiThinkingMode.LEVEL, thinkingLevel = "high"))
+                                ProviderType.OPENAI_COMPAT -> p.copy(autoMinThinking = false)
+                            }
+                            isHighThinking -> when (providerType) {
+                                ProviderType.OPENROUTER -> p.copy(autoMinThinking = null, openRouter = p.openRouter.copy(reasoningEffort = null))
+                                ProviderType.NANOGPT -> p.copy(autoMinThinking = null, nanoGpt = p.nanoGpt.copy(reasoningEffort = null))
+                                ProviderType.GOOGLE_AI_STUDIO -> p.copy(autoMinThinking = null, gemini = p.gemini.copy(thinkingMode = GeminiThinkingMode.AUTO))
+                                ProviderType.OPENAI_COMPAT -> p.copy(autoMinThinking = null)
+                            }
+                            else -> p.copy(autoMinThinking = true)
+                        }
+                        onSavePolicy(next)
+                    },
+                    webSearchActive = webActive,
+                    onToggleWebSearch = {
+                        val next = when (providerType) {
+                            ProviderType.OPENROUTER -> p.copy(openRouter = p.openRouter.copy(webSearch = !webActive))
+                            ProviderType.NANOGPT -> p.copy(nanoGpt = p.nanoGpt.copy(online = !webActive))
+                            ProviderType.GOOGLE_AI_STUDIO -> p.copy(gemini = p.gemini.copy(googleSearch = !webActive))
+                            ProviderType.OPENAI_COMPAT -> p
+                        }
+                        onSavePolicy(next)
+                    },
+                    routingLabel = routingLabel,
+                    routingActive = routingActive,
+                    onCycleRouting = if (routingLabel != null) {
+                        {
+                            val next = when (providerType) {
+                                ProviderType.OPENROUTER -> {
+                                    val s = when (eff.openRouter.suffix) {
+                                        OpenRouterSuffix.NONE -> OpenRouterSuffix.FLOOR
+                                        OpenRouterSuffix.FLOOR -> OpenRouterSuffix.NITRO
+                                        else -> OpenRouterSuffix.NONE
+                                    }
+                                    p.copy(openRouter = p.openRouter.copy(suffix = s))
+                                }
+                                ProviderType.NANOGPT -> {
+                                    val s = when (eff.nanoGpt.routingSuffix) {
+                                        NanoGptRoutingSuffix.NONE -> NanoGptRoutingSuffix.FLOOR
+                                        NanoGptRoutingSuffix.FLOOR -> NanoGptRoutingSuffix.FAST
+                                        else -> NanoGptRoutingSuffix.NONE
+                                    }
+                                    p.copy(nanoGpt = p.nanoGpt.copy(routingSuffix = s))
+                                }
+                                else -> p
+                            }
+                            onSavePolicy(next)
+                        }
+                    } else null,
+                    hasSystemPromptOverride = !state.activeConversation?.systemPrompt.isNullOrBlank(),
+                    onOpenSystemPrompt = { showSystemPromptDialog = true },
                     onOpenPolicy = { showPolicySheet = true },
                     onSend = {
                         val toSend = inputText
@@ -399,6 +513,8 @@ fun ChatScreen(
                     EmptyChatState(
                         modifier = Modifier.fillMaxSize(),
                         modelName = state.activeModel?.displayName ?: "选择模型",
+                        modelId = state.activeModel?.baseModelId,
+                        providerType = providerType,
                         providerName = state.activeProvider?.name ?: "未配置服务商",
                         policyChips = policyChips,
                         hasApiKey = state.activeProvider?.apiKey?.isNotBlank() == true,

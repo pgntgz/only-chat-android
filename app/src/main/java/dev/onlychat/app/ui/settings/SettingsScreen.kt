@@ -42,6 +42,7 @@ import dev.onlychat.app.data.db.ProviderEntity
 import dev.onlychat.app.data.model.PolicyMerger
 import dev.onlychat.app.data.model.ProviderType
 import dev.onlychat.app.data.prefs.ThemeMode
+import dev.onlychat.app.ui.common.BrandBadge
 import dev.onlychat.app.ui.common.SegmentedChoice
 import dev.onlychat.app.ui.common.SettingsGroup
 import dev.onlychat.app.ui.common.SwitchItem
@@ -101,19 +102,12 @@ fun SettingsScreen(
                                 .getOrDefault(ProviderType.OPENAI_COMPAT)
                             ListItem(
                                 leadingContent = {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_dns),
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            modifier = Modifier.size(24.dp)
-                                        )
-                                    }
+                                    BrandBadge(
+                                        modelId = null,
+                                        providerType = type,
+                                        providerName = provider.name,
+                                        size = 40.dp
+                                    )
                                 },
                                 headlineContent = { Text(provider.name) },
                                 supportingContent = {

@@ -135,7 +135,7 @@ data class ChatUiState(
     val models: List<ModelPresetEntity> = emptyList(),
     val assistants: List<AssistantEntity> = emptyList(),
     val promptModules: List<PromptModuleEntity> = emptyList(),
-    val selectedAssistantFilterId: String? = null,
+    val selectedAssistantFilterId: String = DEFAULT_ASSISTANT_ID,
     val summaries: List<ConversationSummary> = emptyList(),
     val searchQuery: String = "",
     val searchResults: List<ConversationSummary> = emptyList(),
@@ -159,7 +159,7 @@ class ChatViewModel(
 ) : ViewModel() {
 
     private val activeConvId = MutableStateFlow<String?>(null)
-    private val selectedAssistantFilterId = MutableStateFlow<String?>(null)
+    private val selectedAssistantFilterId = MutableStateFlow(DEFAULT_ASSISTANT_ID)
     private val streamingOverlay = MutableStateFlow<StreamingSnapshot?>(null)
     private val searchQuery = MutableStateFlow("")
     private val searchResults = MutableStateFlow<List<ConversationSummary>>(emptyList())
@@ -227,7 +227,7 @@ class ChatViewModel(
                 val (wire, banner) = extra
                 val (assistantList, moduleList, filterId) = rolePack
 
-                val targetAssistantId = conv?.assistantId ?: filterId ?: DEFAULT_ASSISTANT_ID
+                val targetAssistantId = conv?.assistantId ?: filterId
                 val resolvedAssistant = assistantList.firstOrNull { it.id == targetAssistantId }
                     ?: assistantList.firstOrNull { it.isDefault }
                     ?: assistantList.firstOrNull()
@@ -403,11 +403,18 @@ class ChatViewModel(
         if (activeConvId.value != id) {
             stopStreaming()
             activeConvId.value = id
+            summaries.value.firstOrNull { it.id == id }?.let { sum ->
+                selectedAssistantFilterId.value = sum.assistantId
+            }
         }
     }
 
-    fun selectAssistantFilter(assistantId: String?) {
+    fun selectAssistantFilter(assistantId: String) {
+        if (selectedAssistantFilterId.value == assistantId) return
+        stopStreaming()
         selectedAssistantFilterId.value = assistantId
+        val nextConv = summaries.value.firstOrNull { it.assistantId == assistantId }
+        activeConvId.value = nextConv?.id
     }
 
     fun saveAssistant(assistant: AssistantEntity) {
@@ -417,7 +424,7 @@ class ChatViewModel(
     fun deleteAssistant(assistantId: String) {
         viewModelScope.launch {
             if (selectedAssistantFilterId.value == assistantId) {
-                selectedAssistantFilterId.value = null
+                selectedAssistantFilterId.value = DEFAULT_ASSISTANT_ID
             }
             repository.deleteAssistantSafely(assistantId)
         }
@@ -444,8 +451,6 @@ class ChatViewModel(
             stopStreaming()
             val s = _uiState.value
             val targetAssistantId = s.selectedAssistantFilterId
-                ?: s.activeConversation?.assistantId
-                ?: DEFAULT_ASSISTANT_ID
             val targetAssistant = s.assistants.firstOrNull { it.id == targetAssistantId }
             val conv = repository.createConversation(
                 title = "新对话",
@@ -603,7 +608,7 @@ class ChatViewModel(
         val current = activeConvId.value?.let { repository.getConversation(it) }
         if (current != null) return current
         val s = _uiState.value
-        val targetAssistantId = s.selectedAssistantFilterId ?: DEFAULT_ASSISTANT_ID
+        val targetAssistantId = s.selectedAssistantFilterId
         val targetAssistant = s.assistants.firstOrNull { it.id == targetAssistantId }
         val created = repository.createConversation(
             assistantId = targetAssistantId,
