@@ -5,6 +5,8 @@ import dev.onlychat.app.data.model.GeminiSafetyPreset
 import dev.onlychat.app.data.model.GeminiThinkingMode
 import dev.onlychat.app.data.model.MessagePart
 import dev.onlychat.app.data.model.MessageRole
+import dev.onlychat.app.data.model.MessageUsage
+import dev.onlychat.app.data.model.MinThinkingSpec
 import dev.onlychat.app.data.model.NanoGptEndpointMode
 import dev.onlychat.app.data.model.NanoGptRoutingSuffix
 import dev.onlychat.app.data.model.NanoGptThinkingMode
@@ -13,6 +15,7 @@ import dev.onlychat.app.data.model.OpenRouterSort
 import dev.onlychat.app.data.model.OpenRouterSuffix
 import dev.onlychat.app.data.model.PolicyMerger
 import dev.onlychat.app.data.model.ProviderType
+import dev.onlychat.app.data.model.ThinkingCapabilityRegistry
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -92,16 +95,24 @@ object RequestBuilder {
             ProviderType.NANOGPT -> buildString {
                 append(cleanBase)
                 val ng = policy.nanoGpt
-                if (ng.routingSuffix != NanoGptRoutingSuffix.NONE && !cleanBase.contains(ng.routingSuffix.wire)) {
+                val hasExplicitProvider = !ng.xProvider.isNullOrBlank()
+                // NanoGPT forbids combining routing suffixes (:floor/:fast/...) with X-Provider
+                if (!hasExplicitProvider && ng.routingSuffix != NanoGptRoutingSuffix.NONE && !cleanBase.contains(ng.routingSuffix.wire)) {
                     append(ng.routingSuffix.wire)
                 }
-                when (ng.thinkingMode) {
-                    NanoGptThinkingMode.THINKING -> if (!cleanBase.contains(":thinking")) append(":thinking")
-                    NanoGptThinkingMode.REASONING_EXCLUDE -> if (!cleanBase.contains(":reasoning-exclude")) append(":reasoning-exclude")
-                    NanoGptThinkingMode.DEFAULT -> Unit
-                }
-                if (!ng.reasoningEffort.isNullOrBlank()) {
-                    append(":reasoning-effort/${ng.reasoningEffort.trim()}")
+                if (policy.autoMinThinking == true) {
+                    val spec = ThinkingCapabilityRegistry.resolveMinThinking(ProviderType.NANOGPT, cleanBase)
+                    val effort = (spec as? MinThinkingSpec.NanoGptEffort)?.effort ?: "low"
+                    append(":reasoning-effort/$effort")
+                } else {
+                    when (ng.thinkingMode) {
+                        NanoGptThinkingMode.THINKING -> if (!cleanBase.contains(":thinking")) append(":thinking")
+                        NanoGptThinkingMode.REASONING_EXCLUDE -> if (!cleanBase.contains(":reasoning-exclude")) append(":reasoning-exclude")
+                        NanoGptThinkingMode.DEFAULT -> Unit
+                    }
+                    if (!ng.reasoningEffort.isNullOrBlank()) {
+                        append(":reasoning-effort/${ng.reasoningEffort.trim()}")
+                    }
                 }
                 if (ng.online && !cleanBase.contains(":online")) {
                     append(":online")
@@ -212,8 +223,14 @@ object RequestBuilder {
                 if (providerObj.isNotEmpty()) put("provider", providerObj)
 
                 val reasoningObj = buildJsonObject {
-                    or.reasoningEffort?.takeIf { it.isNotBlank() }?.let { put("effort", it) }
-                    or.reasoningMaxTokens?.let { put("max_tokens", it) }
+                    if (policy.autoMinThinking == true) {
+                        val spec = ThinkingCapabilityRegistry.resolveMinThinking(ProviderType.OPENROUTER, baseModelId)
+                        val effort = (spec as? MinThinkingSpec.OpenRouterEffort)?.effort ?: "none"
+                        put("effort", effort)
+                    } else {
+                        or.reasoningEffort?.takeIf { it.isNotBlank() }?.let { put("effort", it) }
+                        or.reasoningMaxTokens?.let { put("max_tokens", it) }
+                    }
                     or.reasoningExclude?.let { put("exclude", it) }
                 }
                 if (reasoningObj.isNotEmpty()) put("reasoning", reasoningObj)
@@ -229,7 +246,12 @@ object RequestBuilder {
             }
 
             if (providerType == ProviderType.NANOGPT) {
-                val effort = policy.nanoGpt.reasoningEffort
+                val effort = if (policy.autoMinThinking == true) {
+                    val spec = ThinkingCapabilityRegistry.resolveMinThinking(ProviderType.NANOGPT, baseModelId)
+                    (spec as? MinThinkingSpec.NanoGptEffort)?.effort ?: "low"
+                } else {
+                    policy.nanoGpt.reasoningEffort
+                }
                 if (!effort.isNullOrBlank()) {
                     put("reasoning", buildJsonObject { put("effort", effort.trim()) })
                 }
@@ -337,19 +359,37 @@ object RequestBuilder {
                 }
                 g.responseMimeType?.takeIf { it.isNotBlank() }?.let { put("responseMimeType", it) }
 
-                when (g.thinkingMode) {
-                    GeminiThinkingMode.AUTO -> Unit
-                    GeminiThinkingMode.LEVEL -> {
-                        put("thinkingConfig", buildJsonObject {
-                            put("thinkingLevel", g.thinkingLevel)
-                            put("includeThoughts", g.includeThoughts)
-                        })
+                if (policy.autoMinThinking == true) {
+                    when (val spec = ThinkingCapabilityRegistry.resolveMinThinking(ProviderType.GOOGLE_AI_STUDIO, cleanModel)) {
+                        is MinThinkingSpec.GeminiBudget -> {
+                            put("thinkingConfig", buildJsonObject {
+                                put("thinkingBudget", spec.budget)
+                                if (spec.budget > 0) put("includeThoughts", g.includeThoughts)
+                            })
+                        }
+                        is MinThinkingSpec.GeminiLevel -> {
+                            put("thinkingConfig", buildJsonObject {
+                                put("thinkingLevel", spec.level)
+                                put("includeThoughts", g.includeThoughts)
+                            })
+                        }
+                        else -> Unit
                     }
-                    GeminiThinkingMode.BUDGET -> {
-                        put("thinkingConfig", buildJsonObject {
-                            put("thinkingBudget", g.thinkingBudget)
-                            put("includeThoughts", g.includeThoughts)
-                        })
+                } else {
+                    when (g.thinkingMode) {
+                        GeminiThinkingMode.AUTO -> Unit
+                        GeminiThinkingMode.LEVEL -> {
+                            put("thinkingConfig", buildJsonObject {
+                                put("thinkingLevel", g.thinkingLevel)
+                                put("includeThoughts", g.includeThoughts)
+                            })
+                        }
+                        GeminiThinkingMode.BUDGET -> {
+                            put("thinkingConfig", buildJsonObject {
+                                put("thinkingBudget", g.thinkingBudget)
+                                put("includeThoughts", g.includeThoughts)
+                            })
+                        }
                     }
                 }
             }

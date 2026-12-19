@@ -55,7 +55,9 @@ class RikkaHubImporter(
         val tempFiles = mutableListOf<File>()
         try {
             val (rhDbFile, settingsFile) = extractRikkaFiles(sourceFile, cacheDir, tempFiles)
-            val assistantCount = settingsFile?.let { parseSettingsAssistants(it.readText()).size } ?: 0
+            val settingsText = settingsFile?.readText()
+            val assistantCount = settingsText?.let { parseSettingsAssistants(it).size } ?: 0
+            val providerCount = settingsText?.let { parseSettingsProviders(it).size } ?: 0
             val existingIds = db.conversationDao()
                 .getAllExternalIds(BackupSource.RIKKAHUB.wireName)
                 .toHashSet()
@@ -89,6 +91,7 @@ class RikkaHubImporter(
                 source = BackupSource.RIKKAHUB,
                 fileName = displayName,
                 fileSizeBytes = displaySizeBytes,
+                providerCount = providerCount,
                 assistantCount = assistantCount,
                 conversationCount = convCount,
                 nodeCount = nodeCount,
@@ -103,6 +106,7 @@ class RikkaHubImporter(
     suspend fun import(
         sourceFile: File,
         strategy: ConflictStrategy,
+        restoreProviders: Boolean = true,
         onProgress: (ImportProgress) -> Unit
     ): ImportSummary = withContext(Dispatchers.IO) {
         val startMs = System.currentTimeMillis()
@@ -111,7 +115,19 @@ class RikkaHubImporter(
             onProgress(ImportProgress("正在解包", 0, 1, "提取 rikka_hub.db…"))
             val (rhDbFile, settingsFile) = extractRikkaFiles(sourceFile, cacheDir, tempFiles)
 
-            val parsedAssistants = settingsFile?.let { parseSettingsAssistants(it.readText()) }.orEmpty()
+            val settingsText = settingsFile?.readText()
+            var importedProviders = 0
+            var importedModels = 0
+            if (restoreProviders && !settingsText.isNullOrBlank()) {
+                val restorable = parseSettingsProviders(settingsText)
+                if (restorable.isNotEmpty()) {
+                    onProgress(ImportProgress("还原服务商", 0, 1, "正在合并 API Key 与模型…"))
+                    val (pc, mc) = ProviderRestoreHelper.restoreIntoDatabase(db, restorable)
+                    importedProviders = pc
+                    importedModels = mc
+                }
+            }
+            val parsedAssistants = settingsText?.let { parseSettingsAssistants(it) }.orEmpty()
             val existingAstByExt = mutableMapOf<String, String>()
             for (a in db.assistantDao().getAll()) {
                 if (a.sourceApp == BackupSource.RIKKAHUB.wireName && a.externalId != null) {
@@ -163,8 +179,8 @@ class RikkaHubImporter(
                             val extConvId = c.getString(0) ?: continue
                             val extAstId = if (c.isNull(1)) null else c.getString(1)
                             val title = (if (c.isNull(2)) null else c.getString(2))?.takeIf { it.isNotBlank() } ?: "未命名会话"
-                            val createdAt = if (c.isNull(3)) System.currentTimeMillis() else c.getLong(3)
-                            val updatedAt = if (c.isNull(4)) createdAt else c.getLong(4)
+                            val rawCreatedAt = if (c.isNull(3)) null else normalizeEpochMillis(c.getLong(3))
+                            val rawUpdatedAt = if (c.isNull(4)) null else normalizeEpochMillis(c.getLong(4))
                             val isPinned = !c.isNull(5) && c.getInt(5) != 0
                             val customSysPrompt = if (c.isNull(6)) "" else c.getString(6).orEmpty()
                             val preview = if (c.isNull(7)) "" else c.getString(7).orEmpty()
@@ -195,6 +211,8 @@ class RikkaHubImporter(
 
                             val hashParts = mutableListOf(title)
                             var convPreview = preview
+                            var minNodeTime: Long? = null
+                            var maxNodeTime: Long? = null
 
                             rhDb.rawQuery(
                                 "SELECT node_index, messages, select_index FROM message_node WHERE conversation_id = ? ORDER BY node_index ASC",
@@ -206,6 +224,14 @@ class RikkaHubImporter(
                                     val selectIndex = if (nc.isNull(2)) 0 else nc.getInt(2)
                                     val variants = parseRikkaHubNodeMessages(rawMessages, json)
                                     if (variants.isEmpty()) continue
+
+                                    for (v in variants) {
+                                        val t = normalizeEpochMillis(v.createdAt)
+                                        if (t != null) {
+                                            if (minNodeTime == null || t < minNodeTime!!) minNodeTime = t
+                                            if (maxNodeTime == null || t > maxNodeTime!!) maxNodeTime = t
+                                        }
+                                    }
 
                                     val clampedSelect = selectIndex.coerceIn(0, variants.lastIndex)
                                     val nodeId = UUID.randomUUID().toString()
@@ -249,6 +275,8 @@ class RikkaHubImporter(
                                 }
                             }
 
+                            val finalCreatedAt = rawCreatedAt ?: minNodeTime ?: 0L
+                            val finalUpdatedAt = rawUpdatedAt ?: maxNodeTime ?: finalCreatedAt
                             convBatch.add(
                                 ConversationEntity(
                                     id = convId,
@@ -260,8 +288,8 @@ class RikkaHubImporter(
                                     sourceApp = BackupSource.RIKKAHUB.wireName,
                                     externalId = if (existingConv != null && strategy == ConflictStrategy.IMPORT_AS_COPY) null else extConvId,
                                     contentHash = ContentHasher.sha256(hashParts),
-                                    createdAt = createdAt,
-                                    updatedAt = updatedAt
+                                    createdAt = finalCreatedAt,
+                                    updatedAt = finalUpdatedAt
                                 )
                             )
                             importedConvs++
@@ -310,6 +338,8 @@ class RikkaHubImporter(
 
             ImportSummary(
                 source = BackupSource.RIKKAHUB,
+                providersImported = importedProviders,
+                modelsImported = importedModels,
                 assistantsImported = remappedAssistants.size + if (usedFallback) 1 else 0,
                 conversationsImported = importedConvs,
                 conversationsSkipped = skippedConvs,
@@ -364,6 +394,45 @@ class RikkaHubImporter(
     }.getOrDefault(false)
 
     companion object {
+        internal fun parseSettingsProviders(
+            rawSettingsJson: String,
+            json: Json = Json { ignoreUnknownKeys = true; isLenient = true }
+        ): List<RestorableProvider> {
+            val root = runCatching { json.parseToJsonElement(rawSettingsJson).jsonObject }.getOrNull()
+                ?: return emptyList()
+            val arr = root["providers"]?.let { runCatching { it.jsonArray }.getOrNull() } ?: return emptyList()
+            return arr.mapNotNull { el ->
+                val obj = runCatching { el.jsonObject }.getOrNull() ?: return@mapNotNull null
+                val apiKey = obj["apiKey"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+                val enabled = obj["enabled"]?.jsonPrimitive?.booleanOrNull == true
+                val models = obj["models"]?.let { runCatching { it.jsonArray }.getOrNull() }.orEmpty().mapNotNull { mEl ->
+                    val mObj = runCatching { mEl.jsonObject }.getOrNull() ?: return@mapNotNull null
+                    val modelId = mObj["modelId"]?.jsonPrimitive?.contentOrNull?.trim() ?: return@mapNotNull null
+                    if (modelId.isEmpty()) return@mapNotNull null
+                    val displayName = mObj["displayName"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                    val ctxLen = mObj["contextLength"]?.jsonPrimitive?.intOrNull
+                    RestorableModel(
+                        baseModelId = modelId,
+                        displayName = displayName.ifBlank { modelId.substringAfterLast('/') },
+                        contextLength = ctxLen
+                    )
+                }
+                if (apiKey.isBlank() && !(enabled && models.isNotEmpty())) return@mapNotNull null
+                val rawType = obj["type"]?.jsonPrimitive?.contentOrNull
+                val baseUrl = obj["baseUrl"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+                val type = ProviderRestoreHelper.inferProviderType(rawType, baseUrl)
+                val name = obj["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { type.label }
+                RestorableProvider(
+                    name = name,
+                    type = type,
+                    baseUrl = baseUrl.ifBlank { type.defaultBaseUrl },
+                    apiKey = apiKey,
+                    enabled = enabled,
+                    models = models
+                )
+            }
+        }
+
         internal fun parseSettingsAssistants(
             rawSettingsJson: String,
             json: Json = Json { ignoreUnknownKeys = true; isLenient = true }
