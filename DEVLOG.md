@@ -6,12 +6,15 @@
 
 ## 0. 上下文压缩快速交接卡片 (Handoff Checkpoint)
 
-* **当前版本**：`v0.1.0` (`versionCode = 1`)，Git Tag `v0.1.0`
-* **稳定 APK 输出目录**：`releases/`（已列入 `.gitignore`），当前版本位于 `releases/OnlyChat-v0.1.0-debug.apk`
-* **后续版本发布规范**：每次可测里程碑递增 `app/build.gradle.kts` 中的 `versionCode` / `versionName`，执行 `exportDebugApk` 导出到 `releases/OnlyChat-v<versionName>-debug.apk`，更新本 `DEVLOG.md` 并提交 Git Commit + Tag。
+* **当前版本**：`v0.2.0` (`versionCode = 2`)，Git Tag `v0.2.0`
+* **稳定 APK 输出目录**：`releases/`（已列入 `.gitignore`）
+  * **Release（自用测流畅度推荐）**：`releases/OnlyChat-v0.2.0-release.apk`（启用 R8 混淆压缩与 Baseline Profile，包名 `dev.onlychat.app`，使用 debug key 签名便于自用）
+  * **Debug**：`releases/OnlyChat-v0.2.0-debug.apk`（包名 `dev.onlychat.app.debug`，可与 Release 并存但数据互相独立）
+* **后续版本发布规范**：每次可测里程碑递增 `app/build.gradle.kts` 中的 `versionCode` / `versionName`，执行 `exportDebugApk` 与 `exportReleaseApk` 导出到 `releases/`，更新本 `DEVLOG.md` 并提交 Git Commit + Tag。
+* **工具链**：AGP `8.10.1`、`compileSdk = 36`（已安装 `platforms;android-36`）、`minSdk = 29`、`targetSdk = 35`、Compose BOM `2025.10.00`、`material3 = 1.4.0`、`profileinstaller = 1.4.1`。
 * **本机已验证构建命令**（Gradle 需要本机 native 库/Maven 访问，需 `BypassSandbox: true`）：
   ```bash
-  /home/archuser/.gradle/wrapper/dists/gradle-8.11.1-bin/bpt9gzteqjrbo1mjrsomdt32c/gradle-8.11.1/bin/gradle testDebugUnitTest assembleDebug exportDebugApk --no-daemon
+  /home/archuser/.gradle/wrapper/dists/gradle-8.11.1-bin/bpt9gzteqjrbo1mjrsomdt32c/gradle-8.11.1/bin/gradle testDebugUnitTest assembleDebug assembleRelease exportDebugApk exportReleaseApk --no-daemon
   ```
 * **不可违背红线（Invariants）**：
   1. **严禁读取工作区内两份私人历史备份压缩包（`cherry-studio.202612191626.zip`、`rikkahub_backup_20261219_162835.zip`）的任何聊天正文内容**；仅允许结构/Schema 级脚本分析，且绝不可提交进 Git。
@@ -21,14 +24,17 @@
 * **代码模块地图 (`app/src/main/java/dev/onlychat/app/`)**：
   * `data/model/`：`ApiPolicy.kt`（三大服务商策略 + 四层合并 + `extra_body` 深度合并）、`MessageModels.kt`（`MessagePart` + `metadataJson`、`ModelSnapshot`、`MessageUsage`、`WireTrace`）
   * `data/db/`：`Entities.kt`、`Daos.kt`、`OnlyChatDatabase.kt`（Room + 多版本节点 `MessageNode`/`MessageVariant` + `MessageVariantFtsEntity` FTS4）
+  * `data/prefs/`：`UiPrefs.kt`（主题模式、动态取色、纯黑背景、触感反馈偏好）
   * `data/repository/`：`ChatRepository.kt`（默认服务商预置与 CRUD）
   * `api/`：`RequestBuilder.kt`（OpenRouter / NanoGPT / Gemini 原生 REST 请求构造）、`LlmStreamingClient.kt`（OkHttp SSE 流式 + `/models` 拉取）
+  * `ui/common/`：`Haptics.kt`（统一触感反馈工具）、`SettingsGroup.kt`（连接式分组卡片、`SwitchItem`、`ChoiceItem`、`SegmentedChoice`、`SliderItem`）
   * `ui/markdown/`：`MarkdownBlock.kt`、`MarkdownParser.kt`（CommonMark GFM + 流式未闭合代码块检测）、`CodeHighlighter.kt`（后台词法高亮 + LRU 缓存）、`MarkdownBlockViews.kt`
-  * `ui/chat/`：`ChatViewModel.kt`（块级扁平化 + 55ms 节流 + 多版本切换/重生成）、`ChatScreen.kt`
-  * `ui/policy/`：`PolicyBottomSheet.kt`（按服务商自适应的策略与后缀选单 + Raw JSON 逃生舱）
-  * `ui/inspector/`：`WireInspectorSheet.kt`（请求/响应透明检视）
-  * `ui/settings/`：`SettingsScreen.kt`（服务商管理 + 拉取模型 + Phase 2 导入入口）
-  * `ui/theme/`：`Theme.kt`、`Type.kt`
+  * `ui/chat/`：`ChatViewModel.kt`（块级扁平化 + 55ms 节流 + 多版本切换/重生成）、`ChatScreen.kt`、`ChatComponents.kt`、`Composer.kt`、`ConversationDrawer.kt`、`ModelPickerSheet.kt`、`SystemPromptDialog.kt`
+  * `ui/policy/`：`PolicyBottomSheet.kt`（三标签页 `路由 / 生成 / 高级` + 固定头部 ID 预览 + 底部操作栏）
+  * `ui/inspector/`：`WireInspectorSheet.kt`（`请求 / 响应 / 请求头` 三标签页检视器）
+  * `ui/settings/`：`SettingsScreen.kt`（`LargeTopAppBar` + 分组外观/服务商/数据/关于）、`ProviderDetailScreen.kt`（全屏服务商编辑页）
+  * `ui/theme/`：`Theme.kt`、`Type.kt`（纯 MD3 默认字阶 + `CodeTextStyle`）、`Motion.kt`（弹簧动效 Token + `pressScale`）
+  * 设计规范文档：`docs/DESIGN.md`
 
 ---
 
@@ -170,3 +176,24 @@
   3. 核验 `git status` 确认两份私人备份 `.zip` 与 `local.properties` 均被严格忽略，完成初始 Git 提交并打上 `v0.1.0` 标签。
   4. 在本文件顶部补充「上下文压缩快速交接卡片」，整理当前版本、验证过的构建命令、模块地图与不可违背红线，确保后续 `/compact` 后无缝续接 Phase 2。
 * **下一步**：等待用户真机试玩 `v0.1.0` 反馈，并在压缩后的新上下文中启动 **Phase 2（Cherry Studio + RikkaHub 大文件流式导入器与冲突预扫描合并）**。
+
+### 2026-12-19 — Session #5：MD3 设计审查与 v0.2.0 界面、动效、触感与性能重做
+* **设计审查发现（问题 → 根因）**：
+  1. **卡顿 / 帧率低**：用户此前安装的是 debug 包（无 R8、无 baseline profile）；`collectAsState` 顶层全量订阅导致重组范围过大；流式输出时频繁 `animateScrollToItem` 互相打架。
+  2. **图标过旧**：启动图标为旧式纯蓝方块 + 双横线气泡，缺少 Android 13 主题图标 monochrome 图层；窗口主题为亮色导致深色模式启动闪白。
+  3. **字阶压平 / 缺少 MD3 质感**：自定义 `Typography` 调小了默认字号；缺少滚动色变、弹性动效、实心激活态图标与规范触控热区（此前存在 15–17dp 图标与 30–34dp 按钮）。
+  4. **策略面板混乱、缺少主次**：模型切换、系统提示词、路由、采样参数与原始 JSON 全堆在一个长滚动面板里。
+  5. **缺少触感反馈**：项目此前没有任何 haptic 调用。
+  6. **抽屉杂乱**：每行会话直接挂载置顶/删除小按钮，视觉噪音大且易误删，缺少日期分组。
+* **完成内容**：
+  1. **工具链与性能**：安装 `platforms;android-36`，升级 AGP `8.10.1`、Compose BOM `2025.10.00`、`material3 1.4.0`、`profileinstaller 1.4.1`；启用 predictive back；改用 `collectAsStateWithLifecycle()` 与智能贴底滚动 + 回到底部 `SmallFloatingActionButton`；`LazyColumn` 接入 `Modifier.animateItem(...)`；为 `release` 构建配置 debug key 签名（保留 R8 minify 与资源收缩），新增 `exportReleaseApk`。
+  2. **设计系统与图标**：新增 `Motion.kt`（standard/expressive/effects 弹簧 token 与 `pressScale`）、`Haptics.kt`（覆盖发送、停止、复制、切换、开关、长按、流式结束/报错）、`SettingsGroup.kt`（Android 16 风格连接式分组卡片）、`UiPrefs.kt`（主题模式 / 动态取色 / 纯黑背景 / 触感开关）；恢复纯 MD3 默认字阶并保留 `CodeTextStyle`；从 Material Symbols Rounded 下载并导入 22 个新矢量图标（含 6 个 `_filled` 激活态版本）；重做渐变气泡启动图标 + monochrome 图层与深浅双启动背景色。
+  3. **聊天页重做**：拆分 `ChatComponents.kt`、`Composer.kt`、`ConversationDrawer.kt`、`ModelPickerSheet.kt`、`SystemPromptDialog.kt`；顶栏模型胶囊打开独立模型选择器、`tune` 带策略徽标、系统提示词独立全屏对话框；抽屉按置顶/今天/昨天/7 天内/更早分组并改用长按菜单 + Snackbar 撤销删除；空状态分步弹簧入场、流式 `TypingDots`、思考卡片旋转箭头与 shimmer。
+  4. **策略面板与设置页重做**：`PolicyBottomSheet` 拆分为 `路由 / 生成 / 高级` 三标签页（带非默认数量徽标）+ 固定头部实际模型 ID 预览 + 固定底部操作栏；`SettingsScreen` 采用 `LargeTopAppBar` + 分组卡片；服务商编辑从 `AlertDialog` 升级为全屏 `ProviderDetailScreen`（含删除确认框）；页面跳转采用 MD3 共享 X 轴动效；`WireInspectorSheet` 改为三标签页；修复 `MarkdownParser.kt` 的 `markerStartNumber` 弃用警告；沉淀设计规范 `docs/DESIGN.md`。
+* **关键决策与退路**：
+  * 核验 `material3 1.4.0` 中 `MaterialExpressiveTheme` / `MotionScheme` 仍为 `internal`，因此继续使用稳定版 `MaterialTheme` 配合自建 `Motion.kt` 弹簧 Token，避免追逐 alpha 依赖抖动。
+  * `release` 包使用 debug key 签名仅供个人自用验证；包名 `dev.onlychat.app` 与 `debug`（`dev.onlychat.app.debug`）不同，可并行安装，但两者的本地数据互相独立。
+* **验证结果**：
+  * Grep 规范检查通过（`ui/` 下无 15–17dp / 30dp / 34dp 残余尺寸，`performHapticFeedback` 接入完整，29 处 `rememberHaptics` 调用）。
+  * `testDebugUnitTest assembleDebug assembleRelease exportDebugApk exportReleaseApk --no-daemon` 全部通过（`BUILD SUCCESSFUL`，R8 minify 与 `lintVitalRelease` 均通过）。
+* **下一步**：等待用户安装 **Release 包**进行真机流畅度、动画手感、震动强度、策略面板结构与新图标反馈，随后推进 **Phase 2（Cherry Studio + RikkaHub 大文件流式导入器）**。
