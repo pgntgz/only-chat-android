@@ -6,10 +6,10 @@
 
 ## 0. 上下文压缩快速交接卡片 (Handoff Checkpoint)
 
-* **当前版本**：`v0.5.0` (`versionCode = 5`)，Git Tag `v0.5.0`
+* **当前版本**：`v0.6.0` (`versionCode = 6`)，Git Tag `v0.6.0`
 * **稳定 APK 输出目录**：`releases/`（已列入 `.gitignore`）
-  * **Release（推荐日常使用）**：`releases/OnlyChat-v0.5.0-release.apk`（`3.9 MB`，启用 R8 混淆压缩与 Baseline Profile，包名 `dev.onlychat.app`，debug key 签名便于自用）
-  * **Debug**：`releases/OnlyChat-v0.5.0-debug.apk`（`32 MB`，包名 `dev.onlychat.app.debug`，可与 Release 并存但数据互相独立）
+  * **Release（推荐日常使用）**：`releases/OnlyChat-v0.6.0-release.apk`（`3.9 MB`，启用 R8 混淆压缩与 Baseline Profile，包名 `dev.onlychat.app`，debug key 签名便于自用）
+  * **Debug**：`releases/OnlyChat-v0.6.0-debug.apk`（`33 MB`，包名 `dev.onlychat.app.debug`，可与 Release 并存但数据互相独立）
 * **后续版本发布规范**：每次可测里程碑递增 `app/build.gradle.kts` 中的 `versionCode` / `versionName`，执行 `exportDebugApk` 与 `exportReleaseApk` 导出到 `releases/`，更新本 `DEVLOG.md` 并提交 Git Commit + Tag。
 * **工具链**：AGP `8.10.1`、`compileSdk = 36`（已安装 `platforms;android-36`）、`minSdk = 29`、`targetSdk = 35`、Compose BOM `2025.10.00`、`material3 = 1.4.0`、`profileinstaller = 1.4.1`。
 * **本机已验证构建命令**（Gradle 需要本机 native 库/Maven 访问，需 `BypassSandbox: true`）：
@@ -268,3 +268,29 @@
   * 执行 `testDebugUnitTest assembleDebug assembleRelease exportDebugApk exportReleaseApk --no-daemon`，全部通过（`BUILD SUCCESSFUL in 1m 39s`）。
   * 导出 `releases/OnlyChat-v0.5.0-release.apk`（`3.9 MB`）与 `releases/OnlyChat-v0.5.0-debug.apk`（`32 MB`）。
 * **下一步**：请用户安装 `releases/OnlyChat-v0.5.0-release.apk` 进行日常真机体验，重点验证新品牌图标、底部模型+右侧思考滑块、弹出式角色面板、设置页层级与自定义项、自动最低思考降级、长对话时间轴与上下文压缩。
+
+### 2026-12-19 — Session #9：v0.6.0 修复品牌 Logo 弧线裁剪、移除 Emoji 与方形波纹、二级快捷菜单、右滑时间轴、消息编辑/分支/收藏/分享、增强上下文压缩与 OCB v1 备份格式规范
+* **完成内容**：
+  1. **修复 25 个品牌 Logo SVG 裁剪/失真根因 (`res/drawable/ic_brand_*.xml` + `BrandIcon.kt`)**：
+     * 定位根因：SVGO 压缩后的紧凑弧线标志位（如 `a14.147 14.147 0 01-4.45-3.001` / `a5.087 5.087 0 110 10.174`）缺少空格分隔，Android `PathParser` 将其误解析导致 OpenRouter、Google/Gemini、Zhipu、Grok 等严重畸变裁剪。
+     * 编写完整 SVG path tokenizer 规范化全部 30 个 `ic_brand_*.xml` 的命令与弧线标志位（100% 显式空格分隔）；同时优化 `Yi`（自适应单色）与 `Cohere`（`#4CA98F`）在深色/OLED 背景下的对比度。
+  2. **彻底移除 Emoji + 修复输入框方形波纹 + 二级快捷菜单 (`Composer.kt`, `ChatComponents.kt`, `SettingsScreen.kt`)**：
+     * 全局清除 UI 中的 `⚡` Emoji，缓存命中改为 Material Symbols `ic_layers` 矢量图标 + 数字。
+     * 所有底部胶囊/图标按钮改为 `Surface(onClick = ...)`（波纹严格按圆角/圆形裁剪，消除方形波纹）。
+     * 移除底部晦涩难懂的猪（`ic_savings`）与闪电（`ic_bolt`）路由图标，收拢为一个清晰的 **`更多 / 快捷选项` (`ic_more_horiz`) 二级下拉菜单**（带红点提示激活状态），内含：联网搜索、路由偏好（统一 `ic_route` 图标 + 文字状态）、压缩上下文、完整 API 策略与参数。
+  3. **右滑式对话时间轴 (`TimelineSheet.kt` → `RightTimelineOverlay`)**：
+     * 移除了顶栏显眼的时间轴按钮，改为在聊天区域**向左滑动时从右侧平滑滑出时间轴面板**（右滑或点遮罩收起），顶栏溢出菜单保留备用入口，并新增「仅看收藏」筛选芯片。
+  4. **无妥协消息操作 (`MessageActionsSheet.kt` + `ChatRepository.kt` + Room v2 → v3)**：
+     * Room 升至 `v3`，新增无损 `MIGRATION_2_3`（`message_nodes.isBookmarked`）。
+     * 下载 5 个 Material Symbols Rounded 图标（`ic_bookmark`、`ic_bookmark_filled`、`ic_share`、`ic_branch`、`ic_more_horiz`）。
+     * **长按用户气泡 / AI 标题** 或点击 **AI 底部更多按钮** 弹出 `MessageActionsSheet`，支持：**编辑（用户支持「仅保存」与「保存并重发」，AI 支持直接编辑回复）**、**重新生成**、**从此处建立分支对话**、**收藏/取消收藏（时间轴同步过滤）**、**复制全文**、**系统分享**、**查看实际请求**、**删除消息**。
+  5. **增强上下文压缩 (`CompactionSheet.kt` + `ChatViewModel.kt`)**：
+     * 支持**自由选择压缩所用模型**（带品牌图标下拉，方便用便宜快速模型做总结）。
+     * 支持**3 档压缩详略程度**（`极简` / `标准` / `详细`）。
+     * 强化查看与编辑体验（「查看与编辑压缩摘要」对话框）。
+  6. **原生备份格式规范设计 (`docs/BACKUP_FORMAT.md`)**：
+     * 设计 **OnlyChat Backup Format (`.onlychat.zip`, OCB v1)**：JSONL 流式架构防 OOM、`manifest.json` 版本与 SHA-256 校验、严格 UTC 毫秒时间戳（避免 `0L`）、服务商/API Key 显式 opt-in 开关、完整保留分支变体/思考/压缩检查点/收藏状态与去重哈希。
+* **验证结果**：
+  * 执行 `testDebugUnitTest assembleDebug assembleRelease exportDebugApk exportReleaseApk --no-daemon` 全部通过（`BUILD SUCCESSFUL in 1m 39s`）。
+  * 已通过 ADB 覆盖安装 `releases/OnlyChat-v0.6.0-debug.apk` 到连接设备（`dev.onlychat.app.debug`），未触碰正式包 `dev.onlychat.app`。
+* **下一步**：请用户在手机上直接测试 `v0.6.0`（重点查看服务商页面的品牌 Logo 是否全部正常、输入框底部波纹与二级菜单、左滑呼出右侧时间轴、长按消息编辑重发/分支/收藏/分享、上下文压缩选模型与详略程度）。

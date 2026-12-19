@@ -77,7 +77,7 @@ fun brandForModelOrProvider(
         )
         m.contains("command") || m.contains("cohere") -> BrandSpec(
             iconRes = R.drawable.ic_brand_cohere,
-            tint = Color(0xFF39594D)
+            tint = Color(0xFF4CA98F)
         )
         m.contains("doubao") || m.contains("bytedance") -> BrandSpec(
             iconRes = R.drawable.ic_brand_doubao,
@@ -89,7 +89,7 @@ fun brandForModelOrProvider(
         )
         m.startsWith("yi-") || m.contains("/yi-") || m.contains("01-ai") -> BrandSpec(
             iconRes = R.drawable.ic_brand_yi,
-            tint = Color(0xFF003425)
+            tint = null
         )
         m.contains("step-") || m.contains("stepfun") -> BrandSpec(
             iconRes = R.drawable.ic_brand_stepfun,
@@ -175,7 +175,7 @@ fun brandForModelOrProvider(
         )
         n.contains("cohere") -> BrandSpec(
             iconRes = R.drawable.ic_brand_cohere,
-            tint = Color(0xFF39594D)
+            tint = Color(0xFF4CA98F)
         )
         n.contains("doubao") || n.contains("火山") || n.contains("volc") || n.contains("豆包") -> BrandSpec(
             iconRes = R.drawable.ic_brand_doubao,

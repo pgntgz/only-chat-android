@@ -118,6 +118,7 @@ data class MessageNodeEntity(
     val conversationId: String,
     val nodeIndex: Int,
     val selectedVariantIndex: Int = 0,
+    val isBookmarked: Boolean = false,
     val createdAt: Long = System.currentTimeMillis()
 )
 
