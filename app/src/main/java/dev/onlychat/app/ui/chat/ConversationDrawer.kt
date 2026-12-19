@@ -1,11 +1,14 @@
 package dev.onlychat.app.ui.chat
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,18 +18,24 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
@@ -40,6 +49,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.onlychat.app.R
+import dev.onlychat.app.data.db.AssistantEntity
 import dev.onlychat.app.data.db.ConversationSummary
 import dev.onlychat.app.ui.common.rememberHaptics
 import java.util.Calendar
@@ -74,21 +84,38 @@ private fun startOfTodayMillis(): Long {
 
 @Composable
 fun ConversationDrawerContent(
+    assistants: List<AssistantEntity>,
+    selectedAssistantFilterId: String?,
     summaries: List<ConversationSummary>,
     searchQuery: String,
     searchResults: List<ConversationSummary>,
     activeConversationId: String?,
+    onSelectAssistantFilter: (String?) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onNewConversation: () -> Unit,
     onSelectConversation: (String) -> Unit,
     onTogglePin: (String, Boolean) -> Unit,
+    onMoveConversation: (String, String) -> Unit,
     onRequestDelete: (ConversationSummary) -> Unit,
+    onOpenAssistants: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val haptics = rememberHaptics()
-    val listToShow = if (searchQuery.isBlank()) summaries else searchResults
-    val startOfToday = remember { startOfTodayMillis() }
+    var movingSummary by remember { mutableStateOf<ConversationSummary?>(null) }
 
+    val baseList = if (searchQuery.isBlank()) summaries else searchResults
+    val listToShow = remember(baseList, selectedAssistantFilterId) {
+        if (selectedAssistantFilterId == null) baseList
+        else baseList.filter { it.assistantId == selectedAssistantFilterId }
+    }
+    val convCountByAssistant = remember(summaries) {
+        summaries.groupingBy { it.assistantId }.eachCount()
+    }
+    val activeFilterAssistant = remember(assistants, selectedAssistantFilterId) {
+        assistants.firstOrNull { it.id == selectedAssistantFilterId }
+    }
+
+    val startOfToday = remember { startOfTodayMillis() }
     val grouped = remember(listToShow, startOfToday) {
         DateBucket.entries.mapNotNull { bucket ->
             val items = listToShow.filter { bucketFor(it, startOfToday) == bucket }
@@ -102,13 +129,51 @@ fun ConversationDrawerContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
                     text = "OnlyChat",
                     style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.padding(horizontal = 12.dp)
                 )
+
+                // Assistant filter chips
+                if (assistants.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedAssistantFilterId == null,
+                            onClick = {
+                                if (selectedAssistantFilterId != null) haptics.tick()
+                                onSelectAssistantFilter(null)
+                            },
+                            label = { Text("全部 (${summaries.size})") }
+                        )
+                        assistants.forEach { assistant ->
+                            val count = convCountByAssistant[assistant.id] ?: 0
+                            val selected = selectedAssistantFilterId == assistant.id
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    if (!selected) haptics.tick()
+                                    onSelectAssistantFilter(assistant.id)
+                                },
+                                label = {
+                                    Text(
+                                        text = "${assistant.name} ($count)",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+
                 ExtendedFloatingActionButton(
                     onClick = {
                         haptics.confirm()
@@ -123,9 +188,20 @@ fun ConversationDrawerContent(
                             modifier = Modifier.size(24.dp)
                         )
                     },
-                    text = { Text("新对话") },
+                    text = {
+                        Text(
+                            text = if (activeFilterAssistant != null) {
+                                "与「${activeFilterAssistant.name}」新建"
+                            } else {
+                                "新对话"
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     modifier = Modifier.fillMaxWidth()
                 )
+
                 TextField(
                     value = searchQuery,
                     onValueChange = onSearchQueryChange,
@@ -190,6 +266,7 @@ fun ConversationDrawerContent(
                             selected = activeConversationId == summary.id,
                             onClick = { onSelectConversation(summary.id) },
                             onTogglePin = { onTogglePin(summary.id, summary.isPinned) },
+                            onMove = { movingSummary = summary },
                             onDelete = { onRequestDelete(summary) }
                         )
                     }
@@ -198,20 +275,75 @@ fun ConversationDrawerContent(
 
             Spacer(Modifier.height(4.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            NavigationDrawerItem(
-                selected = false,
-                onClick = onOpenSettings,
-                icon = {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_settings),
-                        contentDescription = null,
-                        modifier = Modifier.size(24.dp)
-                    )
-                },
-                label = { Text("服务商与设置") },
-                modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).padding(vertical = 8.dp)
-            )
+            Column(modifier = Modifier.padding(vertical = 6.dp)) {
+                NavigationDrawerItem(
+                    selected = false,
+                    onClick = {
+                        haptics.tick()
+                        onOpenAssistants()
+                    },
+                    icon = {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_person),
+                            contentDescription = null,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    },
+                    label = { Text("角色与提示词模块") },
+                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                )
+                NavigationDrawerItem(
+                    selected = false,
+                    onClick = {
+                        haptics.tick()
+                        onOpenSettings()
+                    },
+                    icon = {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_settings),
+                            contentDescription = null,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    },
+                    label = { Text("服务商与设置") },
+                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                )
+            }
         }
+    }
+
+    movingSummary?.let { summary ->
+        AlertDialog(
+            onDismissRequest = { movingSummary = null },
+            title = { Text("移动到角色") },
+            text = {
+                Column {
+                    assistants.forEach { assistant ->
+                        ListItem(
+                            leadingContent = {
+                                RadioButton(
+                                    selected = summary.assistantId == assistant.id,
+                                    onClick = null
+                                )
+                            },
+                            headlineContent = { Text(assistant.name) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    haptics.confirm()
+                                    onMoveConversation(summary.id, assistant.id)
+                                    movingSummary = null
+                                }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { movingSummary = null }) {
+                    Text("取消")
+                }
+            }
+        )
     }
 }
 
@@ -222,6 +354,7 @@ private fun DrawerConversationRow(
     selected: Boolean,
     onClick: () -> Unit,
     onTogglePin: () -> Unit,
+    onMove: () -> Unit,
     onDelete: () -> Unit
 ) {
     val haptics = rememberHaptics()
@@ -261,7 +394,6 @@ private fun DrawerConversationRow(
             },
             modifier = Modifier.fillMaxWidth()
         )
-        // Transparent overlay for long-press menu without breaking drawer selection visuals
         Box(
             modifier = Modifier
                 .matchParentSize()
@@ -292,6 +424,21 @@ private fun DrawerConversationRow(
                     menuExpanded = false
                     haptics.tick()
                     onTogglePin()
+                }
+            )
+            DropdownMenuItem(
+                leadingIcon = {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_folder_open),
+                        contentDescription = null,
+                        modifier = Modifier.size(24.dp)
+                    )
+                },
+                text = { Text("移动到其他角色") },
+                onClick = {
+                    menuExpanded = false
+                    haptics.tick()
+                    onMove()
                 }
             )
             DropdownMenuItem(

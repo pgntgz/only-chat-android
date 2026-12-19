@@ -62,6 +62,7 @@ fun SettingsScreen(
     onHapticsChange: (Boolean) -> Unit,
     onOpenProvider: (String) -> Unit,
     onAddProvider: () -> Unit,
+    onOpenImport: () -> Unit,
     onBack: () -> Unit
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -258,36 +259,26 @@ fun SettingsScreen(
                                 Icon(
                                     painter = painterResource(R.drawable.ic_history),
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(24.dp)
                                 )
                             },
-                            headlineContent = {
-                                Text(
-                                    "导入历史记录",
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                                )
-                            },
+                            headlineContent = { Text("导入历史记录") },
                             supportingContent = {
-                                Text(
-                                    "支持流式导入 Cherry Studio (.zip/.json) 与 RikkaHub (.zip/.db)",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                                )
+                                Text("流式导入 Cherry Studio (.zip/.json) 与 RikkaHub (.zip/.db)，保留多版本节点")
                             },
                             trailingContent = {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh
-                                ) {
-                                    Text(
-                                        text = "即将推出",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
-                                }
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_chevron_right),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(24.dp)
+                                )
                             },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onOpenImport)
                         )
                     }
                 }
