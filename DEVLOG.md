@@ -6,10 +6,10 @@
 
 ## 0. 上下文压缩快速交接卡片 (Handoff Checkpoint)
 
-* **当前版本**：`v0.7.0` (`versionCode = 7`)，Git Tag `v0.7.0`
+* **当前版本**：`v0.8.0` (`versionCode = 8`)，Git Tag `v0.8.0`
 * **稳定 APK 输出目录**：`releases/`（已列入 `.gitignore`）
-  * **Release（推荐日常使用）**：`releases/OnlyChat-v0.7.0-release.apk`（`3.9 MB`，启用 R8 混淆压缩与 Baseline Profile，包名 `dev.onlychat.app`，debug key 签名便于自用）
-  * **Debug**：`releases/OnlyChat-v0.7.0-debug.apk`（`33 MB`，包名 `dev.onlychat.app.debug`，可与 Release 并存但数据互相独立）
+  * **Release（推荐日常使用）**：`releases/OnlyChat-v0.8.0-release.apk`（`3.9 MB`，启用 R8 混淆压缩与 Baseline Profile，包名 `dev.onlychat.app`，debug key 签名便于自用）
+  * **Debug**：`releases/OnlyChat-v0.8.0-debug.apk`（`34 MB`，包名 `dev.onlychat.app.debug`，可与 Release 并存但数据互相独立）
 * **后续版本发布规范**：每次可测里程碑递增 `app/build.gradle.kts` 中的 `versionCode` / `versionName`，执行 `exportDebugApk` 与 `exportReleaseApk` 导出到 `releases/`，更新本 `DEVLOG.md` 并提交 Git Commit + Tag。
 * **工具链**：AGP `8.10.1`、`compileSdk = 36`（已安装 `platforms;android-36`）、`minSdk = 29`、`targetSdk = 35`、Compose BOM `2025.10.00`、`material3 = 1.4.0`、`profileinstaller = 1.4.1`。
 * **本机已验证构建命令**（Gradle 需要本机 native 库/Maven 访问，需 `BypassSandbox: true`）：
@@ -313,3 +313,31 @@
   * 通过 ADB 覆盖安装 `releases/OnlyChat-v0.7.0-debug.apk` 到 `00152151L001330`（`dev.onlychat.app.debug`），未触碰正式包 `dev.onlychat.app`。
   * 真机截图复核确认：左→右滑动正常呼出抽屉、右→左滑动正常呼出时间轴、在时间轴上右滑正常关闭、用户气泡/输入框/抽屉/模型选择器视觉明显收敛干净。
 * **下一步**：请用户确认桌面新图标与 `v0.7.0` 整体观感；后续可按优先级推进 OCB v1 原生备份导出/导入实现或 `ZhiPu` 重复服务商去重提示。
+
+### 2026-12-19 — Session #11：v0.8.0 一体化输入框与现代快捷菜单、全屏时间轴与跳转性能修复、抽屉搜索 IME 截断修复、Wire Inspector 直达入口、多套舒适配色预设与自定义/思源等宽黑体下载
+* **完成内容**：
+  1. **修复左侧抽屉搜索框在键盘弹出时的渲染截断问题 (`ConversationDrawer.kt`)**：
+     * 根据实机截图确认：打开键盘后列表顶部的「今天」标题被裁切成半截。
+     * 为抽屉容器补齐 `imePadding()`，为 `LazyColumn` 增加 `clipToBounds()` 并在搜索栏与列表间增加细微分割线；同时在 IME 展开时自动隐藏底部 `切换角色` 卡片，为搜索结果留出充足空间。
+  2. **一体化输入框与现代 MD3 快捷工具面板 (`Composer.kt`)**：
+     * 移除输入框与底部工具栏之间生硬的分割线，回归清爽整体卡片观感。
+     * 移除底部重复显示的完整模型 ID 文字，仅保留精致的**圆形服务商 Logo 按钮**（顶栏已展示模型名）。
+     * 将陈旧的 `DropdownMenu` 替换为现代 **MD3 `ModalBottomSheet`「快捷工具」面板**（联网搜索开关卡片、路由偏好切换卡片、压缩上下文与 API 策略操作行）。
+  3. **全屏时间轴 + 用户/助手区分 + 长对话跳转性能修复 (`TimelineSheet.kt`, `ChatViewModel.kt`, `ChatScreen.kt`)**：
+     * `RightTimelineOverlay` 升级为**全屏滑入页面**（左滑呼出、右滑返回，顶部含返回/顶部/最新按钮、搜索栏与 `全部 / 收藏 / 压缩点` 筛选芯片）。
+     * `TimelineEntry` 新增 `assistantPreview`，每轮卡片清晰区分「**你**」的提问正文与缩进带主色竖条的 **AI 回复摘要及模型名**。
+     * 优化 `jumpToNode` 跳转性能：距离 `> 10` 项时改用瞬时 `scrollToItem` 避免 `animateScrollToItem` 强制测量中间全部 Markdown 块导致的掉帧卡顿；短距离保留平滑动画。
+     * 搜索栏占位符收紧为单行 `搜索消息、模型或 #轮次…`（带省略号保护），实机复核不再换行。
+  4. **恢复消息右下角请求详情（Wire Inspector）直达按钮 (`ChatComponents.kt`)**：
+     * 在 `AssistantFooterView` 右侧恢复独立的 **`ic_data_object`** 按钮（只要存在 `wireTraceJson` 即可一键查看，不再依赖 Token 用量条是否显示），并同步柔和化缓存命中徽章配色。
+  5. **多套舒适配色预设 + 自定义字体与一键下载思源等宽黑体 (`UiPrefs.kt`, `Theme.kt`, `Type.kt`, `FontManager.kt`, `SettingsScreen.kt`, `MainActivity.kt`, `OnlyChatApp.kt`)**：
+     * 新增 6 套精心调校的 MD3 双色配色预设：**动态取色**、**静谧靛蓝**、**暖纸阅读**、**深邃墨蓝**、**苔绿护眼**、**暮光雾紫**，在设置页提供横向预览色卡选择（并兼容纯黑背景）。
+     * 新增 `FontManager.kt`，不膨胀 APK 体积，支持：
+       * **一键下载并校验应用** Google 官方开源单文件 **思源等宽黑体 (`NotoSansMonoCJKsc-Regular.otf`)** 与 **思源黑体 (`NotoSansCJKsc-Regular.otf`)**；
+       * **SAF 本地导入** `.ttf` / `.otf` / `.ttc` 字体；
+       * 实时中英文/代码预览、下载进度条与一键恢复系统默认。
+* **验证结果**：
+  * 执行 `testDebugUnitTest assembleDebug assembleRelease exportDebugApk exportReleaseApk --no-daemon` 与搜索栏微调后重编译全部通过（`BUILD SUCCESSFUL`）。
+  * 通过 ADB 覆盖安装 `releases/OnlyChat-v0.8.0-debug.apk` 到 `00152151L001330`（`dev.onlychat.app.debug`），未触碰正式包 `dev.onlychat.app`。
+  * 真机截图复核确认：一体化输入框、现代 `快捷工具` 底部面板、抽屉搜索栏 IME 展开无截断、全屏时间轴清晰区分用户/AI 回复、设置页多套配色预设色卡与字体入口均表现清爽协调。
+* **下一步**：等待用户对 `v0.8.0` 配色预设、思源等宽黑体下载/导入体验、全屏时间轴与长对话跳转流畅度的反馈；后续按需推进 OCB v1 原生备份导出/导入、`ZhiPu` 重复服务商去重提示及 `LocalClipboard` 弃用告警清理。

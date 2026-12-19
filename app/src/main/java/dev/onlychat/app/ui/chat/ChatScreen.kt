@@ -256,7 +256,12 @@ fun ChatScreen(
             val listIndex = idxInItems + if (hasSysPromptHeader) 1 else 0
             highlightedNodeId = targetNodeId
             scope.launch {
-                listState.animateScrollToItem(listIndex)
+                val distance = kotlin.math.abs(listIndex - listState.firstVisibleItemIndex)
+                if (distance > 10) {
+                    listState.scrollToItem(listIndex)
+                } else {
+                    listState.animateScrollToItem(listIndex)
+                }
             }
         }
     }

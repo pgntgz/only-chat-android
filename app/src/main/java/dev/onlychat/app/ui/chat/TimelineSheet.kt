@@ -5,29 +5,30 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,7 +39,6 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,7 +46,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.onlychat.app.R
@@ -55,6 +57,7 @@ import dev.onlychat.app.ui.theme.Motion
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 @Immutable
 data class TimelineEntry(
@@ -63,14 +66,19 @@ data class TimelineEntry(
     val isCompaction: Boolean,
     val isBookmarked: Boolean = false,
     val preview: String,
+    val assistantPreview: String? = null,
     val assistantModel: String?,
     val timestamp: Long
 )
 
+private enum class TimelineFilter {
+    ALL, BOOKMARKED, COMPACTION
+}
+
 /**
- * Right-side slide-in timeline overlay panel.
+ * Full-page slide-in timeline overlay.
  * Triggered by swiping left on the chat area or from the overflow menu.
- * Swiping right on the panel (or tapping the scrim / close button) dismisses it.
+ * Swiping right (or tapping close) dismisses it.
  */
 @Composable
 fun RightTimelineOverlay(
@@ -83,180 +91,173 @@ fun RightTimelineOverlay(
 ) {
     val haptics = rememberHaptics()
     var query by remember { mutableStateOf("") }
-    var onlyBookmarked by remember { mutableStateOf(false) }
+    var activeFilter by remember { mutableStateOf(TimelineFilter.ALL) }
     val timeFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
 
+    val turnCount = remember(entries) { entries.count { !it.isCompaction } }
     val bookmarkCount = remember(entries) { entries.count { it.isBookmarked } }
-    val filtered = remember(entries, query, onlyBookmarked) {
-        val base = if (onlyBookmarked) entries.filter { it.isBookmarked } else entries
+    val compactionCount = remember(entries) { entries.count { it.isCompaction } }
+
+    val filtered = remember(entries, query, activeFilter) {
+        val base = when (activeFilter) {
+            TimelineFilter.ALL -> entries
+            TimelineFilter.BOOKMARKED -> entries.filter { it.isBookmarked }
+            TimelineFilter.COMPACTION -> entries.filter { it.isCompaction }
+        }
         val q = query.trim().lowercase()
         if (q.isBlank()) base
         else base.filter {
             it.preview.lowercase().contains(q) ||
+                it.assistantPreview?.lowercase()?.contains(q) == true ||
                 "#${it.turnNumber}".contains(q) ||
                 it.assistantModel?.lowercase()?.contains(q) == true
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        // Dim scrim
-        AnimatedVisibility(
-            visible = visible,
-            enter = fadeIn(Motion.effectsFast()),
-            exit = fadeOut(Motion.effectsFast())
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.42f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onDismiss
-                    )
-            )
-        }
+    val density = LocalDensity.current
+    val slopPx = with(density) { 14.dp.toPx() }
+    val dismissThresholdPx = with(density) { 80.dp.toPx() }
 
-        // Right-aligned panel
-        AnimatedVisibility(
-            visible = visible,
-            enter = slideInHorizontally(animationSpec = Motion.spatialDefault()) { it } + fadeIn(Motion.effectsFast()),
-            exit = slideOutHorizontally(animationSpec = Motion.spatialDefault()) { it } + fadeOut(Motion.effectsFast()),
-            modifier = Modifier.align(Alignment.CenterEnd)
-        ) {
-            var dragAccumulator by remember { mutableFloatStateOf(0f) }
-            Surface(
-                shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                tonalElevation = 3.dp,
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .width(308.dp)
-                    .pointerInput(Unit) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { dragAccumulator = 0f },
-                            onHorizontalDrag = { _, dragAmount ->
-                                if (dragAmount > 0f) {
-                                    dragAccumulator += dragAmount
-                                }
-                            },
-                            onDragEnd = {
-                                if (dragAccumulator > 90f) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = slideInHorizontally(animationSpec = Motion.spatialDefault()) { it } + fadeIn(Motion.effectsFast()),
+        exit = slideOutHorizontally(animationSpec = Motion.spatialDefault()) { it } + fadeOut(Motion.effectsFast()),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(onDismiss) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val pointerId = down.id
+                        var totalDx = 0f
+                        var totalDy = 0f
+                        var lockedRight = false
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                            if (!change.pressed) {
+                                if (lockedRight && totalDx > dismissThresholdPx) {
                                     haptics.tick()
                                     onDismiss()
                                 }
-                                dragAccumulator = 0f
+                                break
                             }
-                        )
+                            val dx = change.position.x - change.previousPosition.x
+                            val dy = change.position.y - change.previousPosition.y
+                            totalDx += dx
+                            totalDy += dy
+
+                            if (!lockedRight) {
+                                if (abs(totalDy) > slopPx && abs(totalDy) >= abs(totalDx)) {
+                                    // Vertical scroll inside LazyColumn
+                                    return@awaitEachGesture
+                                }
+                                if (totalDx < -slopPx) {
+                                    return@awaitEachGesture
+                                }
+                                if (totalDx > slopPx && abs(totalDx) > abs(totalDy) * 1.25f) {
+                                    lockedRight = true
+                                    change.consume()
+                                }
+                            } else {
+                                change.consume()
+                            }
+                        }
                     }
+                }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
             ) {
-                Column(
+                // Full-page Header
+                Row(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                    IconButton(
+                        onClick = {
+                            haptics.tick()
+                            onDismiss()
+                        }
                     ) {
                         Icon(
-                            painter = painterResource(R.drawable.ic_toc),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            painter = painterResource(R.drawable.ic_arrow_back),
+                            contentDescription = "返回对话",
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "对话时间轴",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "$turnCount 轮对话 · 右滑返回",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            haptics.tick()
+                            onJumpTop()
+                            onDismiss()
+                        }
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_arrow_upward),
+                            contentDescription = "跳到顶部",
                             modifier = Modifier.size(20.dp)
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "对话时间轴",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = "${entries.count { !it.isCompaction }} 轮 · 左滑打开 / 右滑收起",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                haptics.tick()
-                                onDismiss()
-                            },
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_close),
-                                contentDescription = "关闭",
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
                     }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        AssistChip(
-                            onClick = {
-                                haptics.tick()
-                                onJumpTop()
-                                onDismiss()
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_arrow_upward),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            label = { Text("顶部") }
-                        )
-                        AssistChip(
-                            onClick = {
-                                haptics.tick()
-                                onJumpBottom()
-                                onDismiss()
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_arrow_downward),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            label = { Text("最新") }
-                        )
-                        if (bookmarkCount > 0 || onlyBookmarked) {
-                            FilterChip(
-                                selected = onlyBookmarked,
-                                onClick = {
-                                    haptics.toggle(!onlyBookmarked)
-                                    onlyBookmarked = !onlyBookmarked
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        painter = painterResource(
-                                            if (onlyBookmarked) R.drawable.ic_bookmark_filled else R.drawable.ic_bookmark
-                                        ),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                },
-                                label = { Text("收藏 $bookmarkCount") }
-                            )
+                    IconButton(
+                        onClick = {
+                            haptics.tick()
+                            onJumpBottom()
+                            onDismiss()
                         }
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_arrow_downward),
+                            contentDescription = "跳到最新",
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
+                }
 
-                    if (entries.size > 6) {
+                // Search bar + filter chips
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (entries.size > 4) {
                         TextField(
                             value = query,
                             onValueChange = { query = it },
-                            placeholder = { Text("搜索关键词或 #轮次…") },
+                            placeholder = {
+                                Text(
+                                    text = "搜索消息、模型或 #轮次…",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
                             leadingIcon = {
                                 Icon(
                                     painter = painterResource(R.drawable.ic_search),
                                     contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             },
                             trailingIcon = {
@@ -282,111 +283,309 @@ fun RightTimelineOverlay(
                         )
                     }
 
-                    LazyColumn(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (filtered.isEmpty()) {
-                            item {
-                                Text(
-                                    text = if (onlyBookmarked) "还没有收藏的消息节点" else "没有匹配的对话节点",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(16.dp)
+                    if (bookmarkCount > 0 || compactionCount > 0) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = activeFilter == TimelineFilter.ALL,
+                                onClick = {
+                                    haptics.tick()
+                                    activeFilter = TimelineFilter.ALL
+                                },
+                                label = { Text("全部 ($turnCount)") }
+                            )
+                            if (bookmarkCount > 0 || activeFilter == TimelineFilter.BOOKMARKED) {
+                                FilterChip(
+                                    selected = activeFilter == TimelineFilter.BOOKMARKED,
+                                    onClick = {
+                                        haptics.tick()
+                                        activeFilter = if (activeFilter == TimelineFilter.BOOKMARKED) TimelineFilter.ALL else TimelineFilter.BOOKMARKED
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            painter = painterResource(
+                                                if (activeFilter == TimelineFilter.BOOKMARKED) R.drawable.ic_bookmark_filled
+                                                else R.drawable.ic_bookmark
+                                            ),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = { Text("收藏 ($bookmarkCount)") }
+                                )
+                            }
+                            if (compactionCount > 0 || activeFilter == TimelineFilter.COMPACTION) {
+                                FilterChip(
+                                    selected = activeFilter == TimelineFilter.COMPACTION,
+                                    onClick = {
+                                        haptics.tick()
+                                        activeFilter = if (activeFilter == TimelineFilter.COMPACTION) TimelineFilter.ALL else TimelineFilter.COMPACTION
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_compress),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = { Text("压缩点 ($compactionCount)") }
                                 )
                             }
                         }
-                        items(filtered, key = { it.nodeId }) { entry ->
-                            Surface(
+                    }
+                }
+
+                Spacer(Modifier.height(6.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f))
+
+                // Fast LazyColumn list
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (filtered.isEmpty()) {
+                        item(key = "empty") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 48.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = when (activeFilter) {
+                                        TimelineFilter.BOOKMARKED -> "还没有收藏的消息节点"
+                                        TimelineFilter.COMPACTION -> "还没有上下文压缩点"
+                                        TimelineFilter.ALL -> "没有匹配的对话节点"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    items(
+                        items = filtered,
+                        key = { it.nodeId },
+                        contentType = { if (it.isCompaction) "compaction" else "turn" }
+                    ) { entry ->
+                        if (entry.isCompaction) {
+                            CompactionTimelineCard(
+                                entry = entry,
+                                timeFmt = timeFmt,
                                 onClick = {
                                     haptics.tick()
                                     onJumpToNode(entry.nodeId)
                                     onDismiss()
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (entry.isCompaction) {
-                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainer
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 10.dp, vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(9.dp)
-                                ) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = if (entry.isCompaction) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceContainerHighest
-                                        },
-                                        modifier = Modifier.size(28.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            if (entry.isCompaction) {
-                                                Icon(
-                                                    painter = painterResource(R.drawable.ic_compress),
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                                    modifier = Modifier.size(15.dp)
-                                                )
-                                            } else {
-                                                Text(
-                                                    text = "${entry.turnNumber}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-                                    }
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(
-                                                text = if (entry.isCompaction) "上下文压缩检查点" else entry.preview,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            if (entry.isBookmarked) {
-                                                Spacer(Modifier.width(4.dp))
-                                                Icon(
-                                                    painter = painterResource(R.drawable.ic_bookmark_filled),
-                                                    contentDescription = "已收藏",
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                            }
-                                        }
-                                        val meta = buildString {
-                                            if (entry.timestamp > 0L) append(timeFmt.format(Date(entry.timestamp)))
-                                            entry.assistantModel?.takeIf { it.isNotBlank() }?.let {
-                                                if (isNotEmpty()) append(" · ")
-                                                append(it.substringAfterLast('/'))
-                                            }
-                                        }
-                                        if (meta.isNotBlank()) {
-                                            Text(
-                                                text = meta,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
                                 }
-                            }
+                            )
+                        } else {
+                            TurnTimelineCard(
+                                entry = entry,
+                                timeFmt = timeFmt,
+                                onClick = {
+                                    haptics.tick()
+                                    onJumpToNode(entry.nodeId)
+                                    onDismiss()
+                                }
+                            )
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactionTimelineCard(
+    entry: TimelineEntry,
+    timeFmt: SimpleDateFormat,
+    onClick: () -> Unit
+) {
+    val timeText = remember(entry.timestamp) {
+        if (entry.timestamp > 0L) timeFmt.format(Date(entry.timestamp)) else ""
+    }
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                modifier = Modifier.size(32.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_compress),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "上下文压缩检查点",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                if (entry.preview.isNotBlank()) {
+                    Text(
+                        text = entry.preview,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (timeText.isNotBlank()) {
+                    Text(
+                        text = timeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TurnTimelineCard(
+    entry: TimelineEntry,
+    timeFmt: SimpleDateFormat,
+    onClick: () -> Unit
+) {
+    val timeText = remember(entry.timestamp) {
+        if (entry.timestamp > 0L) timeFmt.format(Date(entry.timestamp)) else ""
+    }
+    val shortModel = remember(entry.assistantModel) {
+        entry.assistantModel?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+    }
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Turn metadata header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest
+                ) {
+                    Text(
+                        text = "#${entry.turnNumber}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+                if (timeText.isNotBlank()) {
+                    Text(
+                        text = timeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                if (entry.isBookmarked) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_bookmark_filled),
+                        contentDescription = "已收藏",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            // User message section (distinct bright foreground + "你" marker)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest
+                ) {
+                    Text(
+                        text = "你",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                    )
+                }
+                Text(
+                    text = entry.preview,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            // Assistant reply section (visually indented with subtle vertical rail & muted tone)
+            if (!entry.assistantPreview.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 6.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(2.dp)
+                            .height(34.dp)
+                            .background(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                                CircleShape
+                            )
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = shortModel ?: "助手回复",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = entry.assistantPreview,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
