@@ -3,7 +3,6 @@ package dev.onlychat.app.ui.chat
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,32 +12,36 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,6 +88,7 @@ private fun startOfTodayMillis(): Long {
     }.timeInMillis
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ConversationDrawerContent(
     assistants: List<AssistantEntity>,
@@ -106,6 +110,7 @@ fun ConversationDrawerContent(
 ) {
     val haptics = rememberHaptics()
     var movingSummary by remember { mutableStateOf<ConversationSummary?>(null) }
+    var showRolePicker by remember { mutableStateOf(false) }
 
     val activeAssistant = remember(assistants, selectedAssistantId) {
         assistants.firstOrNull { it.id == selectedAssistantId }
@@ -132,7 +137,7 @@ fun ConversationDrawerContent(
 
     ModalDrawerSheet(modifier = Modifier.width(312.dp)) {
         Column(modifier = Modifier.fillMaxHeight()) {
-            // Top header: current role + edit button + New chat + Search
+            // Top header: current role (clickable to open role picker) + edit + New chat + Search
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -143,22 +148,40 @@ fun ConversationDrawerContent(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_person),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                    Row(
                         modifier = Modifier
-                            .padding(start = 6.dp)
-                            .size(24.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = activeAssistant?.name ?: "默认助手",
-                        style = MaterialTheme.typography.titleLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
+                            .weight(1f)
+                            .clickable {
+                                haptics.tick()
+                                showRolePicker = true
+                            }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_person),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .padding(start = 4.dp)
+                                .size(24.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = activeAssistant?.name ?: "默认助手",
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            painter = painterResource(R.drawable.ic_expand_more),
+                            contentDescription = "切换角色",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                     activeAssistant?.let { a ->
                         IconButton(
                             onClick = {
@@ -169,7 +192,7 @@ fun ConversationDrawerContent(
                             Icon(
                                 painter = painterResource(R.drawable.ic_edit),
                                 contentDescription = "编辑当前角色",
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                     }
@@ -201,7 +224,7 @@ fun ConversationDrawerContent(
                         Icon(
                             painter = painterResource(R.drawable.ic_search),
                             contentDescription = null,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     },
                     trailingIcon = {
@@ -210,7 +233,7 @@ fun ConversationDrawerContent(
                                 Icon(
                                     painter = painterResource(R.drawable.ic_close),
                                     contentDescription = "清除",
-                                    modifier = Modifier.size(24.dp)
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                         }
@@ -265,68 +288,59 @@ fun ConversationDrawerContent(
                 }
             }
 
-            // Bottom role switcher strip (primary navigation between roles)
+            // Bottom role switcher trigger card (opens RolePickerSheet) + Settings entry
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp, bottom = 4.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = "切换角色",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp)
-                )
-                Row(
+                val activeCount = convCountByAssistant[effectiveAssistantId] ?: 0
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .clickable {
+                            haptics.tick()
+                            showRolePicker = true
+                        }
                 ) {
-                    assistants.forEach { assistant ->
-                        val count = convCountByAssistant[assistant.id] ?: 0
-                        val selected = effectiveAssistantId == assistant.id
-                        FilterChip(
-                            selected = selected,
-                            onClick = {
-                                if (!selected) haptics.tick()
-                                onSelectAssistant(assistant.id)
-                            },
-                            leadingIcon = if (selected) {
-                                {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_check_circle_filled),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            } else null,
-                            label = {
-                                Text(
-                                    text = "${assistant.name} · $count",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_swap_horiz),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = activeAssistant?.name ?: "默认助手",
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "共 ${assistants.size} 个角色 · 当前 $activeCount 条对话",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                        Icon(
+                            painter = painterResource(R.drawable.ic_expand_less),
+                            contentDescription = "展开角色面板",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
-                    AssistChip(
-                        onClick = {
-                            haptics.tick()
-                            onOpenAssistants()
-                        },
-                        leadingIcon = {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_add),
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        label = { Text("管理") }
-                    )
                 }
 
                 NavigationDrawerItem(
@@ -339,16 +353,35 @@ fun ConversationDrawerContent(
                         Icon(
                             painter = painterResource(R.drawable.ic_settings),
                             contentDescription = null,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     },
-                    label = { Text("服务商与设置") },
-                    modifier = Modifier
-                        .padding(NavigationDrawerItemDefaults.ItemPadding)
-                        .padding(bottom = 6.dp)
+                    label = { Text("设置") },
+                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
                 )
             }
         }
+    }
+
+    if (showRolePicker) {
+        RolePickerSheet(
+            assistants = assistants,
+            selectedAssistantId = effectiveAssistantId,
+            convCountByAssistant = convCountByAssistant,
+            onSelectAssistant = { id ->
+                onSelectAssistant(id)
+                showRolePicker = false
+            },
+            onEditAssistant = { id ->
+                showRolePicker = false
+                onEditAssistant(id)
+            },
+            onManageAssistants = {
+                showRolePicker = false
+                onOpenAssistants()
+            },
+            onDismiss = { showRolePicker = false }
+        )
     }
 
     movingSummary?.let { summary ->
@@ -356,8 +389,8 @@ fun ConversationDrawerContent(
             onDismissRequest = { movingSummary = null },
             title = { Text("移动到角色") },
             text = {
-                Column {
-                    assistants.forEach { assistant ->
+                LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                    items(assistants, key = { it.id }) { assistant ->
                         ListItem(
                             leadingContent = {
                                 RadioButton(
@@ -386,6 +419,177 @@ fun ConversationDrawerContent(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RolePickerSheet(
+    assistants: List<AssistantEntity>,
+    selectedAssistantId: String,
+    convCountByAssistant: Map<String, Int>,
+    onSelectAssistant: (String) -> Unit,
+    onEditAssistant: (String) -> Unit,
+    onManageAssistants: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val haptics = rememberHaptics()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var query by remember { mutableStateOf("") }
+
+    val filtered = remember(assistants, query) {
+        val q = query.trim().lowercase()
+        if (q.isBlank()) assistants
+        else assistants.filter {
+            it.name.lowercase().contains(q) ||
+                it.description.lowercase().contains(q) ||
+                it.corePrompt.lowercase().contains(q)
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "切换角色 (${assistants.size})",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = {
+                        haptics.tick()
+                        onManageAssistants()
+                    }
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_add),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("管理 / 新建")
+                }
+            }
+
+            if (assistants.size > 5) {
+                TextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("搜索角色名称或简介…") },
+                    leadingIcon = {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_search),
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_close),
+                                    contentDescription = "清除",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = CircleShape,
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 460.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(filtered, key = { it.id }) { assistant ->
+                    val selected = assistant.id == selectedAssistantId
+                    val count = convCountByAssistant[assistant.id] ?: 0
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                if (!selected) haptics.confirm() else haptics.tick()
+                                onSelectAssistant(assistant.id)
+                            }
+                    ) {
+                        ListItem(
+                            leadingContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        if (selected) R.drawable.ic_check_circle_filled else R.drawable.ic_person
+                                    ),
+                                    contentDescription = null,
+                                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            },
+                            headlineContent = {
+                                Text(
+                                    text = assistant.name,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            supportingContent = {
+                                val desc = assistant.description.ifBlank {
+                                    assistant.corePrompt.lineSequence().firstOrNull().orEmpty()
+                                }
+                                Text(
+                                    text = if (desc.isNotBlank()) "$count 条对话 · $desc" else "$count 条对话",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            trailingContent = {
+                                IconButton(
+                                    onClick = {
+                                        haptics.tick()
+                                        onEditAssistant(assistant.id)
+                                    }
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_edit),
+                                        contentDescription = "编辑角色",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DrawerConversationRow(
@@ -408,7 +612,7 @@ private fun DrawerConversationRow(
                     Icon(
                         painter = painterResource(R.drawable.ic_push_pin_filled),
                         contentDescription = "已置顶",
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             } else null,
@@ -455,7 +659,7 @@ private fun DrawerConversationRow(
                             if (summary.isPinned) R.drawable.ic_push_pin_filled else R.drawable.ic_push_pin
                         ),
                         contentDescription = null,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 },
                 text = { Text(if (summary.isPinned) "取消置顶" else "置顶") },
@@ -470,7 +674,7 @@ private fun DrawerConversationRow(
                     Icon(
                         painter = painterResource(R.drawable.ic_folder_open),
                         contentDescription = null,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 },
                 text = { Text("移动到其他角色") },
@@ -486,7 +690,7 @@ private fun DrawerConversationRow(
                         painter = painterResource(R.drawable.ic_delete),
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 },
                 text = { Text("删除", color = MaterialTheme.colorScheme.error) },

@@ -208,7 +208,7 @@ fun ModelPickerSheet(
                                         modelId = model.baseModelId,
                                         providerType = runCatching { ProviderType.valueOf(prov.type) }.getOrNull(),
                                         providerName = prov.name,
-                                        size = 34.dp
+                                        size = 24.dp
                                     )
                                 },
                                 headlineContent = {

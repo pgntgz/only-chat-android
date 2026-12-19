@@ -334,7 +334,7 @@ fun ProviderDetailScreen(
                                             modelId = m.baseModelId,
                                             providerType = type,
                                             providerName = name,
-                                            size = 32.dp
+                                            size = 24.dp
                                         )
                                     },
                                     headlineContent = {
@@ -579,7 +579,7 @@ private fun FetchedModelsPickerSheet(
                                     modelId = m.id,
                                     providerType = providerType,
                                     providerName = providerName,
-                                    size = 28.dp
+                                    size = 22.dp
                                 )
                             }
                         },
