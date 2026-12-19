@@ -1,0 +1,35 @@
+# Private chat backups & databases (NEVER commit)
+*.zip
+*backup*
+cherry-studio*
+rikkahub*
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Local environment
+local.properties
+
+# Gradle & build artifacts
+.gradle/
+build/
+app/build/
+releases/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# Signing keys
+*.jks
+*.keystore
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+captures/
+.cxx/
