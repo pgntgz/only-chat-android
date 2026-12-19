@@ -100,6 +100,8 @@ fun SettingsScreen(
     showDetailedMetrics: Boolean,
     contextTurnLimit: Int,
     compactPrompt: String,
+    auxModelId: String,
+    autoTitleEnabled: Boolean,
     onThemeModeChange: (ThemeMode) -> Unit,
     onDynamicColorChange: (Boolean) -> Unit,
     onColorPresetChange: (AppColorPreset) -> Unit,
@@ -114,6 +116,8 @@ fun SettingsScreen(
     onShowDetailedMetricsChange: (Boolean) -> Unit,
     onContextTurnLimitChange: (Int) -> Unit,
     onCompactPromptChange: (String) -> Unit,
+    onAuxModelIdChange: (String) -> Unit,
+    onAutoTitleEnabledChange: (Boolean) -> Unit,
     onOpenProviders: () -> Unit,
     onOpenAssistants: () -> Unit,
     onOpenImport: () -> Unit,
@@ -127,6 +131,7 @@ fun SettingsScreen(
     val isDark = resolveDarkTheme(themeMode)
     var showCompactPromptDialog by remember { mutableStateOf(false) }
     var showFontDialog by remember { mutableStateOf(false) }
+    var showAuxModelDialog by remember { mutableStateOf(false) }
     var downloadingFontId by remember { mutableStateOf<String?>(null) }
     var downloadProgress by remember { mutableFloatStateOf(0f) }
 
@@ -451,6 +456,37 @@ fun SettingsScreen(
                             checked = showDetailedMetrics,
                             enabled = showUsageBar,
                             onCheckedChange = onShowDetailedMetricsChange
+                        )
+                    }
+                    item {
+                        SwitchItem(
+                            leadingIconRes = R.drawable.ic_auto_awesome,
+                            title = "自动生成对话标题",
+                            subtitle = "新对话首轮回复完成后，自动总结简短中文标题",
+                            checked = autoTitleEnabled,
+                            onCheckedChange = onAutoTitleEnabledChange
+                        )
+                    }
+                    item {
+                        val auxModel = remember(models, auxModelId) {
+                            if (auxModelId.isBlank()) null else models.firstOrNull { it.id == auxModelId }
+                        }
+                        val auxProvider = remember(providers, auxModel) {
+                            auxModel?.let { m -> providers.firstOrNull { it.id == m.providerId } }
+                        }
+                        SettingsNavRow(
+                            iconRes = R.drawable.ic_bolt,
+                            iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            title = "辅助快速模型",
+                            subtitle = if (auxModel != null) {
+                                "${auxModel.displayName} (${auxProvider?.name ?: "未知服务商"})"
+                            } else {
+                                "未指定（跟随当前对话模型）· 用于自动标题等轻量任务"
+                            },
+                            onClick = {
+                                haptics.tick()
+                                showAuxModelDialog = true
+                            }
                         )
                     }
                 }
@@ -835,6 +871,130 @@ fun SettingsScreen(
                     enabled = downloadingFontId == null
                 ) {
                     Text("完成")
+                }
+            }
+        )
+    }
+
+    if (showAuxModelDialog) {
+        var filter by remember { mutableStateOf("") }
+        val providerById = remember(providers) { providers.associateBy { it.id } }
+        val filteredModels = remember(models, filter) {
+            val q = filter.trim().lowercase()
+            if (q.isBlank()) models
+            else models.filter {
+                it.displayName.lowercase().contains(q) ||
+                    it.baseModelId.lowercase().contains(q) ||
+                    providerById[it.providerId]?.name?.lowercase()?.contains(q) == true
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showAuxModelDialog = false },
+            title = { Text("选择辅助快速模型") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "推荐指定一个低成本、高速度的模型（如 Flash / Mini 系列），用于自动生成对话标题与轻量辅助任务。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = filter,
+                        onValueChange = { filter = it },
+                        placeholder = { Text("筛选模型…") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(280.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        item(key = "follow_active") {
+                            Surface(
+                                onClick = {
+                                    haptics.confirm()
+                                    onAuxModelIdChange("")
+                                    showAuxModelDialog = false
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (auxModelId.isBlank()) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("跟随当前对话模型", style = MaterialTheme.typography.bodyMedium)
+                                        Text(
+                                            "不额外指定专用辅助模型",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (auxModelId.isBlank()) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_check),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        items(filteredModels.size, key = { filteredModels[it].id }) { idx ->
+                            val m = filteredModels[idx]
+                            val pName = providerById[m.providerId]?.name.orEmpty()
+                            val selected = auxModelId == m.id
+                            Surface(
+                                onClick = {
+                                    haptics.confirm()
+                                    onAuxModelIdChange(m.id)
+                                    showAuxModelDialog = false
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = m.displayName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = pName,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (selected) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_check),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAuxModelDialog = false }) {
+                    Text("关闭")
                 }
             }
         )

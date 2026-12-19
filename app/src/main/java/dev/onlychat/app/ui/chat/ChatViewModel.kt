@@ -1055,6 +1055,83 @@ class ChatViewModel(
                 repository.updateVariant(updated, updatePreview = true)
                 streamingOverlay.value = null
                 activeStreamJob = null
+
+                if (finalStatus == VariantStatus.SUCCESS && textBuf.isNotBlank()) {
+                    val userPromptSnippet = turns.firstOrNull { it.role == MessageRole.USER }
+                        ?.parts?.filterIsInstance<MessagePart.Text>()
+                        ?.joinToString("\n") { it.text }
+                        .orEmpty()
+                    maybeAutoGenerateTitle(
+                        conversationId = conversationId,
+                        userText = userPromptSnippet,
+                        assistantText = textBuf.toString()
+                    )
+                }
+            }
+        }
+    }
+
+    private fun maybeAutoGenerateTitle(
+        conversationId: String,
+        userText: String,
+        assistantText: String
+    ) {
+        if (!uiPrefs.autoTitleEnabled.value) return
+        viewModelScope.launch {
+            val conv = repository.getConversation(conversationId) ?: return@launch
+            if (conv.title.isNotBlank() && conv.title != "新对话") return@launch
+
+            val s = _uiState.value
+            val auxId = uiPrefs.auxModelId.value
+            val model = (if (auxId.isNotBlank()) s.models.firstOrNull { it.id == auxId } else null)
+                ?: s.activeModel
+                ?: return@launch
+            val provider = s.providers.firstOrNull { it.id == model.providerId }
+                ?: s.activeProvider
+                ?: return@launch
+            if (provider.apiKey.isBlank()) return@launch
+
+            val providerType = runCatching { ProviderType.valueOf(provider.type) }
+                .getOrDefault(ProviderType.OPENAI_COMPAT)
+
+            val prompt = buildString {
+                append("请为以下对话生成一个简短、准确、自然的中文标题（不超过12个字），只输出标题本身，不要引号、书名号或句号。\n\n")
+                append("用户：").append(userText.take(400)).append('\n')
+                append("助手：").append(assistantText.take(400))
+            }
+
+            val reqPolicy = ApiPolicy(
+                maxTokens = 64,
+                temperature = 0.3,
+                autoMinThinking = true
+            )
+            val built = RequestBuilder.buildRequest(
+                providerType = providerType,
+                baseUrl = provider.baseUrl,
+                apiKey = provider.apiKey,
+                baseModelId = model.baseModelId,
+                systemPrompt = "",
+                turns = listOf(ChatTurn(role = MessageRole.USER, parts = listOf(MessagePart.Text(prompt)))),
+                policy = reqPolicy
+            )
+
+            val buf = StringBuilder()
+            runCatching {
+                llmClient.stream(providerType, built).collect { ev ->
+                    if (ev is StreamEvent.TextDelta) buf.append(ev.text)
+                }
+            }
+
+            val cleaned = buf.toString()
+                .lineSequence()
+                .map { it.trim() }
+                .firstOrNull { it.isNotBlank() }
+                ?.trim('"', '“', '”', '《', '》', '「', '」', '`', '.', '。', '：', ':')
+                ?.take(24)
+                ?.trim()
+
+            if (!cleaned.isNullOrBlank()) {
+                repository.updateConversationTitle(conversationId, cleaned)
             }
         }
     }

@@ -1,6 +1,7 @@
 package dev.onlychat.app.ui.chat
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -67,6 +68,8 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
@@ -130,6 +133,8 @@ fun ChatScreen(
     onEditAssistant: (String) -> Unit,
     onMoveConversation: (String, String) -> Unit,
     onOpenAssistants: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onOpenHome: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -140,6 +145,8 @@ fun ChatScreen(
     val haptics = rememberHaptics()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     var inputText by rememberSaveable { mutableStateOf("") }
     var showPolicySheet by remember { mutableStateOf(false) }
@@ -153,6 +160,22 @@ fun ChatScreen(
     var showOverflowMenu by remember { mutableStateOf(false) }
     var pendingDeleteIds by remember { mutableStateOf(setOf<String>()) }
     var highlightedNodeId by remember { mutableStateOf<String?>(null) }
+
+    // Dismiss soft keyboard whenever drawer or timeline opens
+    LaunchedEffect(drawerState.isOpen, drawerState.targetValue, showTimelinePanel) {
+        if (drawerState.isOpen || drawerState.targetValue == DrawerValue.Open || showTimelinePanel) {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        }
+    }
+
+    // Intercept system Back button so open overlays/drawer close cleanly instead of exiting the app
+    BackHandler(enabled = drawerState.isOpen) {
+        scope.launch { drawerState.close() }
+    }
+    BackHandler(enabled = showTimelinePanel) {
+        showTimelinePanel = false
+    }
 
     val shareText: (String) -> Unit = { content ->
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
@@ -299,6 +322,14 @@ fun ChatScreen(
                 onOpenAssistants = {
                     scope.launch { drawerState.close() }
                     onOpenAssistants()
+                },
+                onOpenSearch = {
+                    scope.launch { drawerState.close() }
+                    onOpenSearch()
+                },
+                onOpenHome = {
+                    scope.launch { drawerState.close() }
+                    onOpenHome()
                 },
                 onOpenSettings = {
                     scope.launch { drawerState.close() }

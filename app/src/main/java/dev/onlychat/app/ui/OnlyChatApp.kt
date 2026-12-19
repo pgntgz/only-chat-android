@@ -17,7 +17,9 @@ import dev.onlychat.app.ui.assistants.AssistantDetailScreen
 import dev.onlychat.app.ui.assistants.AssistantsScreen
 import dev.onlychat.app.ui.chat.ChatScreen
 import dev.onlychat.app.ui.chat.ChatViewModel
+import dev.onlychat.app.ui.home.HomeScreen
 import dev.onlychat.app.ui.importer.ImportScreen
+import dev.onlychat.app.ui.search.SearchScreen
 import dev.onlychat.app.ui.settings.ProviderDetailScreen
 import dev.onlychat.app.ui.settings.ProvidersScreen
 import dev.onlychat.app.ui.settings.SettingsScreen
@@ -45,10 +47,13 @@ fun OnlyChatApp(
     val showDetailedMetrics by uiPrefs.showDetailedMetrics.collectAsStateWithLifecycle()
     val contextTurnLimit by uiPrefs.contextTurnLimit.collectAsStateWithLifecycle()
     val compactPrompt by uiPrefs.compactPrompt.collectAsStateWithLifecycle()
+    val auxModelId by uiPrefs.auxModelId.collectAsStateWithLifecycle()
+    val autoTitleEnabled by uiPrefs.autoTitleEnabled.collectAsStateWithLifecycle()
+    val auxModelName = uiState.models.firstOrNull { it.id == auxModelId }?.displayName
 
     NavHost(
         navController = navController,
-        startDestination = "chat",
+        startDestination = "home",
         enterTransition = {
             slideInHorizontally(animationSpec = Motion.spatialDefault()) { it / 10 } +
                 fadeIn(animationSpec = Motion.effectsDefault())
@@ -66,6 +71,59 @@ fun OnlyChatApp(
                 fadeOut(animationSpec = Motion.effectsDefault())
         }
     ) {
+        composable("home") {
+            HomeScreen(
+                assistants = uiState.assistants,
+                activeAssistant = uiState.activeAssistant,
+                providers = uiState.providers,
+                models = uiState.models,
+                recentSummaries = uiState.summaries,
+                colorPreset = colorPreset,
+                auxModelName = auxModelName,
+                onStartNewChat = {
+                    viewModel.newConversation()
+                    navController.navigate("chat") {
+                        launchSingleTop = true
+                    }
+                },
+                onOpenConversation = { id ->
+                    viewModel.selectConversation(id)
+                    navController.navigate("chat") {
+                        launchSingleTop = true
+                    }
+                },
+                onOpenSearch = {
+                    navController.navigate("search")
+                },
+                onOpenProviders = {
+                    navController.navigate("providers")
+                },
+                onOpenAssistants = {
+                    navController.navigate("assistants")
+                },
+                onOpenSettings = {
+                    navController.navigate("settings")
+                }
+            )
+        }
+        composable("search") {
+            SearchScreen(
+                assistants = uiState.assistants,
+                selectedAssistantId = uiState.selectedAssistantFilterId,
+                allSummaries = uiState.summaries,
+                searchQuery = uiState.searchQuery,
+                searchResults = uiState.searchResults,
+                onSearchQueryChange = viewModel::onSearchQueryChange,
+                onSelectConversation = { id ->
+                    viewModel.selectConversation(id)
+                    navController.navigate("chat") {
+                        popUpTo("home") { inclusive = false }
+                        launchSingleTop = true
+                    }
+                },
+                onBack = { navController.popBackStack() }
+            )
+        }
         composable("chat") {
             ChatScreen(
                 state = uiState,
@@ -100,6 +158,10 @@ fun OnlyChatApp(
                 onEditAssistant = { id -> navController.navigate("assistant/$id") },
                 onMoveConversation = viewModel::moveConversationToAssistant,
                 onOpenAssistants = { navController.navigate("assistants") },
+                onOpenSearch = { navController.navigate("search") },
+                onOpenHome = {
+                    navController.popBackStack("home", inclusive = false)
+                },
                 onOpenSettings = { navController.navigate("settings") }
             )
         }
@@ -161,6 +223,8 @@ fun OnlyChatApp(
                 showDetailedMetrics = showDetailedMetrics,
                 contextTurnLimit = contextTurnLimit,
                 compactPrompt = compactPrompt,
+                auxModelId = auxModelId,
+                autoTitleEnabled = autoTitleEnabled,
                 onThemeModeChange = uiPrefs::setThemeMode,
                 onDynamicColorChange = uiPrefs::setDynamicColor,
                 onColorPresetChange = uiPrefs::setColorPreset,
@@ -175,6 +239,8 @@ fun OnlyChatApp(
                 onShowDetailedMetricsChange = uiPrefs::setShowDetailedMetrics,
                 onContextTurnLimitChange = uiPrefs::setContextTurnLimit,
                 onCompactPromptChange = uiPrefs::setCompactPrompt,
+                onAuxModelIdChange = uiPrefs::setAuxModelId,
+                onAutoTitleEnabledChange = uiPrefs::setAutoTitleEnabled,
                 onOpenProviders = { navController.navigate("providers") },
                 onOpenAssistants = { navController.navigate("assistants") },
                 onOpenImport = { navController.navigate("import") },
