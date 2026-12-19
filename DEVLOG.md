@@ -6,10 +6,10 @@
 
 ## 0. 上下文压缩快速交接卡片 (Handoff Checkpoint)
 
-* **当前版本**：`v0.11.0` (`versionCode = 11`)，Git Tag `v0.11.0`
+* **当前版本**：`v0.12.0` (`versionCode = 12`)，Git Tag `v0.12.0`
 * **稳定 APK 输出目录**：`releases/`（已列入 `.gitignore`）
-  * **Release（推荐日常使用）**：`releases/OnlyChat-v0.11.0-release.apk`（`4.1 MB`，启用 R8 混淆压缩与 Baseline Profile，包名 `dev.onlychat.app`，debug key 签名便于自用）
-  * **Debug**：`releases/OnlyChat-v0.11.0-debug.apk`（`33 MB`，包名 `dev.onlychat.app.debug`，可与 Release 并存但数据互相独立）
+  * **Release（推荐日常使用）**：`releases/OnlyChat-v0.12.0-release.apk`（启用 R8 混淆压缩与 Baseline Profile，包名 `dev.onlychat.app`，debug key 签名便于自用）
+  * **Debug**：`releases/OnlyChat-v0.12.0-debug.apk`（包名 `dev.onlychat.app.debug`，可与 Release 并存但数据互相独立）
 * **后续版本发布规范**：每次可测里程碑递增 `app/build.gradle.kts` 中的 `versionCode` / `versionName`，执行 `exportDebugApk` 与 `exportReleaseApk` 导出到 `releases/`，更新本 `DEVLOG.md` 并提交 Git Commit + Tag。
 * **工具链**：AGP `8.10.1`、`compileSdk = 36`（已安装 `platforms;android-36`）、`minSdk = 29`、`targetSdk = 35`、Compose BOM `2025.10.00`、`material3 = 1.4.0`、`profileinstaller = 1.4.1`。
 * **本机已验证构建命令**（Gradle 需要本机 native 库/Maven 访问，需 `BypassSandbox: true`）：
@@ -404,3 +404,27 @@
   * `versionCode = 11` / `versionName = "0.11.0"`；执行 `testDebugUnitTest assembleDebug assembleRelease exportDebugApk exportReleaseApk --no-daemon` 全部通过（`BUILD SUCCESSFUL in 1m 51s`）。
   * 导出 `releases/OnlyChat-v0.11.0-debug.apk`（`33M`）与 `releases/OnlyChat-v0.11.0-release.apk`（`4.1M`），已覆盖安装 Debug 包至 `dev.onlychat.app.debug`（`Success`），未触碰正式包 `dev.onlychat.app`。
 * **下一步**：请用户体验 `v0.11.0` 收尾版本，可在「设置 → 角色与提示词」顶部直接一键合并同名重复角色（如两个 `mzk`）。
+
+### 2026-12-20 — Session #15：v0.12.0 流式生命周期与滚动体验修复 + 真机实测打磨
+* **完成内容**：
+  1. **根治停止输出后仍显示正在输出 (`ChatViewModel.kt`, `LlmStreamingClient.kt`, `Daos.kt`, `ChatRepository.kt`, `OnlyChatApplication.kt`)**：
+     * 根因：`generateAssistantReply` 与 `runContextCompaction` 的 `finally` 中直接调用 `suspend` 函数 `repository.updateVariant()` 而未包裹 `withContext(NonCancellable)`，协程取消时立即抛出 `CancellationException`，导致 DB 中的 `status` 永远停留在 `STREAMING`、`streamingOverlay` 未清空；同时阻塞式 `source.readUtf8Line()` 不会即时响应取消。
+     * 修复：`finally` 落盘包裹 `withContext(NonCancellable)`；`streamingOverlay` 与 `activeStreamJob` 清理加身份校验；`LlmStreamingClient` 通过 `invokeOnCompletion` 在取消时立即 `call.cancel()`；`stopStreaming()` 立即清 UI 状态；启动时调用 `recoverStaleStreamingVariants()` 自动修复历史残留的 `STREAMING` 行。
+  2. **修复重新生成渲染延迟与闪帧 (`ChatRepository.kt`, `ChatViewModel.kt`)**：
+     * `ChatRepository.createAssistantPlaceholder` 改为先 `insertVariant` 再 `selectVariant`，消除重新生成时的短暂旧变体闪帧。
+     * `ChatViewModel` 新增按 `VariantCacheKey` 缓存的非流式变体 `ChatListItem` LRU 缓存（400 条），流式刷新时非活跃历史消息 O(1) 复用，不再每帧重解析 JSON 与 Markdown；首 token 立即 emit，节流间隔优化为 `40ms`。
+  3. **后台保活前台服务 (`StreamKeepAliveService.kt`, `AndroidManifest.xml`, `MainActivity.kt`, `OnlyChatApplication.kt`, `ChatViewModel.kt`)**：
+     * 新增轻量前台服务 `StreamKeepAliveService`（`foregroundServiceType="dataSync"` + 静音通知 + 通知栏「停止」按钮），仅在流式生成期间运行，结束后自动停止。
+     * 流式协程改由 `appScope` 托管（不再绑定 `viewModelScope`），避免切后台或 Activity 重建时被系统冻结/取消。
+  4. **流式底部贴合滚动与结束防弹顶 (`ChatScreen.kt`)**：
+     * 改为监听 `canScrollForward` 与 `NestedScrollSource.UserInput`：流式期间随新行和 `lastVisibleItem.size` 增长持续贴合最底部（内容向上生长），用户手指主动上滑时立刻让出控制权。
+     * 流式结束切换到最终持久化 Markdown 块后，等待两帧布局稳定并重新锚定底部，避免因 `blockIndex` 变化弹回顶部；流式期间禁用 `MarkdownBlockItem` 与流式项的 `animateItem`。
+  5. **真机实测顺手修复的 3 个 UI/导航小问题 (`Composer.kt`, `ChatComponents.kt`, `AndroidManifest.xml`)**：
+     * `Composer` 发送按钮启用态显式绑定 `primary` / `onPrimary`，改善深色动态取色下箭头对比度。
+     * `EmptyChatState` 增加 `verticalScroll(rememberScrollState())`，避免软键盘弹出时「调整路由策略」按钮被压扁。
+     * `MainActivity` 添加 `android:launchMode="singleTop"`，避免从后台/通知返回时重新回到首页。
+* **验证结果**：
+  * `versionCode = 12` / `versionName = "0.12.0"`；两次执行 `testDebugUnitTest assembleDebug assembleRelease exportDebugApk exportReleaseApk --no-daemon` 均一次性通过（`1m 35s` / `1m 13s`）。
+  * 导出 `releases/OnlyChat-v0.12.0-debug.apk` 与 `releases/OnlyChat-v0.12.0-release.apk`，已覆盖安装至 `dev.onlychat.app.debug`（未触碰正式包 `dev.onlychat.app`）。
+  * 真机实测通过：流式期间 `StreamKeepAliveService` 确认 `isForeground=true (types=0x00000001)`；切后台后完整接收 300 词回复（`9.8s`, `↑2.0k ↓382`）并自动结束服务；返回稳定停在底部；重新生成后立即点停止，脉冲点消失、`< 2/2 >` 可切换、前台服务立即退出；复测键盘弹出态 `EmptyChatState` 按钮完好无压扁。
+* **下一步**：等待用户体验 `v0.12.0`；如需将稳定版同步安装到正式包 `dev.onlychat.app`，请告知后执行。

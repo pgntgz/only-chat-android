@@ -391,6 +391,8 @@ fun ChatComposer(
                                     enabled = inputText.isNotBlank(),
                                     shape = CircleShape,
                                     colors = IconButtonDefaults.filledIconButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
                                         disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                                         disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                                     ),

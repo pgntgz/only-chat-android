@@ -1,5 +1,6 @@
 package dev.onlychat.app.ui.chat
 
+import android.content.Context
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -9,6 +10,7 @@ import dev.onlychat.app.api.FetchedModel
 import dev.onlychat.app.api.LlmStreamingClient
 import dev.onlychat.app.api.RequestBuilder
 import dev.onlychat.app.api.StreamEvent
+import dev.onlychat.app.service.StreamKeepAliveService
 import dev.onlychat.app.data.db.AssistantEntity
 import dev.onlychat.app.data.db.ConversationEntity
 import dev.onlychat.app.data.db.ConversationSummary
@@ -33,9 +35,11 @@ import dev.onlychat.app.data.prefs.UiPrefs
 import dev.onlychat.app.data.repository.ChatRepository
 import dev.onlychat.app.ui.markdown.MarkdownBlock
 import dev.onlychat.app.ui.markdown.MarkdownParser
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -151,7 +155,8 @@ sealed interface ChatListItem {
 data class StreamingSnapshot(
     val variantId: String,
     val reasoning: String,
-    val text: String
+    val text: String,
+    val seq: Long = 0L
 )
 
 @Immutable
@@ -175,15 +180,31 @@ data class ChatUiState(
     val timelineEntries: List<TimelineEntry> = emptyList(),
     val activeContextTurnCount: Int = 0,
     val isStreaming: Boolean = false,
+    val streamingVariantId: String? = null,
+    val streamingSeq: Long = 0L,
     val inspectingWireTrace: WireTrace? = null,
     val statusBanner: String? = null
+)
+
+private data class VariantCacheKey(
+    val variantId: String,
+    val partsHash: Int,
+    val plainTextHash: Int,
+    val status: String,
+    val isBookmarked: Boolean,
+    val selectedIdx: Int,
+    val variantCount: Int,
+    val usageHash: Int,
+    val hasWireTrace: Boolean
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatViewModel(
     private val repository: ChatRepository,
     private val llmClient: LlmStreamingClient,
-    private val uiPrefs: UiPrefs
+    private val uiPrefs: UiPrefs,
+    private val appContext: Context,
+    private val appScope: CoroutineScope
 ) : ViewModel() {
 
     private val activeConvId = MutableStateFlow<String?>(null)
@@ -196,7 +217,9 @@ class ChatViewModel(
     private val statusBanner = MutableStateFlow<String?>(null)
 
     private var activeStreamJob: Job? = null
+    private val streamSeqCounter = java.util.concurrent.atomic.AtomicLong(0L)
     private val markdownCache = HashMap<Pair<String, Int>, List<MarkdownBlock>>()
+    private val variantItemsCache = LinkedHashMap<VariantCacheKey, List<ChatListItem>>(256, 0.75f, true)
     private var lastTimelineNodesRef: List<MessageNodeWithVariants>? = null
     private var cachedTimelineEntries: List<TimelineEntry> = emptyList()
     private var cachedActiveContextTurns: Int = 0
@@ -228,8 +251,10 @@ class ChatViewModel(
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
 
     init {
+        StreamKeepAliveService.onStopRequested = { stopStreaming() }
         viewModelScope.launch {
             repository.seedDefaultsIfNeeded()
+            repository.recoverStaleStreamingVariants()
         }
 
         // Auto-select latest conversation if none active
@@ -324,6 +349,8 @@ class ChatViewModel(
                     timelineEntries = computed.second,
                     activeContextTurnCount = computed.third,
                     isStreaming = streamSnap != null,
+                    streamingVariantId = streamSnap?.variantId,
+                    streamingSeq = streamSnap?.seq ?: 0L,
                     inspectingWireTrace = wire,
                     statusBanner = banner
                 )
@@ -404,13 +431,13 @@ class ChatViewModel(
             val v = sorted[selectedIdx]
 
             if (v.isContextCheckpoint) {
-                val isThisStreaming = streamSnap?.variantId == v.id || v.status == VariantStatus.STREAMING
-                val text = if (streamSnap?.variantId == v.id) streamSnap.text else v.plainText
+                val isThisStreaming = streamSnap?.variantId == v.id
+                val text = if (isThisStreaming) streamSnap!!.text else v.plainText
                 items += ChatListItem.CompactionBlock(
                     nodeId = nw.node.id,
                     variantId = v.id,
                     text = text,
-                    isStreaming = isThisStreaming
+                    isStreaming = isThisStreaming || v.status == VariantStatus.STREAMING
                 )
                 continue
             }
@@ -425,82 +452,149 @@ class ChatViewModel(
                 continue
             }
 
-            val isThisStreaming = streamSnap?.variantId == v.id || v.status == VariantStatus.STREAMING
-            val snapshot = v.modelSnapshotJson?.let {
-                runCatching { repository.json.decodeFromString<ModelSnapshot>(it) }.getOrNull()
-            }
-            items += ChatListItem.AssistantHeader(
-                nodeId = nw.node.id,
-                variantId = v.id,
-                modelLabel = snapshot?.effectiveModelId ?: "Assistant",
-                isStreaming = isThisStreaming,
-                isBookmarked = nw.node.isBookmarked
-            )
+            val isThisStreaming = streamSnap?.variantId == v.id
+            val effectiveStreaming = isThisStreaming || (v.status == VariantStatus.STREAMING && activeStreamJob?.isActive == true)
 
-            val parts = repository.decodeParts(v.partsJson)
-            val reasoningText = if (streamSnap?.variantId == v.id) {
-                streamSnap.reasoning
-            } else {
-                parts.filterIsInstance<MessagePart.Reasoning>().joinToString("") { it.text }
-            }
-            if (reasoningText.isNotEmpty()) {
-                items += ChatListItem.ThinkingBlock(
-                    nodeId = nw.node.id,
+            if (!effectiveStreaming) {
+                val cacheKey = VariantCacheKey(
                     variantId = v.id,
-                    text = reasoningText,
-                    isStreaming = isThisStreaming && (streamSnap?.text.isNullOrEmpty())
+                    partsHash = v.partsJson.hashCode(),
+                    plainTextHash = v.plainText.hashCode(),
+                    status = v.status,
+                    isBookmarked = nw.node.isBookmarked,
+                    selectedIdx = selectedIdx,
+                    variantCount = sorted.size,
+                    usageHash = v.usageJson?.hashCode() ?: 0,
+                    hasWireTrace = !v.wireTraceJson.isNullOrBlank()
                 )
-            }
-
-            val bodyText = if (streamSnap?.variantId == v.id) {
-                streamSnap.text
-            } else {
-                parts.filterIsInstance<MessagePart.Text>().joinToString("") { it.text }.ifEmpty { v.plainText }
-            }
-
-            if (bodyText.isNotEmpty()) {
-                val blocks = if (isThisStreaming) {
-                    MarkdownParser.parse(bodyText, isStreaming = true)
-                } else {
-                    val key = v.id to bodyText.hashCode()
-                    markdownCache.getOrPut(key) {
-                        MarkdownParser.parse(bodyText, isStreaming = false)
+                val cached = variantItemsCache[cacheKey]
+                if (cached != null) {
+                    items.addAll(cached)
+                    continue
+                }
+                val built = buildAssistantItemsForVariant(
+                    nodeId = nw.node.id,
+                    variant = v,
+                    selectedIdx = selectedIdx,
+                    variantCount = sorted.size,
+                    isBookmarked = nw.node.isBookmarked,
+                    isThisStreaming = false,
+                    streamSnap = null
+                )
+                variantItemsCache[cacheKey] = built
+                if (variantItemsCache.size > 400) {
+                    val iter = variantItemsCache.entries.iterator()
+                    if (iter.hasNext()) {
+                        iter.next()
+                        iter.remove()
                     }
                 }
-                blocks.forEachIndexed { idx, block ->
-                    items += ChatListItem.MarkdownBlockItem(
+                items.addAll(built)
+            } else {
+                items.addAll(
+                    buildAssistantItemsForVariant(
                         nodeId = nw.node.id,
-                        variantId = v.id,
-                        blockIndex = idx,
-                        block = block
+                        variant = v,
+                        selectedIdx = selectedIdx,
+                        variantCount = sorted.size,
+                        isBookmarked = nw.node.isBookmarked,
+                        isThisStreaming = true,
+                        streamSnap = if (isThisStreaming) streamSnap else null
                     )
-                }
+                )
             }
-
-            val errPart = parts.filterIsInstance<MessagePart.Error>().firstOrNull()
-            if (errPart != null) {
-                items += ChatListItem.ErrorBlock(nw.node.id, v.id, errPart.message)
-            }
-
-            val usage = v.usageJson?.let {
-                runCatching { repository.json.decodeFromString<MessageUsage>(it) }.getOrNull()
-            }
-            items += ChatListItem.AssistantFooter(
-                nodeId = nw.node.id,
-                variantId = v.id,
-                plainText = bodyText,
-                variantIndex = selectedIdx,
-                variantCount = sorted.size,
-                status = if (isThisStreaming) VariantStatus.STREAMING else v.status,
-                isBookmarked = nw.node.isBookmarked,
-                promptTokens = usage?.promptTokens,
-                completionTokens = usage?.completionTokens,
-                cachedTokens = usage?.cachedTokens,
-                detailedMetricsSummary = formatDetailedMetrics(usage),
-                wireTraceJson = v.wireTraceJson
-            )
         }
         return items
+    }
+
+    private fun buildAssistantItemsForVariant(
+        nodeId: String,
+        variant: dev.onlychat.app.data.db.MessageVariantEntity,
+        selectedIdx: Int,
+        variantCount: Int,
+        isBookmarked: Boolean,
+        isThisStreaming: Boolean,
+        streamSnap: StreamingSnapshot?
+    ): List<ChatListItem> {
+        val out = ArrayList<ChatListItem>(6)
+        val snapshot = variant.modelSnapshotJson?.let {
+            runCatching { repository.json.decodeFromString<ModelSnapshot>(it) }.getOrNull()
+        }
+        out += ChatListItem.AssistantHeader(
+            nodeId = nodeId,
+            variantId = variant.id,
+            modelLabel = snapshot?.effectiveModelId ?: "Assistant",
+            isStreaming = isThisStreaming,
+            isBookmarked = isBookmarked
+        )
+
+        val parts = if (isThisStreaming && streamSnap != null) {
+            emptyList()
+        } else {
+            repository.decodeParts(variant.partsJson)
+        }
+        val reasoningText = if (streamSnap != null) {
+            streamSnap.reasoning
+        } else {
+            parts.filterIsInstance<MessagePart.Reasoning>().joinToString("") { it.text }
+        }
+        if (reasoningText.isNotEmpty()) {
+            out += ChatListItem.ThinkingBlock(
+                nodeId = nodeId,
+                variantId = variant.id,
+                text = reasoningText,
+                isStreaming = isThisStreaming && (streamSnap?.text.isNullOrEmpty())
+            )
+        }
+
+        val bodyText = if (streamSnap != null) {
+            streamSnap.text
+        } else {
+            parts.filterIsInstance<MessagePart.Text>().joinToString("") { it.text }.ifEmpty { variant.plainText }
+        }
+
+        if (bodyText.isNotEmpty()) {
+            val blocks = if (isThisStreaming) {
+                MarkdownParser.parse(bodyText, isStreaming = true)
+            } else {
+                val key = variant.id to bodyText.hashCode()
+                markdownCache.getOrPut(key) {
+                    MarkdownParser.parse(bodyText, isStreaming = false)
+                }
+            }
+            blocks.forEachIndexed { idx, block ->
+                out += ChatListItem.MarkdownBlockItem(
+                    nodeId = nodeId,
+                    variantId = variant.id,
+                    blockIndex = idx,
+                    block = block
+                )
+            }
+        }
+
+        val errPart = parts.filterIsInstance<MessagePart.Error>().firstOrNull()
+        if (errPart != null) {
+            out += ChatListItem.ErrorBlock(nodeId, variant.id, errPart.message)
+        }
+
+        val usage = variant.usageJson?.let {
+            runCatching { repository.json.decodeFromString<MessageUsage>(it) }.getOrNull()
+        }
+        out += ChatListItem.AssistantFooter(
+            nodeId = nodeId,
+            variantId = variant.id,
+            plainText = bodyText,
+            variantIndex = selectedIdx,
+            variantCount = variantCount,
+            status = if (isThisStreaming) VariantStatus.STREAMING else variant.status,
+            isBookmarked = isBookmarked,
+            promptTokens = usage?.promptTokens,
+            completionTokens = usage?.completionTokens,
+            cachedTokens = usage?.cachedTokens,
+            detailedMetricsSummary = formatDetailedMetrics(usage),
+            wireTraceJson = variant.wireTraceJson
+        )
+        return out
     }
 
     private fun formatDetailedMetrics(usage: MessageUsage?): String? {
@@ -802,8 +896,11 @@ class ChatViewModel(
     }
 
     fun stopStreaming() {
-        activeStreamJob?.cancel()
+        val job = activeStreamJob
         activeStreamJob = null
+        streamingOverlay.value = null
+        job?.cancel()
+        StreamKeepAliveService.stop(appContext)
     }
 
     fun openWireInspector(wireTraceJson: String?) {
@@ -1012,9 +1109,11 @@ class ChatViewModel(
         var errorMessage: String? = null
         var lastUiEmit = 0L
 
-        streamingOverlay.value = StreamingSnapshot(placeholder.id, "", "")
+        streamingOverlay.value = StreamingSnapshot(placeholder.id, "", "", streamSeqCounter.incrementAndGet())
+        StreamKeepAliveService.start(appContext, model.displayName)
 
-        activeStreamJob = viewModelScope.launch {
+        lateinit var thisJob: Job
+        thisJob = appScope.launch {
             var finalStatus = VariantStatus.SUCCESS
             try {
                 for (attemptIdx in autoFallbackChain.indices) {
@@ -1077,13 +1176,20 @@ class ChatViewModel(
                         }
 
                         val now = System.currentTimeMillis()
-                        if (now - lastUiEmit >= 55L || ev is StreamEvent.Completed || ev is StreamEvent.Error) {
+                        val isContentEvent = ev is StreamEvent.TextDelta || ev is StreamEvent.ReasoningDelta
+                        if ((isContentEvent && (lastUiEmit == 0L || now - lastUiEmit >= 40L)) ||
+                            ev is StreamEvent.Completed ||
+                            ev is StreamEvent.Error
+                        ) {
                             lastUiEmit = now
-                            streamingOverlay.value = StreamingSnapshot(
-                                variantId = placeholder.id,
-                                reasoning = reasoningBuf.toString(),
-                                text = textBuf.toString()
-                            )
+                            if (activeStreamJob === thisJob) {
+                                streamingOverlay.value = StreamingSnapshot(
+                                    variantId = placeholder.id,
+                                    reasoning = reasoningBuf.toString(),
+                                    text = textBuf.toString(),
+                                    seq = streamSeqCounter.incrementAndGet()
+                                )
+                            }
                         }
                     }
 
@@ -1143,9 +1249,19 @@ class ChatViewModel(
                     wireTraceJson = wireTrace?.let { repository.json.encodeToString(it) },
                     finishedAt = System.currentTimeMillis()
                 )
-                repository.updateVariant(updated, updatePreview = true)
-                streamingOverlay.value = null
-                activeStreamJob = null
+                try {
+                    withContext(NonCancellable) {
+                        repository.updateVariant(updated, updatePreview = true)
+                    }
+                } finally {
+                    if (streamingOverlay.value?.variantId == placeholder.id) {
+                        streamingOverlay.value = null
+                    }
+                    if (activeStreamJob === thisJob) {
+                        activeStreamJob = null
+                        StreamKeepAliveService.stop(appContext)
+                    }
+                }
 
                 if (finalStatus == VariantStatus.SUCCESS && textBuf.isNotBlank()) {
                     val userPromptSnippet = turns.firstOrNull { it.role == MessageRole.USER }
@@ -1160,6 +1276,7 @@ class ChatViewModel(
                 }
             }
         }
+        activeStreamJob = thisJob
     }
 
     private fun maybeAutoGenerateTitle(
@@ -1322,9 +1439,11 @@ class ChatViewModel(
         var errorMessage: String? = null
         var lastUiEmit = 0L
 
-        streamingOverlay.value = StreamingSnapshot(placeholder.id, "", "")
+        streamingOverlay.value = StreamingSnapshot(placeholder.id, "", "", streamSeqCounter.incrementAndGet())
+        StreamKeepAliveService.start(appContext, "正在压缩上下文…")
 
-        activeStreamJob = viewModelScope.launch {
+        lateinit var thisJob: Job
+        thisJob = appScope.launch {
             var finalStatus = VariantStatus.SUCCESS
             try {
                 llmClient.stream(providerType, built).collect { ev ->
@@ -1337,37 +1456,54 @@ class ChatViewModel(
                         else -> Unit
                     }
                     val now = System.currentTimeMillis()
-                    if (now - lastUiEmit >= 55L || ev is StreamEvent.Completed || ev is StreamEvent.Error) {
+                    if ((ev is StreamEvent.TextDelta && (lastUiEmit == 0L || now - lastUiEmit >= 40L)) ||
+                        ev is StreamEvent.Completed ||
+                        ev is StreamEvent.Error
+                    ) {
                         lastUiEmit = now
-                        streamingOverlay.value = StreamingSnapshot(
-                            variantId = placeholder.id,
-                            reasoning = "",
-                            text = textBuf.toString()
-                        )
+                        if (activeStreamJob === thisJob) {
+                            streamingOverlay.value = StreamingSnapshot(
+                                variantId = placeholder.id,
+                                reasoning = "",
+                                text = textBuf.toString(),
+                                seq = streamSeqCounter.incrementAndGet()
+                            )
+                        }
                     }
                 }
             } catch (_: kotlinx.coroutines.CancellationException) {
                 finalStatus = VariantStatus.STOPPED
             } finally {
                 val finalText = textBuf.toString().trim()
-                if (finalText.isBlank()) {
-                    // Remove empty/failed compaction node so it doesn't break context
-                    repository.deleteNode(node.id)
-                    statusBanner.value = errorMessage?.let { "压缩失败：$it" } ?: "已取消上下文压缩"
-                } else {
-                    val updated = placeholder.copy(
-                        partsJson = repository.encodeParts(listOf(MessagePart.Text(finalText))),
-                        plainText = finalText,
-                        status = finalStatus,
-                        finishedAt = System.currentTimeMillis()
-                    )
-                    repository.updateVariant(updated, updatePreview = false)
-                    statusBanner.value = "上下文已压缩，后续对话将从该摘要继续"
+                try {
+                    withContext(NonCancellable) {
+                        if (finalText.isBlank()) {
+                            // Remove empty/failed compaction node so it doesn't break context
+                            repository.deleteNode(node.id)
+                            statusBanner.value = errorMessage?.let { "压缩失败：$it" } ?: "已取消上下文压缩"
+                        } else {
+                            val updated = placeholder.copy(
+                                partsJson = repository.encodeParts(listOf(MessagePart.Text(finalText))),
+                                plainText = finalText,
+                                status = finalStatus,
+                                finishedAt = System.currentTimeMillis()
+                            )
+                            repository.updateVariant(updated, updatePreview = false)
+                            statusBanner.value = "上下文已压缩，后续对话将从该摘要继续"
+                        }
+                    }
+                } finally {
+                    if (streamingOverlay.value?.variantId == placeholder.id) {
+                        streamingOverlay.value = null
+                    }
+                    if (activeStreamJob === thisJob) {
+                        activeStreamJob = null
+                        StreamKeepAliveService.stop(appContext)
+                    }
                 }
-                streamingOverlay.value = null
-                activeStreamJob = null
             }
         }
+        activeStreamJob = thisJob
     }
 
     private data class Tuple4<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
@@ -1375,11 +1511,13 @@ class ChatViewModel(
     class Factory(
         private val repository: ChatRepository,
         private val llmClient: LlmStreamingClient,
-        private val uiPrefs: UiPrefs
+        private val uiPrefs: UiPrefs,
+        private val appContext: Context,
+        private val appScope: CoroutineScope
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return ChatViewModel(repository, llmClient, uiPrefs) as T
+            return ChatViewModel(repository, llmClient, uiPrefs, appContext.applicationContext, appScope) as T
         }
     }
 }

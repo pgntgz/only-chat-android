@@ -73,7 +73,13 @@ class MainActivity : ComponentActivity() {
                     fontFamily = appFontFamily
                 ) {
                     val vm: ChatViewModel = viewModel(
-                        factory = ChatViewModel.Factory(app.repository, app.llmClient, app.uiPrefs)
+                        factory = ChatViewModel.Factory(
+                            repository = app.repository,
+                            llmClient = app.llmClient,
+                            uiPrefs = app.uiPrefs,
+                            appContext = app,
+                            appScope = app.appScope
+                        )
                     )
                     OnlyChatApp(
                         viewModel = vm,
