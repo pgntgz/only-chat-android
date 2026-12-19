@@ -135,49 +135,79 @@ class ChatRepository(private val db: OnlyChatDatabase) {
 
         val starterModels = listOf(
             ModelPresetEntity(
-                id = "model-or-claude-sonnet-4",
+                id = "model-or-claude-opus-5.5",
                 providerId = openRouterId,
-                baseModelId = "anthropic/claude-sonnet-4",
-                displayName = "Claude Sonnet 4",
+                baseModelId = "anthropic/claude-opus-5.5",
+                displayName = "Claude Opus 5.5",
                 isFavorite = true
             ),
             ModelPresetEntity(
-                id = "model-or-deepseek-r1",
+                id = "model-or-claude-fable-5.2",
                 providerId = openRouterId,
-                baseModelId = "deepseek/deepseek-r1",
-                displayName = "DeepSeek R1"
+                baseModelId = "anthropic/claude-fable-5-2",
+                displayName = "Claude Fable 5.2"
             ),
             ModelPresetEntity(
-                id = "model-or-gemini-2.5-pro",
+                id = "model-or-gpt-6.3-astra",
                 providerId = openRouterId,
-                baseModelId = "google/gemini-2.5-pro",
-                displayName = "Gemini 2.5 Pro"
+                baseModelId = "openai/gpt-6.3-astra",
+                displayName = "GPT-6.3 Astra"
             ),
             ModelPresetEntity(
-                id = "model-ng-deepseek-chat",
+                id = "model-or-gemini-3.6-flash",
+                providerId = openRouterId,
+                baseModelId = "google/gemini-3.6-flash",
+                displayName = "Gemini 3.6 Flash"
+            ),
+            ModelPresetEntity(
+                id = "model-or-deepseek-v4.1-flash",
+                providerId = openRouterId,
+                baseModelId = "deepseek/deepseek-v4.1-flash-1214",
+                displayName = "DeepSeek V4.1 Flash"
+            ),
+            ModelPresetEntity(
+                id = "model-ng-deepseek-v4.1-flash",
                 providerId = nanoGptId,
-                baseModelId = "deepseek-chat",
-                displayName = "DeepSeek Chat",
+                baseModelId = "deepseek/deepseek-v4.1-flash-1214",
+                displayName = "DeepSeek V4.1 Flash",
                 isFavorite = true
             ),
             ModelPresetEntity(
-                id = "model-ng-claude-sonnet-4.5",
+                id = "model-ng-claude-opus-5.5",
                 providerId = nanoGptId,
-                baseModelId = "anthropic/claude-sonnet-4.5",
-                displayName = "Claude Sonnet 4.5"
+                baseModelId = "anthropic/claude-opus-5.5",
+                displayName = "Claude Opus 5.5"
             ),
             ModelPresetEntity(
-                id = "model-gemini-2.5-flash",
+                id = "model-ng-gpt-6.3-astra",
+                providerId = nanoGptId,
+                baseModelId = "openai/gpt-6.3-astra",
+                displayName = "GPT-6.3 Astra"
+            ),
+            ModelPresetEntity(
+                id = "model-gemini-3.6-flash",
                 providerId = geminiId,
-                baseModelId = "gemini-2.5-flash",
-                displayName = "Gemini 2.5 Flash",
+                baseModelId = "gemini-3.6-flash",
+                displayName = "Gemini 3.6 Flash",
                 isFavorite = true
             ),
             ModelPresetEntity(
-                id = "model-gemini-2.5-pro",
+                id = "model-gemini-3.1-pro-preview",
                 providerId = geminiId,
-                baseModelId = "gemini-2.5-pro",
-                displayName = "Gemini 2.5 Pro"
+                baseModelId = "gemini-3.1-pro-preview",
+                displayName = "Gemini 3.1 Pro"
+            ),
+            ModelPresetEntity(
+                id = "model-gemini-4-carbon",
+                providerId = geminiId,
+                baseModelId = "gemini-4-carbon",
+                displayName = "Gemini 4 Carbon"
+            ),
+            ModelPresetEntity(
+                id = "model-gemini-4-neon",
+                providerId = geminiId,
+                baseModelId = "gemini-4-neon",
+                displayName = "Gemini 4 Neon"
             )
         )
         db.modelPresetDao().upsertAll(starterModels)

@@ -67,7 +67,7 @@ data class OpenRouterPolicy(
     val sort: OpenRouterSort = OpenRouterSort.NONE,
     val dataCollection: OpenRouterDataCollection = OpenRouterDataCollection.DEFAULT,
     val quantizations: List<String> = emptyList(),
-    val reasoningEffort: String? = null, // "low" | "medium" | "high" | "minimal"
+    val reasoningEffort: String? = null, // "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
     val reasoningMaxTokens: Int? = null,
     val reasoningExclude: Boolean? = null,
     val middleOutTransform: Boolean = false
@@ -102,7 +102,7 @@ enum class NanoGptEndpointMode(val path: String, val label: String, val descript
 data class NanoGptPolicy(
     val routingSuffix: NanoGptRoutingSuffix = NanoGptRoutingSuffix.NONE,
     val thinkingMode: NanoGptThinkingMode = NanoGptThinkingMode.DEFAULT,
-    val reasoningEffort: String? = null, // "low" | "medium" | "high" | "max"
+    val reasoningEffort: String? = null, // "none" | "low" | "medium" | "high" | "xhigh" | "max"
     val online: Boolean = false,
     val xProvider: String? = null,
     val endpointMode: NanoGptEndpointMode = NanoGptEndpointMode.STANDARD
@@ -111,7 +111,7 @@ data class NanoGptPolicy(
 @Serializable
 enum class GeminiThinkingMode(val label: String, val description: String) {
     AUTO("自动", "不发送 thinkingConfig，使用模型默认行为"),
-    LEVEL("思考等级 (Gemini 3.x)", "使用 thinkingLevel（不可与 budget 同时传）"),
+    LEVEL("思考等级 (Gemini 3/4)", "使用 thinkingLevel（不可与 budget 同时传）"),
     BUDGET("思考预算 (Gemini 2.5)", "使用 thinkingBudget token 上限（不可与 level 同时传）")
 }
 
@@ -146,6 +146,7 @@ data class ApiPolicy(
     val frequencyPenalty: Double? = null,
     val seed: Int? = null,
     val stopSequences: List<String>? = null,
+    val autoMinThinking: Boolean? = null,
     val openRouter: OpenRouterPolicy = OpenRouterPolicy(),
     val nanoGpt: NanoGptPolicy = NanoGptPolicy(),
     val gemini: GeminiPolicy = GeminiPolicy(),
@@ -154,6 +155,7 @@ data class ApiPolicy(
 ) {
     fun summaryChips(providerType: ProviderType): List<String> {
         val chips = mutableListOf<String>()
+        if (autoMinThinking == true) chips += "最低思考"
         when (providerType) {
             ProviderType.OPENROUTER -> {
                 if (openRouter.suffix != OpenRouterSuffix.NONE) {
@@ -225,6 +227,7 @@ object PolicyMerger {
             frequencyPenalty = overlay.frequencyPenalty ?: base.frequencyPenalty,
             seed = overlay.seed ?: base.seed,
             stopSequences = overlay.stopSequences ?: base.stopSequences,
+            autoMinThinking = overlay.autoMinThinking ?: base.autoMinThinking,
             openRouter = OpenRouterPolicy(
                 suffix = if (overlay.openRouter.suffix != OpenRouterSuffix.NONE) overlay.openRouter.suffix else base.openRouter.suffix,
                 webSearch = overlay.openRouter.webSearch || base.openRouter.webSearch,

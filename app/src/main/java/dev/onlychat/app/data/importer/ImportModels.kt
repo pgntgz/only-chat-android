@@ -17,6 +17,7 @@ data class ImportScanResult(
     val source: BackupSource,
     val fileName: String,
     val fileSizeBytes: Long,
+    val providerCount: Int = 0,
     val assistantCount: Int,
     val conversationCount: Int,
     val nodeCount: Int,
@@ -35,6 +36,8 @@ data class ImportProgress(
 
 data class ImportSummary(
     val source: BackupSource,
+    val providersImported: Int = 0,
+    val modelsImported: Int = 0,
     val assistantsImported: Int,
     val conversationsImported: Int,
     val conversationsSkipped: Int,
@@ -43,6 +46,26 @@ data class ImportSummary(
     val variantsImported: Int,
     val elapsedMs: Long,
     val warnings: List<String> = emptyList()
+)
+
+fun normalizeEpochMillis(raw: Long?): Long? {
+    if (raw == null || raw <= 0L) return null
+    return if (raw < 10_000_000_000L) raw * 1000L else raw
+}
+
+data class RestorableProvider(
+    val name: String,
+    val type: dev.onlychat.app.data.model.ProviderType,
+    val baseUrl: String,
+    val apiKey: String,
+    val enabled: Boolean,
+    val models: List<RestorableModel>
+)
+
+data class RestorableModel(
+    val baseModelId: String,
+    val displayName: String,
+    val contextLength: Int? = null
 )
 
 object ContentHasher {

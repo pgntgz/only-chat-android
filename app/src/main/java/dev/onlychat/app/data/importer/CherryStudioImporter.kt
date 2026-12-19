@@ -44,7 +44,8 @@ internal data class CsTopicMeta(
 
 internal data class CsPersistData(
     val assistants: List<AssistantEntity>,
-    val topicMetaById: Map<String, CsTopicMeta>
+    val topicMetaById: Map<String, CsTopicMeta>,
+    val providers: List<RestorableProvider> = emptyList()
 )
 
 internal interface BlockStore : Closeable {
@@ -122,6 +123,7 @@ class CherryStudioImporter(
     suspend fun import(
         sourceFile: File,
         strategy: ConflictStrategy,
+        restoreProviders: Boolean = true,
         onProgress: (ImportProgress) -> Unit
     ): ImportSummary = withContext(Dispatchers.IO) {
         val startMs = System.currentTimeMillis()
@@ -168,6 +170,14 @@ class CherryStudioImporter(
                     .associate { it.externalId!! to it.id }
 
                 var hasOrphans = false
+                var importedProviders = 0
+                var importedModels = 0
+                if (restoreProviders && persistData.providers.isNotEmpty()) {
+                    onProgress(ImportProgress("还原服务商", 0, 1, "正在合并 API Key 与模型…"))
+                    val (pc, mc) = ProviderRestoreHelper.restoreIntoDatabase(db, persistData.providers)
+                    importedProviders = pc
+                    importedModels = mc
+                }
                 var importedConvs = 0
                 var skippedConvs = 0
                 var overwrittenConvs = 0
@@ -228,9 +238,13 @@ class CherryStudioImporter(
                     }
 
                     val title = meta?.title?.takeIf { it.isNotBlank() } ?: "未命名会话"
-                    val now = System.currentTimeMillis()
-                    val convCreatedAt = meta?.createdAt ?: now
-                    val convUpdatedAt = meta?.updatedAt ?: convCreatedAt
+                    val msgTimes = rawMessages.mapNotNull { m ->
+                        normalizeEpochMillis(parseIsoOrLong(m["createdAt"]?.jsonPrimitive?.contentOrNull))
+                    }
+                    val minMsgTime = msgTimes.minOrNull()
+                    val maxMsgTime = msgTimes.maxOrNull()
+                    val convCreatedAt = minMsgTime ?: normalizeEpochMillis(meta?.createdAt) ?: 0L
+                    val convUpdatedAt = maxMsgTime ?: normalizeEpochMillis(meta?.updatedAt) ?: convCreatedAt
 
                     var nodeIndex = 0
                     val hashParts = mutableListOf(title)
@@ -239,8 +253,8 @@ class CherryStudioImporter(
                     for (rawMsg in rawMessages) {
                         val roleRaw = rawMsg["role"]?.jsonPrimitive?.contentOrNull ?: "user"
                         val role = if (roleRaw == "assistant") MessageRole.ASSISTANT else MessageRole.USER
-                        val createdAt = parseIsoOrLong(rawMsg["createdAt"]?.jsonPrimitive?.contentOrNull) ?: convCreatedAt
-                        val finishedAt = parseIsoOrLong(rawMsg["updatedAt"]?.jsonPrimitive?.contentOrNull)
+                        val createdAt = normalizeEpochMillis(parseIsoOrLong(rawMsg["createdAt"]?.jsonPrimitive?.contentOrNull)) ?: convCreatedAt
+                        val finishedAt = normalizeEpochMillis(parseIsoOrLong(rawMsg["updatedAt"]?.jsonPrimitive?.contentOrNull))
 
                         val parts = mutableListOf<MessagePart>()
                         val blockIds = rawMsg["blocks"]?.let { el ->
@@ -370,6 +384,8 @@ class CherryStudioImporter(
 
                 ImportSummary(
                     source = BackupSource.CHERRY_STUDIO,
+                    providersImported = importedProviders,
+                    modelsImported = importedModels,
                     assistantsImported = remappedAssistants.size + if (hasOrphans) 1 else 0,
                     conversationsImported = importedConvs,
                     conversationsSkipped = skippedConvs,
@@ -421,11 +437,15 @@ class CherryStudioImporter(
     companion object {
         internal fun parsePersistJson(rawPersistString: String, json: Json = Json { ignoreUnknownKeys = true; isLenient = true }): CsPersistData {
             val root = runCatching { json.parseToJsonElement(rawPersistString).jsonObject }.getOrNull()
-                ?: return CsPersistData(emptyList(), emptyMap())
-            val assistantsStr = root["assistants"]?.jsonPrimitive?.contentOrNull ?: return CsPersistData(emptyList(), emptyMap())
+                ?: return CsPersistData(emptyList(), emptyMap(), emptyList())
+
+            val providers = parsePersistProviders(root, json)
+
+            val assistantsStr = root["assistants"]?.jsonPrimitive?.contentOrNull
+                ?: return CsPersistData(emptyList(), emptyMap(), providers)
             val assistantsObj = runCatching { json.parseToJsonElement(assistantsStr).jsonObject }.getOrNull()
-                ?: return CsPersistData(emptyList(), emptyMap())
-            val listEl = assistantsObj["assistants"] ?: return CsPersistData(emptyList(), emptyMap())
+                ?: return CsPersistData(emptyList(), emptyMap(), providers)
+            val listEl = assistantsObj["assistants"] ?: return CsPersistData(emptyList(), emptyMap(), providers)
             val now = System.currentTimeMillis()
             val assistants = mutableListOf<AssistantEntity>()
             val topicMeta = mutableMapOf<String, CsTopicMeta>()
@@ -455,13 +475,44 @@ class CherryStudioImporter(
                         val tObj = runCatching { tEl.jsonObject }.getOrNull() ?: return@forEach
                         val tid = tObj["id"]?.jsonPrimitive?.contentOrNull ?: return@forEach
                         val tName = tObj["name"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: "未命名会话"
-                        val created = parseIsoOrLong(tObj["createdAt"]?.jsonPrimitive?.contentOrNull) ?: now
-                        val updated = parseIsoOrLong(tObj["updatedAt"]?.jsonPrimitive?.contentOrNull) ?: created
+                        val created = normalizeEpochMillis(parseIsoOrLong(tObj["createdAt"]?.jsonPrimitive?.contentOrNull)) ?: 0L
+                        val updated = normalizeEpochMillis(parseIsoOrLong(tObj["updatedAt"]?.jsonPrimitive?.contentOrNull)) ?: created
                         topicMeta[tid] = CsTopicMeta(tid, extId, tName, created, updated)
                     }
                 }
             }
-            return CsPersistData(assistants, topicMeta)
+            return CsPersistData(assistants, topicMeta, providers)
+        }
+
+        private fun parsePersistProviders(root: JsonObject, json: Json): List<RestorableProvider> {
+            val llmStr = root["llm"]?.jsonPrimitive?.contentOrNull ?: return emptyList()
+            val llmObj = runCatching { json.parseToJsonElement(llmStr).jsonObject }.getOrNull() ?: return emptyList()
+            val provArr = llmObj["providers"]?.let { runCatching { it.jsonArray }.getOrNull() } ?: return emptyList()
+            return provArr.mapNotNull { el ->
+                val obj = runCatching { el.jsonObject }.getOrNull() ?: return@mapNotNull null
+                val apiKey = obj["apiKey"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+                val enabled = obj["enabled"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() == true
+                val models = obj["models"]?.let { runCatching { it.jsonArray }.getOrNull() }.orEmpty().mapNotNull { mEl ->
+                    val mObj = runCatching { mEl.jsonObject }.getOrNull() ?: return@mapNotNull null
+                    val id = mObj["id"]?.jsonPrimitive?.contentOrNull?.trim() ?: return@mapNotNull null
+                    if (id.isEmpty()) return@mapNotNull null
+                    val name = mObj["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                    RestorableModel(baseModelId = id, displayName = name.ifBlank { id.substringAfterLast('/') })
+                }
+                if (apiKey.isBlank() && !(enabled && models.isNotEmpty())) return@mapNotNull null
+                val rawType = obj["type"]?.jsonPrimitive?.contentOrNull
+                val apiHost = obj["apiHost"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+                val type = ProviderRestoreHelper.inferProviderType(rawType, apiHost)
+                val name = obj["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { type.label }
+                RestorableProvider(
+                    name = name,
+                    type = type,
+                    baseUrl = apiHost.ifBlank { type.defaultBaseUrl },
+                    apiKey = apiKey,
+                    enabled = enabled,
+                    models = models
+                )
+            }
         }
 
         internal fun parseIsoOrLong(raw: String?): Long? {
@@ -478,6 +529,7 @@ class CherryStudioImporter(
             displaySizeBytes: Long,
             existingExternalIds: Set<String>
         ): ImportScanResult {
+            var providerCount = 0
             var assistantCount = 0
             val indexedTopicIds = mutableSetOf<String>()
             var nodeCount = 0
@@ -494,6 +546,7 @@ class CherryStudioImporter(
                                 while (r.hasNext()) {
                                     if (r.nextName() == "persist:cherry-studio" && r.peek() == JsonToken.STRING) {
                                         val persist = parsePersistJson(r.nextString())
+                                        providerCount = persist.providers.size
                                         assistantCount = persist.assistants.size
                                         indexedTopicIds.addAll(persist.topicMetaById.keys)
                                     } else {
@@ -557,6 +610,7 @@ class CherryStudioImporter(
                 source = BackupSource.CHERRY_STUDIO,
                 fileName = displayName,
                 fileSizeBytes = displaySizeBytes,
+                providerCount = providerCount,
                 assistantCount = assistantCount,
                 conversationCount = topicIdsInIdb.size,
                 nodeCount = nodeCount,
