@@ -58,12 +58,28 @@ fun ModelPickerSheet(
     activeProvider: ProviderEntity?,
     activeModel: ModelPresetEntity?,
     onSelectModel: (ProviderEntity, ModelPresetEntity) -> Unit,
+    onToggleFavorite: (String, Boolean) -> Unit,
     onManageProviders: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val haptics = rememberHaptics()
     var query by remember { mutableStateOf("") }
+
+    val providerById = remember(providers) { providers.associateBy { it.id } }
+
+    val favoriteModels = remember(providers, models, query) {
+        val q = query.trim().lowercase()
+        val enabledIds = providers.filter { it.enabled }.map { it.id }.toSet()
+        models.filter { m ->
+            m.isFavorite && m.providerId in enabledIds && (
+                q.isEmpty() ||
+                    m.displayName.lowercase().contains(q) ||
+                    m.baseModelId.lowercase().contains(q) ||
+                    (providerById[m.providerId]?.name?.lowercase()?.contains(q) == true)
+                )
+        }
+    }
 
     val grouped = remember(providers, models, query) {
         val q = query.trim().lowercase()
@@ -141,7 +157,7 @@ fun ModelPickerSheet(
                     .weight(1f, fill = false),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)
             ) {
-                if (grouped.isEmpty()) {
+                if (grouped.isEmpty() && favoriteModels.isEmpty()) {
                     item {
                         Text(
                             text = if (query.isBlank()) "暂无可用模型，请先添加服务商" else "没有匹配的模型",
@@ -149,6 +165,112 @@ fun ModelPickerSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(vertical = 24.dp, horizontal = 8.dp)
                         )
+                    }
+                }
+                if (favoriteModels.isNotEmpty()) {
+                    item(key = "hdr:favorites") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_star_filled),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "已收藏 (${favoriteModels.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    itemsIndexed(
+                        items = favoriteModels,
+                        key = { _, m -> "fav:${m.id}" }
+                    ) { index, model ->
+                        val prov = providerById[model.providerId] ?: return@itemsIndexed
+                        val selected = activeProvider?.id == prov.id && activeModel?.id == model.id
+                        val shape = groupItemShape(index, favoriteModels.size)
+                        Surface(
+                            shape = shape,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.surfaceContainerHighest
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainer
+                            },
+                            border = if (selected) {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+                            } else null,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = if (index < favoriteModels.lastIndex) 2.dp else 0.dp)
+                                .clickable {
+                                    haptics.tick()
+                                    onSelectModel(prov, model)
+                                    onDismiss()
+                                }
+                        ) {
+                            ListItem(
+                                leadingContent = {
+                                    BrandBadge(
+                                        modelId = model.baseModelId,
+                                        providerType = runCatching { ProviderType.valueOf(prov.type) }.getOrNull(),
+                                        providerName = prov.name,
+                                        size = 24.dp
+                                    )
+                                },
+                                headlineContent = {
+                                    Text(
+                                        text = model.displayName,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                supportingContent = {
+                                    Text(
+                                        text = "${prov.name} · ${model.baseModelId}",
+                                        style = CodeTextStyle,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                trailingContent = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (selected) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_check_circle_filled),
+                                                contentDescription = "已选中",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                haptics.tick()
+                                                onToggleFavorite(model.id, !model.isFavorite)
+                                            }
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(
+                                                    if (model.isFavorite) R.drawable.ic_star_filled else R.drawable.ic_star
+                                                ),
+                                                contentDescription = if (model.isFavorite) "取消收藏" else "收藏模型",
+                                                tint = if (model.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                },
+                                colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+                            )
+                        }
                     }
                 }
                 grouped.forEach { (prov, provModels) ->
@@ -235,16 +357,33 @@ fun ModelPickerSheet(
                                         )
                                     }
                                 } else null,
-                                trailingContent = if (selected) {
-                                    {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_check_circle_filled),
-                                            contentDescription = "已选中",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(24.dp)
-                                        )
+                                trailingContent = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (selected) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_check_circle_filled),
+                                                contentDescription = "已选中",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                haptics.tick()
+                                                onToggleFavorite(model.id, !model.isFavorite)
+                                            }
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(
+                                                    if (model.isFavorite) R.drawable.ic_star_filled else R.drawable.ic_star
+                                                ),
+                                                contentDescription = if (model.isFavorite) "取消收藏" else "收藏模型",
+                                                tint = if (model.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                     }
-                                } else null,
+                                },
                                 colors = ListItemDefaults.colors(containerColor = Color.Transparent)
                             )
                         }

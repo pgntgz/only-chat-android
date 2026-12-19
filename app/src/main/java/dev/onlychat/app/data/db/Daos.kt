@@ -8,6 +8,7 @@ import androidx.room.Query
 import androidx.room.Relation
 import androidx.room.Transaction
 import androidx.room.Update
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 data class MessageNodeWithVariants(
@@ -30,7 +31,7 @@ interface ProviderDao {
     @Query("SELECT * FROM providers WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): ProviderEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsert(provider: ProviderEntity)
 
     @Query("DELETE FROM providers WHERE id = :id")
@@ -54,11 +55,14 @@ interface ModelPresetDao {
     @Query("SELECT * FROM model_presets WHERE providerId = :providerId AND baseModelId = :baseModelId LIMIT 1")
     suspend fun findByProviderAndModel(providerId: String, baseModelId: String): ModelPresetEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsert(model: ModelPresetEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertAll(models: List<ModelPresetEntity>)
+
+    @Query("UPDATE model_presets SET isFavorite = :favorite WHERE id = :id")
+    suspend fun setFavorite(id: String, favorite: Boolean)
 
     @Query("DELETE FROM model_presets WHERE id = :id")
     suspend fun deleteById(id: String)
@@ -75,10 +79,10 @@ interface PromptModuleDao {
     @Query("SELECT * FROM prompt_modules WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): PromptModuleEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsert(module: PromptModuleEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertAll(modules: List<PromptModuleEntity>)
 
     @Query("DELETE FROM prompt_modules WHERE id = :id")
@@ -102,10 +106,10 @@ interface AssistantDao {
     @Query("SELECT * FROM assistants WHERE sourceApp = :sourceApp AND externalId = :externalId LIMIT 1")
     suspend fun findByExternalId(sourceApp: String, externalId: String): AssistantEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsert(assistant: AssistantEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertAll(assistants: List<AssistantEntity>)
 
     @Query("DELETE FROM assistants WHERE id = :id")
@@ -128,16 +132,20 @@ interface ConversationDao {
 
     @Query(
         """
-        SELECT DISTINCT c.id, c.title, c.preview, c.isPinned, c.updatedAt, c.assistantId, c.activeProviderId, c.activeModelId
+        SELECT c.id, c.title, c.preview, c.isPinned, c.updatedAt, c.assistantId, c.activeProviderId, c.activeModelId
         FROM conversations c
-        LEFT JOIN message_variants v ON v.conversationId = c.id
-        LEFT JOIN message_variants_fts fts ON fts.rowid = v.rowid
-        WHERE c.title LIKE '%' || :query || '%' OR fts.plainText MATCH :ftsQuery
+        WHERE c.title LIKE '%' || :query || '%'
+           OR c.preview LIKE '%' || :query || '%'
+           OR EXISTS (
+               SELECT 1 FROM message_variants v
+               WHERE v.conversationId = c.id
+                 AND v.plainText LIKE '%' || :query || '%'
+           )
         ORDER BY c.isPinned DESC, c.updatedAt DESC
-        LIMIT 100
+        LIMIT 120
         """
     )
-    suspend fun searchSummaries(query: String, ftsQuery: String): List<ConversationSummary>
+    suspend fun searchSummaries(query: String): List<ConversationSummary>
 
     @Query("SELECT * FROM conversations WHERE id = :id LIMIT 1")
     fun observeById(id: String): Flow<ConversationEntity?>
@@ -145,7 +153,7 @@ interface ConversationDao {
     @Query("SELECT * FROM conversations WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): ConversationEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsert(conversation: ConversationEntity)
 
     @Update
@@ -201,16 +209,16 @@ interface MessageDao {
     @Query("SELECT COALESCE(MAX(variantIndex), -1) FROM message_variants WHERE nodeId = :nodeId")
     suspend fun getMaxVariantIndex(nodeId: String): Int
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertNode(node: MessageNodeEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertNodes(nodes: List<MessageNodeEntity>)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertVariant(variant: MessageVariantEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertVariants(variants: List<MessageVariantEntity>)
 
     @Update

@@ -77,6 +77,7 @@ fun ProviderDetailScreen(
     onSaveProvider: (ProviderEntity) -> Unit,
     onDeleteProvider: (String) -> Unit,
     onSaveModel: (ModelPresetEntity) -> Unit,
+    onToggleModelFavorite: (String, Boolean) -> Unit,
     onDeleteModel: (String) -> Unit,
     onFetchModels: suspend (ProviderEntity) -> Result<List<FetchedModel>>,
     onImportFetchedModels: (String, List<FetchedModel>) -> Unit,
@@ -349,15 +350,30 @@ fun ProviderDetailScreen(
                                         { Text(m.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                     } else null,
                                     trailingContent = {
-                                        IconButton(onClick = {
-                                            haptics.tick()
-                                            onDeleteModel(m.id)
-                                        }) {
-                                            Icon(
-                                                painter = painterResource(R.drawable.ic_close),
-                                                contentDescription = "移除模型",
-                                                modifier = Modifier.size(24.dp)
-                                            )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(onClick = {
+                                                haptics.tick()
+                                                onToggleModelFavorite(m.id, !m.isFavorite)
+                                            }) {
+                                                Icon(
+                                                    painter = painterResource(
+                                                        if (m.isFavorite) R.drawable.ic_star_filled else R.drawable.ic_star
+                                                    ),
+                                                    contentDescription = if (m.isFavorite) "取消收藏" else "收藏模型",
+                                                    tint = if (m.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            IconButton(onClick = {
+                                                haptics.tick()
+                                                onDeleteModel(m.id)
+                                            }) {
+                                                Icon(
+                                                    painter = painterResource(R.drawable.ic_close),
+                                                    contentDescription = "移除模型",
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
                                         }
                                     },
                                     colors = ListItemDefaults.colors(containerColor = Color.Transparent)
