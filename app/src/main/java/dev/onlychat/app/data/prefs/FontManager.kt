@@ -41,7 +41,25 @@ object DownloadableFonts {
         approxSizeLabel = "约 16 MB"
     )
 
-    val ALL = listOf(SOURCE_HAN_MONO_SC, SOURCE_HAN_SANS_SC)
+    val WQY_MICROHEI = DownloadableFont(
+        id = "wqy_microhei",
+        displayName = "文泉驿微米黑",
+        subtitle = "WenQuanYi Micro Hei · 轻量锐利的开源中文字体",
+        fileName = "wqy-microhei.ttc",
+        url = "https://github.com/anthonyfok/fonts-wqy-microhei/raw/master/wqy-microhei.ttc",
+        approxSizeLabel = "约 5 MB"
+    )
+
+    val WQY_ZENHEI = DownloadableFont(
+        id = "wqy_zenhei",
+        displayName = "文泉驿正黑",
+        subtitle = "WenQuanYi Zen Hei · 经典均衡的高可读性黑体",
+        fileName = "wqy-zenhei.ttc",
+        url = "https://github.com/vuleetu/.fonts/raw/master/wqy-zenhei.ttc",
+        approxSizeLabel = "约 16 MB"
+    )
+
+    val ALL = listOf(SOURCE_HAN_MONO_SC, SOURCE_HAN_SANS_SC, WQY_MICROHEI, WQY_ZENHEI)
 }
 
 object FontManager {

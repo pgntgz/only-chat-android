@@ -175,6 +175,7 @@ fun OnlyChatApp(
                 summaries = uiState.summaries,
                 onOpenAssistant = { id -> navController.navigate("assistant/$id") },
                 onAddAssistant = { navController.navigate("assistant/new") },
+                onMergeDuplicates = viewModel::mergeDuplicateAssistantsByName,
                 onSaveModule = viewModel::savePromptModule,
                 onDeleteModule = viewModel::deletePromptModule,
                 onBack = { navController.popBackStack() }

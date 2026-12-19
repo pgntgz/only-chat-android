@@ -379,7 +379,9 @@ fun ThinkingCardView(
     modifier: Modifier = Modifier
 ) {
     val haptics = rememberHaptics()
-    var expanded by rememberSaveable(text.hashCode()) { mutableStateOf(isStreaming) }
+    // Keyed only by LazyColumn item identity (th:$variantId), NEVER by text.hashCode()!
+    // Otherwise every incoming streaming token resets the user's manual collapse choice.
+    var expanded by rememberSaveable { mutableStateOf(isStreaming) }
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = Motion.spatialDefault(),

@@ -178,6 +178,7 @@ fun ConversationDrawerContent(
                     ) {
                         RoleAvatar(
                             name = activeAssistant?.name ?: "默认助手",
+                            avatarPath = activeAssistant?.avatarPath,
                             size = 28.dp
                         )
                         Spacer(Modifier.width(10.dp))
@@ -625,6 +626,7 @@ private fun RolePickerSheet(
                                 Box(contentAlignment = Alignment.Center) {
                                     RoleAvatar(
                                         name = assistant.name,
+                                        avatarPath = assistant.avatarPath,
                                         size = 36.dp
                                     )
                                 }

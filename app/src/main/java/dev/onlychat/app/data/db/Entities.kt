@@ -34,6 +34,7 @@ data class AssistantEntity(
     val defaultProviderId: String? = null,
     val defaultModelId: String? = null,
     val defaultPolicyJson: String = "{}",
+    val avatarPath: String? = null,
     val isDefault: Boolean = false,
     val sourceApp: String? = null,
     val externalId: String? = null,

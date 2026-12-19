@@ -197,6 +197,9 @@ class ChatViewModel(
 
     private var activeStreamJob: Job? = null
     private val markdownCache = HashMap<Pair<String, Int>, List<MarkdownBlock>>()
+    private var lastTimelineNodesRef: List<MessageNodeWithVariants>? = null
+    private var cachedTimelineEntries: List<TimelineEntry> = emptyList()
+    private var cachedActiveContextTurns: Int = 0
 
     val providers: StateFlow<List<ProviderEntity>> = repository.observeProviders()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -292,9 +295,13 @@ class ChatViewModel(
 
                 val computed = withContext(Dispatchers.Default) {
                     val flattened = buildFlattenedItems(nodes, streamSnap)
-                    val timeline = buildTimelineEntries(nodes)
-                    val activeCount = countActiveContextTurns(nodes)
-                    Triple(flattened, timeline, activeCount)
+                    // Avoid rebuilding timeline & turn counts on every 55ms streaming chunk
+                    if (nodes !== lastTimelineNodesRef) {
+                        lastTimelineNodesRef = nodes
+                        cachedTimelineEntries = buildTimelineEntries(nodes)
+                        cachedActiveContextTurns = countActiveContextTurns(nodes)
+                    }
+                    Triple(flattened, cachedTimelineEntries, cachedActiveContextTurns)
                 }
 
                 ChatUiState(
@@ -537,6 +544,48 @@ class ChatViewModel(
         }
     }
 
+    fun mergeAssistants(sourceAssistantId: String, targetAssistantId: String) {
+        viewModelScope.launch {
+            if (sourceAssistantId == targetAssistantId) return@launch
+            if (selectedAssistantFilterId.value == sourceAssistantId) {
+                selectedAssistantFilterId.value = targetAssistantId
+            }
+            repository.mergeAssistantInto(sourceAssistantId, targetAssistantId)
+            statusBanner.value = "已合并角色并迁移对话"
+        }
+    }
+
+    fun mergeDuplicateAssistantsByName() {
+        viewModelScope.launch {
+            val all = repository.getAllAssistants()
+            val groups = all
+                .filter { it.name.trim().isNotBlank() }
+                .groupBy { it.name.trim().lowercase() }
+                .filter { (_, list) -> list.size > 1 }
+            if (groups.isEmpty()) {
+                statusBanner.value = "没有发现同名重复角色"
+                return@launch
+            }
+            var mergedCount = 0
+            groups.values.forEach { duplicates ->
+                val sorted = duplicates.sortedWith(
+                    compareByDescending<AssistantEntity> { it.isDefault }
+                        .thenByDescending { it.corePrompt.length }
+                        .thenBy { it.createdAt }
+                )
+                val target = sorted.first()
+                sorted.drop(1).forEach { src ->
+                    if (selectedAssistantFilterId.value == src.id) {
+                        selectedAssistantFilterId.value = target.id
+                    }
+                    repository.mergeAssistantInto(src.id, target.id)
+                    mergedCount++
+                }
+            }
+            statusBanner.value = "已自动合并 $mergedCount 个重复角色"
+        }
+    }
+
     fun savePromptModule(module: PromptModuleEntity) {
         viewModelScope.launch { repository.upsertPromptModule(module) }
     }
@@ -622,13 +671,14 @@ class ChatViewModel(
                 return@launch
             }
             statusBanner.value = "正在生成标题…"
-            val generated = generateTitleForContent(userText, assistantText)
-            if (!generated.isNullOrBlank()) {
-                repository.updateConversationTitle(conversationId, generated)
-                statusBanner.value = "已更新标题：$generated"
-            } else {
-                statusBanner.value = "生成标题失败，请检查辅助模型或 API Key"
-            }
+            generateTitleForContent(userText, assistantText)
+                .onSuccess { generated ->
+                    repository.updateConversationTitle(conversationId, generated)
+                    statusBanner.value = "已更新标题：$generated"
+                }
+                .onFailure { err ->
+                    statusBanner.value = "生成标题失败：${err.message ?: "未知错误"}"
+                }
         }
     }
 
@@ -1121,7 +1171,7 @@ class ChatViewModel(
         viewModelScope.launch {
             val conv = repository.getConversation(conversationId) ?: return@launch
             if (conv.title.isNotBlank() && conv.title != "新对话") return@launch
-            val cleaned = generateTitleForContent(userText, assistantText)
+            val cleaned = generateTitleForContent(userText, assistantText).getOrNull()
             if (!cleaned.isNullOrBlank()) {
                 repository.updateConversationTitle(conversationId, cleaned)
             }
@@ -1131,16 +1181,19 @@ class ChatViewModel(
     private suspend fun generateTitleForContent(
         userText: String,
         assistantText: String
-    ): String? {
+    ): Result<String> {
         val s = _uiState.value
         val auxId = uiPrefs.auxModelId.value
         val model = (if (auxId.isNotBlank()) s.models.firstOrNull { it.id == auxId } else null)
             ?: s.activeModel
-            ?: return null
+            ?: return Result.failure(IllegalStateException("未选择可用模型"))
         val provider = s.providers.firstOrNull { it.id == model.providerId }
             ?: s.activeProvider
-            ?: return null
-        if (provider.apiKey.isBlank()) return null
+            ?: return Result.failure(IllegalStateException("未找到模型对应的服务商"))
+        val trimmedKey = provider.apiKey.trim()
+        if (trimmedKey.isBlank()) {
+            return Result.failure(IllegalStateException("服务商「${provider.name}」未填写 API Key"))
+        }
 
         val providerType = runCatching { ProviderType.valueOf(provider.type) }
             .getOrDefault(ProviderType.OPENAI_COMPAT)
@@ -1152,28 +1205,55 @@ class ChatViewModel(
         }
 
         val reqPolicy = ApiPolicy(
-            maxTokens = 64,
+            maxTokens = 256,
             temperature = 0.3,
             autoMinThinking = true
         )
-        val built = RequestBuilder.buildRequest(
-            providerType = providerType,
-            baseUrl = provider.baseUrl,
-            apiKey = provider.apiKey,
-            baseModelId = model.baseModelId,
-            systemPrompt = "",
-            turns = listOf(ChatTurn(role = MessageRole.USER, parts = listOf(MessagePart.Text(prompt)))),
-            policy = reqPolicy
-        )
-
+        val specs = ThinkingCapabilityRegistry.fallbackChain(providerType, model.baseModelId)
         val buf = StringBuilder()
-        runCatching {
-            llmClient.stream(providerType, built).collect { ev ->
-                if (ev is StreamEvent.TextDelta) buf.append(ev.text)
+        var lastError: String? = null
+        var lastCode: Int? = null
+        for ((idx, spec) in specs.withIndex()) {
+            buf.setLength(0)
+            lastError = null
+            lastCode = null
+            val built = RequestBuilder.buildRequest(
+                providerType = providerType,
+                baseUrl = provider.baseUrl,
+                apiKey = trimmedKey,
+                baseModelId = model.baseModelId,
+                systemPrompt = "",
+                turns = listOf(ChatTurn(role = MessageRole.USER, parts = listOf(MessagePart.Text(prompt)))),
+                policy = reqPolicy,
+                minThinkingOverride = spec
+            )
+            val streamResult = runCatching {
+                llmClient.stream(providerType, built).collect { ev ->
+                    when (ev) {
+                        is StreamEvent.TextDelta -> buf.append(ev.text)
+                        is StreamEvent.Error -> {
+                            lastError = ev.message
+                            lastCode = ev.statusCode
+                        }
+                        else -> Unit
+                    }
+                }
             }
+            streamResult.exceptionOrNull()?.let { lastError = it.message }
+            val hasNext = idx < specs.lastIndex
+            if (lastError != null && hasNext && ThinkingCapabilityRegistry.isThinkingParamError(lastCode, lastError)) {
+                continue
+            }
+            if (lastError == null) {
+                ThinkingCapabilityRegistry.recordWorkingSpec(providerType, model.baseModelId, spec)
+            }
+            break
+        }
+        if (!lastError.isNullOrBlank()) {
+            return Result.failure(IllegalStateException(lastError))
         }
 
-        return buf.toString()
+        val cleaned = buf.toString()
             .lineSequence()
             .map { it.trim() }
             .firstOrNull { it.isNotBlank() }
@@ -1181,6 +1261,12 @@ class ChatViewModel(
             ?.take(24)
             ?.trim()
             ?.takeIf { it.isNotBlank() }
+
+        return if (cleaned != null) {
+            Result.success(cleaned)
+        } else {
+            Result.failure(IllegalStateException("模型未返回标题文本（可能思考耗尽输出上限）"))
+        }
     }
 
     private suspend fun runContextCompaction(

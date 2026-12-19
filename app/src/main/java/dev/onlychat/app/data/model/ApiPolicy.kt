@@ -128,7 +128,7 @@ data class GeminiPolicy(
     val thinkingLevel: String = "medium", // "minimal" | "low" | "medium" | "high"
     val thinkingBudget: Int = 2048,
     val includeThoughts: Boolean = true,
-    val safetyPreset: GeminiSafetyPreset = GeminiSafetyPreset.DEFAULT,
+    val safetyPreset: GeminiSafetyPreset = GeminiSafetyPreset.OFF,
     val googleSearch: Boolean = false,
     val urlContext: Boolean = false,
     val codeExecution: Boolean = false,

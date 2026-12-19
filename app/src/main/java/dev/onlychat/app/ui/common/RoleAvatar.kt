@@ -1,21 +1,35 @@
 package dev.onlychat.app.ui.common
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
 import kotlin.math.abs
+import kotlin.math.min
 
 private data class AvatarPalette(val bg: Color, val fg: Color)
 
@@ -32,16 +46,77 @@ private val ROLE_AVATAR_PALETTES = listOf(
     AvatarPalette(Color(0xFF625A8A), Color(0xFFF3F2FA))  // soft violet
 )
 
+object RoleAvatarStorage {
+    private fun dir(context: Context): File {
+        return File(context.filesDir, "avatars").apply { if (!exists()) mkdirs() }
+    }
+
+    suspend fun importAvatar(context: Context, uri: Uri, assistantId: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val raw = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream)
+                } ?: error("无法读取所选图片")
+
+                val size = min(raw.width, raw.height)
+                val x = (raw.width - size) / 2
+                val y = (raw.height - size) / 2
+                val squared = Bitmap.createBitmap(raw, x, y, size, size)
+                val scaled = Bitmap.createScaledBitmap(squared, 256, 256, true)
+
+                val outFile = File(dir(context), "avatar_${assistantId}_${System.currentTimeMillis()}.png")
+                FileOutputStream(outFile).use { fos ->
+                    scaled.compress(Bitmap.CompressFormat.PNG, 92, fos)
+                }
+                if (squared !== raw) squared.recycle()
+                if (scaled !== squared && scaled !== raw) scaled.recycle()
+                raw.recycle()
+                outFile.absolutePath
+            }
+        }
+
+    fun deleteAvatar(path: String?) {
+        if (path.isNullOrBlank()) return
+        runCatching { File(path).delete() }
+    }
+}
+
 /**
- * YouTube / Google Contacts–style circular initial avatar for roles without a custom image.
- * Deterministic color derived from role name so each role keeps a stable visual anchor.
+ * Displays a custom avatar image if [avatarPath] points to a valid local file;
+ * otherwise renders a YouTube / Google Contacts–style circular initial avatar.
  */
 @Composable
 fun RoleAvatar(
     name: String,
     size: Dp = 32.dp,
+    avatarPath: String? = null,
     modifier: Modifier = Modifier
 ) {
+    val imageBitmap = produceState<ImageBitmap?>(initialValue = null, avatarPath) {
+        value = if (avatarPath.isNullOrBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val f = File(avatarPath)
+                    if (f.exists()) BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() else null
+                }.getOrNull()
+            }
+        }
+    }.value
+
+    if (imageBitmap != null) {
+        Image(
+            bitmap = imageBitmap,
+            contentDescription = name,
+            contentScale = ContentScale.Crop,
+            modifier = modifier
+                .size(size)
+                .clip(CircleShape)
+        )
+        return
+    }
+
     val clean = name.trim()
     val initial = remember(clean) {
         if (clean.isEmpty()) "助"
