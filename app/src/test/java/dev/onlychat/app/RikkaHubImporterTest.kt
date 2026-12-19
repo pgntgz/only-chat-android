@@ -82,4 +82,36 @@ class RikkaHubImporterTest {
         assertEquals("写作助手", parsed[0].name)
         assertEquals("保持清晰专业", parsed[0].corePrompt)
     }
+
+    @Test
+    fun parseSettingsProviders_filtersConfiguredOnlyAndMapsTypes() {
+        val settings = """
+            {
+              "providers": [
+                {
+                  "id": "p1",
+                  "name": "OpenRouter",
+                  "type": "openai",
+                  "baseUrl": "https://openrouter.ai/api/v1",
+                  "apiKey": "sk-or-123",
+                  "enabled": true,
+                  "models": [{"modelId": "google/gemini-3.6-flash", "displayName": "Gemini 3.6 Flash"}]
+                },
+                {
+                  "id": "p2",
+                  "name": "Empty Template",
+                  "type": "openai",
+                  "baseUrl": "https://example.com/v1",
+                  "apiKey": "",
+                  "enabled": false,
+                  "models": []
+                }
+              ]
+            }
+        """.trimIndent()
+        val providers = RikkaHubImporter.parseSettingsProviders(settings)
+        assertEquals(1, providers.size)
+        assertEquals("sk-or-123", providers[0].apiKey)
+        assertEquals(1, providers[0].models.size)
+    }
 }
