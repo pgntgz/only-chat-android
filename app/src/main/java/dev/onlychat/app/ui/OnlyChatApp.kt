@@ -12,30 +12,36 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import dev.onlychat.app.data.prefs.ThemeMode
+import dev.onlychat.app.data.prefs.UiPrefs
 import dev.onlychat.app.ui.assistants.AssistantDetailScreen
 import dev.onlychat.app.ui.assistants.AssistantsScreen
 import dev.onlychat.app.ui.chat.ChatScreen
 import dev.onlychat.app.ui.chat.ChatViewModel
 import dev.onlychat.app.ui.importer.ImportScreen
 import dev.onlychat.app.ui.settings.ProviderDetailScreen
+import dev.onlychat.app.ui.settings.ProvidersScreen
 import dev.onlychat.app.ui.settings.SettingsScreen
 import dev.onlychat.app.ui.theme.Motion
 
 @Composable
 fun OnlyChatApp(
     viewModel: ChatViewModel,
-    themeMode: ThemeMode,
-    dynamicColor: Boolean,
-    pureBlack: Boolean,
-    hapticsEnabled: Boolean,
-    onThemeModeChange: (ThemeMode) -> Unit,
-    onDynamicColorChange: (Boolean) -> Unit,
-    onPureBlackChange: (Boolean) -> Unit,
-    onHapticsChange: (Boolean) -> Unit
+    uiPrefs: UiPrefs
 ) {
     val navController = rememberNavController()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    val themeMode by uiPrefs.themeMode.collectAsStateWithLifecycle()
+    val dynamicColor by uiPrefs.dynamicColor.collectAsStateWithLifecycle()
+    val pureBlack by uiPrefs.pureBlack.collectAsStateWithLifecycle()
+    val hapticsEnabled by uiPrefs.haptics.collectAsStateWithLifecycle()
+    val fontScale by uiPrefs.fontScale.collectAsStateWithLifecycle()
+    val enterToSend by uiPrefs.enterToSend.collectAsStateWithLifecycle()
+    val autoScrollStreaming by uiPrefs.autoScrollStreaming.collectAsStateWithLifecycle()
+    val showUsageBar by uiPrefs.showUsageBar.collectAsStateWithLifecycle()
+    val showDetailedMetrics by uiPrefs.showDetailedMetrics.collectAsStateWithLifecycle()
+    val contextTurnLimit by uiPrefs.contextTurnLimit.collectAsStateWithLifecycle()
+    val compactPrompt by uiPrefs.compactPrompt.collectAsStateWithLifecycle()
 
     NavHost(
         navController = navController,
@@ -60,6 +66,11 @@ fun OnlyChatApp(
         composable("chat") {
             ChatScreen(
                 state = uiState,
+                enterToSend = enterToSend,
+                autoScrollStreaming = autoScrollStreaming,
+                showUsageBar = showUsageBar,
+                showDetailedMetrics = showDetailedMetrics,
+                defaultCompactPrompt = compactPrompt,
                 onSelectConversation = viewModel::selectConversation,
                 onNewConversation = viewModel::newConversation,
                 onDeleteConversation = viewModel::deleteConversation,
@@ -69,6 +80,9 @@ fun OnlyChatApp(
                 onStopStreaming = viewModel::stopStreaming,
                 onRegenerateNode = viewModel::regenerateNode,
                 onSwitchVariant = viewModel::switchVariant,
+                onDeleteNode = viewModel::deleteNode,
+                onCompactContext = viewModel::compactContext,
+                onEditCompaction = viewModel::editCompaction,
                 onSelectModel = viewModel::selectModel,
                 onSavePolicy = viewModel::updateSessionPolicy,
                 onSaveSystemPrompt = viewModel::updateSystemPrompt,
@@ -125,17 +139,41 @@ fun OnlyChatApp(
             SettingsScreen(
                 providers = uiState.providers,
                 models = uiState.models,
+                assistants = uiState.assistants,
                 themeMode = themeMode,
                 dynamicColor = dynamicColor,
                 pureBlack = pureBlack,
                 hapticsEnabled = hapticsEnabled,
-                onThemeModeChange = onThemeModeChange,
-                onDynamicColorChange = onDynamicColorChange,
-                onPureBlackChange = onPureBlackChange,
-                onHapticsChange = onHapticsChange,
+                fontScale = fontScale,
+                enterToSend = enterToSend,
+                autoScrollStreaming = autoScrollStreaming,
+                showUsageBar = showUsageBar,
+                showDetailedMetrics = showDetailedMetrics,
+                contextTurnLimit = contextTurnLimit,
+                compactPrompt = compactPrompt,
+                onThemeModeChange = uiPrefs::setThemeMode,
+                onDynamicColorChange = uiPrefs::setDynamicColor,
+                onPureBlackChange = uiPrefs::setPureBlack,
+                onHapticsChange = uiPrefs::setHaptics,
+                onFontScaleChange = uiPrefs::setFontScale,
+                onEnterToSendChange = uiPrefs::setEnterToSend,
+                onAutoScrollChange = uiPrefs::setAutoScrollStreaming,
+                onShowUsageBarChange = uiPrefs::setShowUsageBar,
+                onShowDetailedMetricsChange = uiPrefs::setShowDetailedMetrics,
+                onContextTurnLimitChange = uiPrefs::setContextTurnLimit,
+                onCompactPromptChange = uiPrefs::setCompactPrompt,
+                onOpenProviders = { navController.navigate("providers") },
+                onOpenAssistants = { navController.navigate("assistants") },
+                onOpenImport = { navController.navigate("import") },
+                onBack = { navController.popBackStack() }
+            )
+        }
+        composable("providers") {
+            ProvidersScreen(
+                providers = uiState.providers,
+                models = uiState.models,
                 onOpenProvider = { id -> navController.navigate("provider/$id") },
                 onAddProvider = { navController.navigate("provider/new") },
-                onOpenImport = { navController.navigate("import") },
                 onBack = { navController.popBackStack() }
             )
         }

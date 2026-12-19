@@ -9,6 +9,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.onlychat.app.ui.OnlyChatApp
@@ -27,7 +29,9 @@ class MainActivity : ComponentActivity() {
             val dynamicColor by app.uiPrefs.dynamicColor.collectAsStateWithLifecycle()
             val pureBlack by app.uiPrefs.pureBlack.collectAsStateWithLifecycle()
             val hapticsEnabled by app.uiPrefs.haptics.collectAsStateWithLifecycle()
+            val fontScale by app.uiPrefs.fontScale.collectAsStateWithLifecycle()
             val darkTheme = resolveDarkTheme(themeMode)
+            val baseDensity = LocalDensity.current
 
             DisposableEffect(darkTheme) {
                 enableEdgeToEdge(
@@ -45,25 +49,24 @@ class MainActivity : ComponentActivity() {
                 onDispose {}
             }
 
-            CompositionLocalProvider(LocalHapticsEnabled provides hapticsEnabled) {
+            CompositionLocalProvider(
+                LocalHapticsEnabled provides hapticsEnabled,
+                LocalDensity provides Density(
+                    density = baseDensity.density,
+                    fontScale = baseDensity.fontScale * fontScale
+                )
+            ) {
                 OnlyChatTheme(
                     themeMode = themeMode,
                     dynamicColor = dynamicColor,
                     pureBlack = pureBlack
                 ) {
                     val vm: ChatViewModel = viewModel(
-                        factory = ChatViewModel.Factory(app.repository, app.llmClient)
+                        factory = ChatViewModel.Factory(app.repository, app.llmClient, app.uiPrefs)
                     )
                     OnlyChatApp(
                         viewModel = vm,
-                        themeMode = themeMode,
-                        dynamicColor = dynamicColor,
-                        pureBlack = pureBlack,
-                        hapticsEnabled = hapticsEnabled,
-                        onThemeModeChange = app.uiPrefs::setThemeMode,
-                        onDynamicColorChange = app.uiPrefs::setDynamicColor,
-                        onPureBlackChange = app.uiPrefs::setPureBlack,
-                        onHapticsChange = app.uiPrefs::setHaptics
+                        uiPrefs = app.uiPrefs
                     )
                 }
             }

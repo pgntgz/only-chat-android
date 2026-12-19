@@ -11,6 +11,50 @@ enum class ThemeMode(val label: String) {
     DARK("深色")
 }
 
+data class CompactPromptPreset(
+    val id: String,
+    val name: String,
+    val description: String,
+    val prompt: String
+)
+
+object CompactPromptPresets {
+    val STANDARD = CompactPromptPreset(
+        id = "standard",
+        name = "标准要点摘要",
+        description = "保留核心结论、决策、待办与关键上下文",
+        prompt = """请将以上对话内容压缩为一份高密度、结构化的上下文摘要，供后续对话继续使用。要求：
+1. 保留用户的核心目标、明确约束、偏好设置与重要背景事实。
+2. 总结已经得出的结论、解决方案或关键信息。
+3. 保留尚未解决的问题与下一步计划。
+4. 剔除寒暄、重复内容与无关细节，使用简洁清晰的条目输出。"""
+    )
+
+    val TECHNICAL = CompactPromptPreset(
+        id = "technical",
+        name = "技术 / 代码状态",
+        description = "重点保留架构决策、文件路径、报错与代码改动",
+        prompt = """请将以上技术讨论压缩为精确的工程状态摘要，供后续继续排查或开发使用。要求：
+1. 明确项目环境、技术栈、关键文件路径、类名与配置参数。
+2. 列出已确认的根因、已尝试过的方案及其结果。
+3. 保留关键代码片段、接口契约、报错信息与约束条件。
+4. 清晰列出当前状态与待完成任务。"""
+    )
+
+    val NARRATIVE = CompactPromptPreset(
+        id = "narrative",
+        name = "剧情 / 设定连续性",
+        description = "保留人物状态、关系、时间线、伏笔与核心设定",
+        prompt = """请将以上对话内容压缩为连贯的剧情与状态摘要，确保后续对话能够无缝衔接。要求：
+1. 保留所有关键角色设定、当前状态、情绪与人际关系变化。
+2. 按时间顺序概括已发生的关键事件、地点转移与重要约定。
+3. 保留未揭晓的伏笔、物品状态与世界观硬性规则。
+4. 保持客观准确，不编造未出现的情节。"""
+    )
+
+    val ALL = listOf(STANDARD, TECHNICAL, NARRATIVE)
+}
+
 class UiPrefs(context: Context) {
     private val prefs = context.getSharedPreferences("ui_prefs", Context.MODE_PRIVATE)
 
@@ -29,6 +73,31 @@ class UiPrefs(context: Context) {
 
     private val _haptics = MutableStateFlow(prefs.getBoolean(KEY_HAPTICS, true))
     val haptics: StateFlow<Boolean> = _haptics.asStateFlow()
+
+    private val _fontScale = MutableStateFlow(prefs.getFloat(KEY_FONT_SCALE, 1.0f).coerceIn(0.85f, 1.30f))
+    val fontScale: StateFlow<Float> = _fontScale.asStateFlow()
+
+    private val _enterToSend = MutableStateFlow(prefs.getBoolean(KEY_ENTER_TO_SEND, false))
+    val enterToSend: StateFlow<Boolean> = _enterToSend.asStateFlow()
+
+    private val _autoScrollStreaming = MutableStateFlow(prefs.getBoolean(KEY_AUTO_SCROLL, true))
+    val autoScrollStreaming: StateFlow<Boolean> = _autoScrollStreaming.asStateFlow()
+
+    private val _showUsageBar = MutableStateFlow(prefs.getBoolean(KEY_SHOW_USAGE_BAR, true))
+    val showUsageBar: StateFlow<Boolean> = _showUsageBar.asStateFlow()
+
+    private val _showDetailedMetrics = MutableStateFlow(prefs.getBoolean(KEY_SHOW_DETAILED_METRICS, false))
+    val showDetailedMetrics: StateFlow<Boolean> = _showDetailedMetrics.asStateFlow()
+
+    /** Max historical turns sent per request; 0 = unlimited. */
+    private val _contextTurnLimit = MutableStateFlow(prefs.getInt(KEY_CONTEXT_TURN_LIMIT, 0).coerceAtLeast(0))
+    val contextTurnLimit: StateFlow<Int> = _contextTurnLimit.asStateFlow()
+
+    private val _compactPrompt = MutableStateFlow(
+        prefs.getString(KEY_COMPACT_PROMPT, null)?.takeIf { it.isNotBlank() }
+            ?: CompactPromptPresets.STANDARD.prompt
+    )
+    val compactPrompt: StateFlow<String> = _compactPrompt.asStateFlow()
 
     fun setThemeMode(mode: ThemeMode) {
         _themeMode.value = mode
@@ -50,10 +119,55 @@ class UiPrefs(context: Context) {
         prefs.edit().putBoolean(KEY_HAPTICS, enabled).apply()
     }
 
+    fun setFontScale(scale: Float) {
+        val clamped = scale.coerceIn(0.85f, 1.30f)
+        _fontScale.value = clamped
+        prefs.edit().putFloat(KEY_FONT_SCALE, clamped).apply()
+    }
+
+    fun setEnterToSend(enabled: Boolean) {
+        _enterToSend.value = enabled
+        prefs.edit().putBoolean(KEY_ENTER_TO_SEND, enabled).apply()
+    }
+
+    fun setAutoScrollStreaming(enabled: Boolean) {
+        _autoScrollStreaming.value = enabled
+        prefs.edit().putBoolean(KEY_AUTO_SCROLL, enabled).apply()
+    }
+
+    fun setShowUsageBar(enabled: Boolean) {
+        _showUsageBar.value = enabled
+        prefs.edit().putBoolean(KEY_SHOW_USAGE_BAR, enabled).apply()
+    }
+
+    fun setShowDetailedMetrics(enabled: Boolean) {
+        _showDetailedMetrics.value = enabled
+        prefs.edit().putBoolean(KEY_SHOW_DETAILED_METRICS, enabled).apply()
+    }
+
+    fun setContextTurnLimit(limit: Int) {
+        val v = limit.coerceAtLeast(0)
+        _contextTurnLimit.value = v
+        prefs.edit().putInt(KEY_CONTEXT_TURN_LIMIT, v).apply()
+    }
+
+    fun setCompactPrompt(prompt: String) {
+        val value = prompt.ifBlank { CompactPromptPresets.STANDARD.prompt }
+        _compactPrompt.value = value
+        prefs.edit().putString(KEY_COMPACT_PROMPT, value).apply()
+    }
+
     private companion object {
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_DYNAMIC_COLOR = "dynamic_color"
         const val KEY_PURE_BLACK = "pure_black"
         const val KEY_HAPTICS = "haptics"
+        const val KEY_FONT_SCALE = "font_scale"
+        const val KEY_ENTER_TO_SEND = "enter_to_send"
+        const val KEY_AUTO_SCROLL = "auto_scroll_streaming"
+        const val KEY_SHOW_USAGE_BAR = "show_usage_bar"
+        const val KEY_SHOW_DETAILED_METRICS = "show_detailed_metrics"
+        const val KEY_CONTEXT_TURN_LIMIT = "context_turn_limit"
+        const val KEY_COMPACT_PROMPT = "compact_prompt"
     }
 }

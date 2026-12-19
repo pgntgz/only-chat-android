@@ -370,6 +370,49 @@ class ChatRepository(private val db: OnlyChatDatabase) {
         return node to variant
     }
 
+    suspend fun createCompactionPlaceholder(
+        conversationId: String,
+        snapshot: ModelSnapshot
+    ): Pair<MessageNodeEntity, MessageVariantEntity> {
+        val now = System.currentTimeMillis()
+        val nextIndex = db.messageDao().getMaxNodeIndex(conversationId) + 1
+        val node = MessageNodeEntity(
+            id = UUID.randomUUID().toString(),
+            conversationId = conversationId,
+            nodeIndex = nextIndex,
+            selectedVariantIndex = 0,
+            createdAt = now
+        )
+        val variant = MessageVariantEntity(
+            id = UUID.randomUUID().toString(),
+            nodeId = node.id,
+            conversationId = conversationId,
+            variantIndex = 0,
+            role = MessageRole.SYSTEM,
+            partsJson = "[]",
+            plainText = "",
+            status = VariantStatus.STREAMING,
+            modelSnapshotJson = json.encodeToString(snapshot),
+            isContextCheckpoint = true,
+            createdAt = now
+        )
+        db.messageDao().insertNode(node)
+        db.messageDao().insertVariant(variant)
+        return node to variant
+    }
+
+    suspend fun updateCompactionText(variantId: String, newText: String) {
+        val existing = db.messageDao().getVariantById(variantId) ?: return
+        val parts = listOf(MessagePart.Text(newText))
+        db.messageDao().updateVariant(
+            existing.copy(
+                partsJson = encodeParts(parts),
+                plainText = newText,
+                finishedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
     suspend fun updateVariant(variant: MessageVariantEntity, updatePreview: Boolean = false) {
         db.messageDao().updateVariant(variant)
         if (updatePreview && variant.plainText.isNotBlank()) {

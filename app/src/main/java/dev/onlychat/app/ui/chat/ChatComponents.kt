@@ -184,7 +184,7 @@ fun EmptyChatState(
                     modelId = modelId,
                     providerType = providerType,
                     providerName = providerName,
-                    size = 38.dp
+                    size = 28.dp
                 )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
@@ -249,8 +249,22 @@ fun EmptyChatState(
 }
 
 @Composable
-fun UserBubbleView(text: String, modifier: Modifier = Modifier) {
+fun UserBubbleView(
+    text: String,
+    highlighted: Boolean = false,
+    modifier: Modifier = Modifier
+) {
     val maxWidth = (LocalConfiguration.current.screenWidthDp * 0.85f).dp
+    val bubbleColor = if (highlighted) {
+        MaterialTheme.colorScheme.tertiaryContainer
+    } else {
+        MaterialTheme.colorScheme.primaryContainer
+    }
+    val textColor = if (highlighted) {
+        MaterialTheme.colorScheme.onTertiaryContainer
+    } else {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -259,14 +273,14 @@ fun UserBubbleView(text: String, modifier: Modifier = Modifier) {
     ) {
         Surface(
             shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 6.dp, bottomStart = 20.dp),
-            color = MaterialTheme.colorScheme.primaryContainer,
+            color = bubbleColor,
             modifier = Modifier.widthIn(max = maxWidth)
         ) {
             SelectionContainer {
                 Text(
                     text = text,
                     style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    color = textColor,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                 )
             }
@@ -447,9 +461,137 @@ fun ErrorBannerView(
 }
 
 @Composable
+fun CompactionCardView(
+    text: String,
+    isStreaming: Boolean,
+    highlighted: Boolean = false,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = rememberHaptics()
+    var expanded by rememberSaveable(text.hashCode()) { mutableStateOf(isStreaming) }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = Motion.spatialDefault(),
+        label = "compactChevron"
+    )
+    val containerColor = if (highlighted) {
+        MaterialTheme.colorScheme.tertiaryContainer
+    } else {
+        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = containerColor,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        haptics.tick()
+                        expanded = !expanded
+                    }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_compress),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isStreaming) "正在压缩上下文…" else "上下文压缩检查点",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (isStreaming) "正在总结历史对话" else "后续请求将从此摘要继续 · ${text.length} 字",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (isStreaming) {
+                    TypingDots()
+                } else {
+                    IconButton(
+                        onClick = {
+                            haptics.tick()
+                            onEdit()
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_edit),
+                            contentDescription = "编辑摘要",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            haptics.reject()
+                            onDelete()
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_delete),
+                            contentDescription = "删除压缩节点",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Icon(
+                        painter = painterResource(R.drawable.ic_expand_more),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(22.dp)
+                            .rotate(chevronRotation)
+                    )
+                }
+            }
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(Motion.spatialDefault()) + fadeIn(Motion.effectsDefault()),
+                exit = shrinkVertically(Motion.spatialDefault()) + fadeOut(Motion.effectsFast())
+            ) {
+                SelectionContainer {
+                    Text(
+                        text = text.ifBlank { "…" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun formatCompactCount(n: Int): String {
+    return when {
+        n >= 1_000_000 -> String.format("%.1fM", n / 1_000_000.0)
+        n >= 1_000 -> String.format("%.1fk", n / 1_000.0)
+        else -> n.toString()
+    }
+}
+
+@Composable
 fun AssistantFooterView(
     item: ChatListItem.AssistantFooter,
     isAnyStreaming: Boolean,
+    showUsageBar: Boolean,
+    showDetailedMetrics: Boolean,
     onRegenerate: () -> Unit,
     onSwitchVariant: (Int) -> Unit,
     onInspectWire: () -> Unit,
@@ -471,122 +613,180 @@ fun AssistantFooterView(
         }
     }
 
-    Row(
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        if (item.variantCount > 1) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = {
-                            haptics.tick()
-                            onSwitchVariant((item.variantIndex - 1).coerceAtLeast(0))
-                        },
-                        enabled = item.variantIndex > 0
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_chevron_left),
-                            contentDescription = "上一版本",
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                    AnimatedContent(
-                        targetState = item.variantIndex,
-                        transitionSpec = {
-                            val dir = if (slideForward) 1 else -1
-                            (slideInVertically(Motion.spatialFast()) { dir * it } + fadeIn(Motion.effectsFast())) togetherWith
-                                (slideOutVertically(Motion.spatialFast()) { -dir * it } + fadeOut(Motion.effectsFast()))
-                        },
-                        label = "variantIndex"
-                    ) { idx ->
-                        Text(
-                            text = "${idx + 1}/${item.variantCount}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            haptics.tick()
-                            onSwitchVariant((item.variantIndex + 1).coerceAtMost(item.variantCount - 1))
-                        },
-                        enabled = item.variantIndex < item.variantCount - 1
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_chevron_right),
-                            contentDescription = "下一版本",
-                            modifier = Modifier.size(24.dp)
-                        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (item.variantCount > 1) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = {
+                                haptics.tick()
+                                onSwitchVariant((item.variantIndex - 1).coerceAtLeast(0))
+                            },
+                            enabled = item.variantIndex > 0,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_chevron_left),
+                                contentDescription = "上一版本",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        AnimatedContent(
+                            targetState = item.variantIndex,
+                            transitionSpec = {
+                                val dir = if (slideForward) 1 else -1
+                                (slideInVertically(Motion.spatialFast()) { dir * it } + fadeIn(Motion.effectsFast())) togetherWith
+                                    (slideOutVertically(Motion.spatialFast()) { -dir * it } + fadeOut(Motion.effectsFast()))
+                            },
+                            label = "variantIndex"
+                        ) { idx ->
+                            Text(
+                                text = "${idx + 1}/${item.variantCount}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                haptics.tick()
+                                onSwitchVariant((item.variantIndex + 1).coerceAtMost(item.variantCount - 1))
+                            },
+                            enabled = item.variantIndex < item.variantCount - 1,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_chevron_right),
+                                contentDescription = "下一版本",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
+                Spacer(Modifier.width(4.dp))
             }
-            Spacer(Modifier.width(4.dp))
-        }
 
-        IconButton(
-            onClick = {
-                haptics.confirm()
-                clipboard.setText(AnnotatedString(item.plainText))
-                copied = true
+            IconButton(
+                onClick = {
+                    haptics.confirm()
+                    clipboard.setText(AnnotatedString(item.plainText))
+                    copied = true
+                },
+                modifier = Modifier.size(34.dp)
+            ) {
+                AnimatedContent(
+                    targetState = copied,
+                    transitionSpec = { fadeIn(Motion.effectsFast()) togetherWith fadeOut(Motion.effectsFast()) },
+                    label = "copyFooter"
+                ) { isCopied ->
+                    Icon(
+                        painter = painterResource(if (isCopied) R.drawable.ic_check else R.drawable.ic_copy),
+                        contentDescription = "复制",
+                        tint = if (isCopied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
-        ) {
-            AnimatedContent(
-                targetState = copied,
-                transitionSpec = { fadeIn(Motion.effectsFast()) togetherWith fadeOut(Motion.effectsFast()) },
-                label = "copyFooter"
-            ) { isCopied ->
-                Icon(
-                    painter = painterResource(if (isCopied) R.drawable.ic_check else R.drawable.ic_copy),
-                    contentDescription = "复制",
-                    tint = if (isCopied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-        }
-        IconButton(
-            onClick = {
-                haptics.tick()
-                onRegenerate()
-            },
-            enabled = !isAnyStreaming
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_refresh),
-                contentDescription = "重新生成",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(24.dp)
-            )
-        }
-        if (!item.wireTraceJson.isNullOrBlank()) {
             IconButton(
                 onClick = {
                     haptics.tick()
-                    onInspectWire()
-                }
+                    onRegenerate()
+                },
+                enabled = !isAnyStreaming,
+                modifier = Modifier.size(34.dp)
             ) {
                 Icon(
-                    painter = painterResource(R.drawable.ic_info),
-                    contentDescription = "查看实际请求",
+                    painter = painterResource(R.drawable.ic_refresh),
+                    contentDescription = "重新生成",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(18.dp)
                 )
+            }
+            if (!item.wireTraceJson.isNullOrBlank()) {
+                IconButton(
+                    onClick = {
+                        haptics.tick()
+                        onInspectWire()
+                    },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_info),
+                        contentDescription = "查看实际请求",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            // Right side: concise upload / cache / download token metrics by default
+            if (showUsageBar) {
+                val up = item.promptTokens
+                val down = item.completionTokens
+                val cached = item.cachedTokens ?: 0
+                if (up != null || down != null) {
+                    Spacer(Modifier.weight(1f))
+                    Row(
+                        modifier = Modifier
+                            .clickable(enabled = !item.wireTraceJson.isNullOrBlank()) {
+                                haptics.tick()
+                                onInspectWire()
+                            }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (up != null) {
+                            Text(
+                                text = "↑${formatCompactCount(up)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (cached > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                            ) {
+                                Text(
+                                    text = "⚡${formatCompactCount(cached)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                        if (down != null) {
+                            Text(
+                                text = "↓${formatCompactCount(down)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
             }
         }
 
-        item.usageSummary?.let { usage ->
-            Spacer(Modifier.weight(1f))
+        if (showUsageBar && showDetailedMetrics && !item.detailedMetricsSummary.isNullOrBlank()) {
             Text(
-                text = usage,
+                text = item.detailedMetricsSummary,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 6.dp)
             )
         }
     }

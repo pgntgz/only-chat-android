@@ -13,7 +13,6 @@ import dev.onlychat.app.data.db.AssistantEntity
 import dev.onlychat.app.data.db.ConversationEntity
 import dev.onlychat.app.data.db.ConversationSummary
 import dev.onlychat.app.data.db.MessageNodeWithVariants
-import dev.onlychat.app.data.db.MessageVariantEntity
 import dev.onlychat.app.data.db.ModelPresetEntity
 import dev.onlychat.app.data.db.PromptModuleEntity
 import dev.onlychat.app.data.db.ProviderEntity
@@ -22,12 +21,15 @@ import dev.onlychat.app.data.model.DEFAULT_ASSISTANT_ID
 import dev.onlychat.app.data.model.MessagePart
 import dev.onlychat.app.data.model.MessageRole
 import dev.onlychat.app.data.model.MessageUsage
+import dev.onlychat.app.data.model.MinThinkingSpec
 import dev.onlychat.app.data.model.ModelSnapshot
 import dev.onlychat.app.data.model.PolicyMerger
 import dev.onlychat.app.data.model.PromptAssembler
 import dev.onlychat.app.data.model.ProviderType
+import dev.onlychat.app.data.model.ThinkingCapabilityRegistry
 import dev.onlychat.app.data.model.VariantStatus
 import dev.onlychat.app.data.model.WireTrace
+import dev.onlychat.app.data.prefs.UiPrefs
 import dev.onlychat.app.data.repository.ChatRepository
 import dev.onlychat.app.ui.markdown.MarkdownBlock
 import dev.onlychat.app.ui.markdown.MarkdownParser
@@ -42,16 +44,15 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
-import java.util.UUID
 
 @Immutable
 sealed interface ChatListItem {
     val stableKey: String
     val contentType: String
+    val ownerNodeId: String
 
     @Immutable
     data class UserBubble(
@@ -61,6 +62,19 @@ sealed interface ChatListItem {
     ) : ChatListItem {
         override val stableKey = "u:$variantId"
         override val contentType = "user_bubble"
+        override val ownerNodeId = nodeId
+    }
+
+    @Immutable
+    data class CompactionBlock(
+        val nodeId: String,
+        val variantId: String,
+        val text: String,
+        val isStreaming: Boolean
+    ) : ChatListItem {
+        override val stableKey = "cp:$variantId"
+        override val contentType = "compaction"
+        override val ownerNodeId = nodeId
     }
 
     @Immutable
@@ -72,6 +86,7 @@ sealed interface ChatListItem {
     ) : ChatListItem {
         override val stableKey = "ah:$variantId"
         override val contentType = "assistant_header"
+        override val ownerNodeId = nodeId
     }
 
     @Immutable
@@ -83,6 +98,7 @@ sealed interface ChatListItem {
     ) : ChatListItem {
         override val stableKey = "th:$variantId"
         override val contentType = "thinking"
+        override val ownerNodeId = nodeId
     }
 
     @Immutable
@@ -94,6 +110,7 @@ sealed interface ChatListItem {
     ) : ChatListItem {
         override val stableKey = "md:$variantId:$blockIndex"
         override val contentType = "md_${block::class.simpleName}"
+        override val ownerNodeId = nodeId
     }
 
     @Immutable
@@ -104,6 +121,7 @@ sealed interface ChatListItem {
     ) : ChatListItem {
         override val stableKey = "er:$variantId"
         override val contentType = "error"
+        override val ownerNodeId = nodeId
     }
 
     @Immutable
@@ -114,11 +132,15 @@ sealed interface ChatListItem {
         val variantIndex: Int,
         val variantCount: Int,
         val status: String,
-        val usageSummary: String?,
+        val promptTokens: Int?,
+        val completionTokens: Int?,
+        val cachedTokens: Int?,
+        val detailedMetricsSummary: String?,
         val wireTraceJson: String?
     ) : ChatListItem {
         override val stableKey = "af:$variantId"
         override val contentType = "assistant_footer"
+        override val ownerNodeId = nodeId
     }
 }
 
@@ -147,6 +169,8 @@ data class ChatUiState(
     val effectivePolicy: ApiPolicy = ApiPolicy(),
     val sessionPolicyOverride: ApiPolicy = ApiPolicy(),
     val items: List<ChatListItem> = emptyList(),
+    val timelineEntries: List<TimelineEntry> = emptyList(),
+    val activeContextTurnCount: Int = 0,
     val isStreaming: Boolean = false,
     val inspectingWireTrace: WireTrace? = null,
     val statusBanner: String? = null
@@ -155,7 +179,8 @@ data class ChatUiState(
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatViewModel(
     private val repository: ChatRepository,
-    private val llmClient: LlmStreamingClient
+    private val llmClient: LlmStreamingClient,
+    private val uiPrefs: UiPrefs
 ) : ViewModel() {
 
     private val activeConvId = MutableStateFlow<String?>(null)
@@ -205,6 +230,7 @@ class ChatViewModel(
             summaries.collect { list ->
                 if (activeConvId.value == null && list.isNotEmpty()) {
                     activeConvId.value = list.first().id
+                    selectedAssistantFilterId.value = list.first().assistantId
                 }
             }
         }
@@ -260,8 +286,11 @@ class ChatViewModel(
                     convPolicy
                 )
 
-                val flattened = withContext(Dispatchers.Default) {
-                    buildFlattenedItems(nodes, streamSnap)
+                val computed = withContext(Dispatchers.Default) {
+                    val flattened = buildFlattenedItems(nodes, streamSnap)
+                    val timeline = buildTimelineEntries(nodes)
+                    val activeCount = countActiveContextTurns(nodes)
+                    Triple(flattened, timeline, activeCount)
                 }
 
                 ChatUiState(
@@ -280,7 +309,9 @@ class ChatViewModel(
                     activeModel = resolvedModel,
                     effectivePolicy = effectivePolicy,
                     sessionPolicyOverride = convPolicy,
-                    items = flattened,
+                    items = computed.first,
+                    timelineEntries = computed.second,
+                    activeContextTurnCount = computed.third,
                     isStreaming = streamSnap != null,
                     inspectingWireTrace = wire,
                     statusBanner = banner
@@ -289,6 +320,57 @@ class ChatViewModel(
                 _uiState.value = state
             }
         }
+    }
+
+    private fun buildTimelineEntries(nodes: List<MessageNodeWithVariants>): List<TimelineEntry> {
+        val entries = mutableListOf<TimelineEntry>()
+        var turn = 0
+        for (i in nodes.indices) {
+            val nw = nodes[i]
+            val sorted = nw.variants.sortedBy { it.variantIndex }
+            if (sorted.isEmpty()) continue
+            val v = sorted[nw.node.selectedVariantIndex.coerceIn(0, sorted.lastIndex)]
+            if (v.isContextCheckpoint) {
+                entries += TimelineEntry(
+                    nodeId = nw.node.id,
+                    turnNumber = turn,
+                    isCompaction = true,
+                    preview = v.plainText.replace('\n', ' ').take(80),
+                    assistantModel = null,
+                    timestamp = v.createdAt
+                )
+            } else if (v.role == MessageRole.USER) {
+                turn++
+                val nextAssistantModel = nodes.getOrNull(i + 1)?.let { next ->
+                    val nv = next.variants.sortedBy { it.variantIndex }
+                        .getOrNull(next.node.selectedVariantIndex)
+                    if (nv != null && nv.role == MessageRole.ASSISTANT && !nv.isContextCheckpoint) {
+                        nv.modelSnapshotJson?.let {
+                            runCatching { repository.json.decodeFromString<ModelSnapshot>(it).effectiveModelId }.getOrNull()
+                        }
+                    } else null
+                }
+                entries += TimelineEntry(
+                    nodeId = nw.node.id,
+                    turnNumber = turn,
+                    isCompaction = false,
+                    preview = v.plainText.replace('\n', ' ').ifBlank { "(空消息)" }.take(100),
+                    assistantModel = nextAssistantModel,
+                    timestamp = v.createdAt
+                )
+            }
+        }
+        return entries
+    }
+
+    private fun countActiveContextTurns(nodes: List<MessageNodeWithVariants>): Int {
+        val lastCheckpointIdx = nodes.indexOfLast { nw ->
+            val sorted = nw.variants.sortedBy { it.variantIndex }
+            val v = sorted.getOrNull(nw.node.selectedVariantIndex.coerceIn(0, (sorted.size - 1).coerceAtLeast(0)))
+            v != null && v.isContextCheckpoint && v.plainText.isNotBlank()
+        }
+        val slice = if (lastCheckpointIdx >= 0) nodes.subList(lastCheckpointIdx, nodes.size) else nodes
+        return slice.size
     }
 
     private fun buildFlattenedItems(
@@ -301,6 +383,18 @@ class ChatViewModel(
             if (sorted.isEmpty()) continue
             val selectedIdx = nw.node.selectedVariantIndex.coerceIn(0, sorted.lastIndex)
             val v = sorted[selectedIdx]
+
+            if (v.isContextCheckpoint) {
+                val isThisStreaming = streamSnap?.variantId == v.id || v.status == VariantStatus.STREAMING
+                val text = if (streamSnap?.variantId == v.id) streamSnap.text else v.plainText
+                items += ChatListItem.CompactionBlock(
+                    nodeId = nw.node.id,
+                    variantId = v.id,
+                    text = text,
+                    isStreaming = isThisStreaming
+                )
+                continue
+            }
 
             if (v.role == MessageRole.USER) {
                 items += ChatListItem.UserBubble(
@@ -370,7 +464,6 @@ class ChatViewModel(
             val usage = v.usageJson?.let {
                 runCatching { repository.json.decodeFromString<MessageUsage>(it) }.getOrNull()
             }
-            val usageStr = formatUsage(usage)
             items += ChatListItem.AssistantFooter(
                 nodeId = nw.node.id,
                 variantId = v.id,
@@ -378,24 +471,23 @@ class ChatViewModel(
                 variantIndex = selectedIdx,
                 variantCount = sorted.size,
                 status = if (isThisStreaming) VariantStatus.STREAMING else v.status,
-                usageSummary = usageStr,
+                promptTokens = usage?.promptTokens,
+                completionTokens = usage?.completionTokens,
+                cachedTokens = usage?.cachedTokens,
+                detailedMetricsSummary = formatDetailedMetrics(usage),
                 wireTraceJson = v.wireTraceJson
             )
         }
         return items
     }
 
-    private fun formatUsage(usage: MessageUsage?): String? {
+    private fun formatDetailedMetrics(usage: MessageUsage?): String? {
         if (usage == null) return null
         val parts = mutableListOf<String>()
         usage.actualProvider?.takeIf { it.isNotBlank() }?.let { parts += it }
-        usage.totalTokens?.let { parts += "$it tok" }
         usage.reasoningTokens?.takeIf { it > 0 }?.let { parts += "思考 $it" }
         usage.ttftMs?.let { parts += "首字 ${it}ms" }
-        usage.totalMs?.let {
-            val sec = it / 1000.0
-            parts += String.format("%.1fs", sec)
-        }
+        usage.totalMs?.let { parts += String.format("%.1fs", it / 1000.0) }
         return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
     }
 
@@ -543,6 +635,24 @@ class ChatViewModel(
         }
     }
 
+    fun editCompaction(variantId: String, newText: String) {
+        viewModelScope.launch {
+            repository.updateCompactionText(variantId, newText)
+            statusBanner.value = "已更新上下文压缩摘要"
+        }
+    }
+
+    fun compactContext(customPrompt: String, saveAsDefault: Boolean) {
+        if (activeStreamJob?.isActive == true) return
+        val convId = activeConvId.value ?: return
+        if (saveAsDefault && customPrompt.isNotBlank()) {
+            uiPrefs.setCompactPrompt(customPrompt)
+        }
+        viewModelScope.launch {
+            runContextCompaction(convId, customPrompt)
+        }
+    }
+
     fun stopStreaming() {
         activeStreamJob?.cancel()
         activeStreamJob = null
@@ -619,6 +729,58 @@ class ChatViewModel(
         return created
     }
 
+    /**
+     * Assembles API turns respecting:
+     * 1. The latest active compaction checkpoint (all messages before it stay in UI/DB,
+     *    but API receives the compaction summary + messages after it).
+     * 2. User-configured max historical turns limit (if > 0).
+     */
+    private fun assembleTurns(
+        allNodes: List<MessageNodeWithVariants>,
+        cutoffIndex: Int,
+        applyTurnLimit: Boolean
+    ): List<ChatTurn> {
+        val eligible = allNodes.filter { it.node.nodeIndex < cutoffIndex }
+        val lastCheckpointPos = eligible.indexOfLast { nw ->
+            val sorted = nw.variants.sortedBy { it.variantIndex }
+            val v = sorted.getOrNull(nw.node.selectedVariantIndex.coerceIn(0, (sorted.size - 1).coerceAtLeast(0)))
+            v != null && v.isContextCheckpoint && v.plainText.isNotBlank()
+        }
+        val slice = if (lastCheckpointPos >= 0) eligible.subList(lastCheckpointPos, eligible.size) else eligible
+
+        val turns = mutableListOf<ChatTurn>()
+        for (nw in slice) {
+            val sorted = nw.variants.sortedBy { it.variantIndex }
+            if (sorted.isEmpty()) continue
+            val v = sorted[nw.node.selectedVariantIndex.coerceIn(0, sorted.lastIndex)]
+            if (v.status == VariantStatus.ERROR && v.plainText.isBlank()) continue
+            if (v.isContextCheckpoint) {
+                turns += ChatTurn(
+                    role = MessageRole.USER,
+                    parts = listOf(
+                        MessagePart.Text("【前文上下文压缩摘要】\n${v.plainText}\n\n请基于以上摘要继续后续对话。")
+                    )
+                )
+            } else {
+                turns += ChatTurn(role = v.role, parts = repository.decodeParts(v.partsJson))
+            }
+        }
+
+        val limit = uiPrefs.contextTurnLimit.value
+        if (applyTurnLimit && limit > 0) {
+            val maxMessages = limit * 2
+            if (turns.size > maxMessages) {
+                val hasCheckpointHead = lastCheckpointPos >= 0 && turns.isNotEmpty()
+                return if (hasCheckpointHead) {
+                    listOf(turns.first()) + turns.takeLast((maxMessages - 1).coerceAtLeast(1))
+                } else {
+                    turns.takeLast(maxMessages)
+                }
+            }
+        }
+        return turns
+    }
+
     private suspend fun generateAssistantReply(conversationId: String, existingNodeId: String?) {
         val s = _uiState.value
         val provider = s.activeProvider ?: run {
@@ -645,15 +807,7 @@ class ChatViewModel(
             Int.MAX_VALUE
         }
 
-        val turns = allNodes
-            .filter { it.node.nodeIndex < cutoffIndex }
-            .mapNotNull { nw ->
-                val sorted = nw.variants.sortedBy { it.variantIndex }
-                if (sorted.isEmpty()) return@mapNotNull null
-                val v = sorted[nw.node.selectedVariantIndex.coerceIn(0, sorted.lastIndex)]
-                if (v.status == VariantStatus.ERROR && v.plainText.isBlank()) return@mapNotNull null
-                ChatTurn(role = v.role, parts = repository.decodeParts(v.partsJson))
-            }
+        val turns = assembleTurns(allNodes, cutoffIndex, applyTurnLimit = true)
 
         val assistant = repository.getAssistant(conv.assistantId)
         val moduleMap = repository.getAllPromptModules().associateBy { it.id }
@@ -664,21 +818,28 @@ class ChatViewModel(
             moduleIds = assistant?.let { repository.decodeModuleIds(it.moduleIdsJson) }.orEmpty()
         )
 
-        val built = RequestBuilder.buildRequest(
+        val autoFallbackChain: List<MinThinkingSpec?> = if (s.effectivePolicy.autoMinThinking == true) {
+            ThinkingCapabilityRegistry.fallbackChain(providerType, model.baseModelId)
+        } else {
+            listOf(null)
+        }
+
+        val initialBuilt = RequestBuilder.buildRequest(
             providerType = providerType,
             baseUrl = provider.baseUrl,
             apiKey = provider.apiKey,
             baseModelId = model.baseModelId,
             systemPrompt = effectivePrompt,
             turns = turns,
-            policy = s.effectivePolicy
+            policy = s.effectivePolicy,
+            minThinkingOverride = autoFallbackChain.first()
         )
 
         val snapshot = ModelSnapshot(
             providerType = providerType,
             providerName = provider.name,
             baseModelId = model.baseModelId,
-            effectiveModelId = built.effectiveModelId
+            effectiveModelId = initialBuilt.effectiveModelId
         )
 
         val (_, placeholder) = repository.createAssistantPlaceholder(
@@ -704,52 +865,98 @@ class ChatViewModel(
         activeStreamJob = viewModelScope.launch {
             var finalStatus = VariantStatus.SUCCESS
             try {
-                llmClient.stream(providerType, built).collect { ev ->
-                    when (ev) {
-                        is StreamEvent.WirePrepared -> {
-                            wireTrace = ev.wireTrace
+                for (attemptIdx in autoFallbackChain.indices) {
+                    val spec = autoFallbackChain[attemptIdx]
+                    val built = if (attemptIdx == 0) {
+                        initialBuilt
+                    } else {
+                        RequestBuilder.buildRequest(
+                            providerType = providerType,
+                            baseUrl = provider.baseUrl,
+                            apiKey = provider.apiKey,
+                            baseModelId = model.baseModelId,
+                            systemPrompt = effectivePrompt,
+                            turns = turns,
+                            policy = s.effectivePolicy,
+                            minThinkingOverride = spec
+                        )
+                    }
+
+                    var attemptError: String? = null
+                    var attemptErrorCode: Int? = null
+                    var gotAnyOutput = false
+
+                    llmClient.stream(providerType, built).collect { ev ->
+                        when (ev) {
+                            is StreamEvent.WirePrepared -> {
+                                wireTrace = ev.wireTrace
+                            }
+                            is StreamEvent.ReasoningDelta -> {
+                                gotAnyOutput = true
+                                if (firstTokenMs == null) firstTokenMs = System.currentTimeMillis() - startTime
+                                reasoningBuf.append(ev.text)
+                                if (ev.metadataJson != null) lastReasoningMeta = ev.metadataJson
+                            }
+                            is StreamEvent.TextDelta -> {
+                                gotAnyOutput = true
+                                if (firstTokenMs == null) firstTokenMs = System.currentTimeMillis() - startTime
+                                textBuf.append(ev.text)
+                                if (ev.metadataJson != null) lastTextMeta = ev.metadataJson
+                            }
+                            is StreamEvent.MetadataUpdate -> {
+                                if (ev.usage != null) latestUsage = ev.usage
+                                if (!ev.actualProvider.isNullOrBlank()) detectedProvider = ev.actualProvider
+                            }
+                            is StreamEvent.Completed -> {
+                                wireTrace = wireTrace?.copy(
+                                    responseStatus = ev.statusCode,
+                                    actualProvider = detectedProvider
+                                )
+                            }
+                            is StreamEvent.Error -> {
+                                attemptError = ev.message
+                                attemptErrorCode = ev.statusCode
+                                wireTrace = wireTrace?.copy(
+                                    responseStatus = ev.statusCode,
+                                    errorMessage = ev.message,
+                                    actualProvider = detectedProvider
+                                )
+                            }
                         }
-                        is StreamEvent.ReasoningDelta -> {
-                            if (firstTokenMs == null) firstTokenMs = System.currentTimeMillis() - startTime
-                            reasoningBuf.append(ev.text)
-                            if (ev.metadataJson != null) lastReasoningMeta = ev.metadataJson
-                        }
-                        is StreamEvent.TextDelta -> {
-                            if (firstTokenMs == null) firstTokenMs = System.currentTimeMillis() - startTime
-                            textBuf.append(ev.text)
-                            if (ev.metadataJson != null) lastTextMeta = ev.metadataJson
-                        }
-                        is StreamEvent.MetadataUpdate -> {
-                            if (ev.usage != null) latestUsage = ev.usage
-                            if (!ev.actualProvider.isNullOrBlank()) detectedProvider = ev.actualProvider
-                        }
-                        is StreamEvent.Completed -> {
-                            wireTrace = wireTrace?.copy(
-                                responseStatus = ev.statusCode,
-                                actualProvider = detectedProvider
-                            )
-                        }
-                        is StreamEvent.Error -> {
-                            finalStatus = VariantStatus.ERROR
-                            errorMessage = ev.message
-                            wireTrace = wireTrace?.copy(
-                                responseStatus = ev.statusCode,
-                                errorMessage = ev.message,
-                                actualProvider = detectedProvider
+
+                        val now = System.currentTimeMillis()
+                        if (now - lastUiEmit >= 55L || ev is StreamEvent.Completed || ev is StreamEvent.Error) {
+                            lastUiEmit = now
+                            streamingOverlay.value = StreamingSnapshot(
+                                variantId = placeholder.id,
+                                reasoning = reasoningBuf.toString(),
+                                text = textBuf.toString()
                             )
                         }
                     }
 
-                    // Throttle UI updates to ~55ms intervals to prevent Compose thrashing
-                    val now = System.currentTimeMillis()
-                    if (now - lastUiEmit >= 55L || ev is StreamEvent.Completed || ev is StreamEvent.Error) {
-                        lastUiEmit = now
-                        streamingOverlay.value = StreamingSnapshot(
-                            variantId = placeholder.id,
-                            reasoning = reasoningBuf.toString(),
-                            text = textBuf.toString()
-                        )
+                    val canFallback = attemptError != null &&
+                        !gotAnyOutput &&
+                        spec != null &&
+                        attemptIdx < autoFallbackChain.lastIndex &&
+                        ThinkingCapabilityRegistry.isThinkingParamError(attemptErrorCode, attemptError)
+
+                    if (canFallback) {
+                        // Silently cascade to next thinking level (off -> minimal -> low -> omit)
+                        continue
                     }
+
+                    if (attemptError != null) {
+                        finalStatus = VariantStatus.ERROR
+                        errorMessage = attemptError
+                    } else if (spec != null) {
+                        // Remember working minimum thinking level for future requests
+                        ThinkingCapabilityRegistry.recordWorkingSpec(providerType, model.baseModelId, spec)
+                        if (attemptIdx > 0) {
+                            statusBanner.value = "已自动适配最低思考档位：${spec.shortLabel()}"
+                        }
+                    }
+                    break
                 }
             } catch (_: kotlinx.coroutines.CancellationException) {
                 finalStatus = VariantStatus.STOPPED
@@ -791,15 +998,108 @@ class ChatViewModel(
         }
     }
 
+    private suspend fun runContextCompaction(conversationId: String, compactInstruction: String) {
+        val s = _uiState.value
+        val provider = s.activeProvider ?: run {
+            statusBanner.value = "请先配置服务商"
+            return
+        }
+        val model = s.activeModel ?: run {
+            statusBanner.value = "请先选择模型"
+            return
+        }
+        val providerType = runCatching { ProviderType.valueOf(provider.type) }
+            .getOrDefault(ProviderType.OPENAI_COMPAT)
+        if (provider.apiKey.isBlank()) {
+            statusBanner.value = "请先填写 ${provider.name} 的 API Key"
+            return
+        }
+
+        val allNodes = repository.getMessages(conversationId).sortedBy { it.node.nodeIndex }
+        val turns = assembleTurns(allNodes, Int.MAX_VALUE, applyTurnLimit = false) + ChatTurn(
+            role = MessageRole.USER,
+            parts = listOf(MessagePart.Text(compactInstruction))
+        )
+
+        val built = RequestBuilder.buildRequest(
+            providerType = providerType,
+            baseUrl = provider.baseUrl,
+            apiKey = provider.apiKey,
+            baseModelId = model.baseModelId,
+            systemPrompt = "你是一个专业的对话上下文压缩助手。请严格按用户要求输出高密度、客观、准确的摘要，不要添加多余寒暄。",
+            turns = turns,
+            policy = s.effectivePolicy
+        )
+        val snapshot = ModelSnapshot(
+            providerType = providerType,
+            providerName = provider.name,
+            baseModelId = model.baseModelId,
+            effectiveModelId = built.effectiveModelId
+        )
+
+        val (node, placeholder) = repository.createCompactionPlaceholder(conversationId, snapshot)
+        val textBuf = StringBuilder()
+        var errorMessage: String? = null
+        var lastUiEmit = 0L
+
+        streamingOverlay.value = StreamingSnapshot(placeholder.id, "", "")
+
+        activeStreamJob = viewModelScope.launch {
+            var finalStatus = VariantStatus.SUCCESS
+            try {
+                llmClient.stream(providerType, built).collect { ev ->
+                    when (ev) {
+                        is StreamEvent.TextDelta -> textBuf.append(ev.text)
+                        is StreamEvent.Error -> {
+                            finalStatus = VariantStatus.ERROR
+                            errorMessage = ev.message
+                        }
+                        else -> Unit
+                    }
+                    val now = System.currentTimeMillis()
+                    if (now - lastUiEmit >= 55L || ev is StreamEvent.Completed || ev is StreamEvent.Error) {
+                        lastUiEmit = now
+                        streamingOverlay.value = StreamingSnapshot(
+                            variantId = placeholder.id,
+                            reasoning = "",
+                            text = textBuf.toString()
+                        )
+                    }
+                }
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                finalStatus = VariantStatus.STOPPED
+            } finally {
+                val finalText = textBuf.toString().trim()
+                if (finalText.isBlank()) {
+                    // Remove empty/failed compaction node so it doesn't break context
+                    repository.deleteNode(node.id)
+                    statusBanner.value = errorMessage?.let { "压缩失败：$it" } ?: "已取消上下文压缩"
+                } else {
+                    val updated = placeholder.copy(
+                        partsJson = repository.encodeParts(listOf(MessagePart.Text(finalText))),
+                        plainText = finalText,
+                        status = finalStatus,
+                        finishedAt = System.currentTimeMillis()
+                    )
+                    repository.updateVariant(updated, updatePreview = false)
+                    statusBanner.value = "上下文已压缩，后续对话将从该摘要继续"
+                }
+                streamingOverlay.value = null
+                activeStreamJob = null
+            }
+        }
+    }
+
     private data class Tuple4<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
     class Factory(
         private val repository: ChatRepository,
-        private val llmClient: LlmStreamingClient
+        private val llmClient: LlmStreamingClient,
+        private val uiPrefs: UiPrefs
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return ChatViewModel(repository, llmClient) as T
+            return ChatViewModel(repository, llmClient, uiPrefs) as T
         }
     }
 }

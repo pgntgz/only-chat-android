@@ -64,7 +64,6 @@ import dev.onlychat.app.data.db.ConversationSummary
 import dev.onlychat.app.data.db.ModelPresetEntity
 import dev.onlychat.app.data.db.ProviderEntity
 import dev.onlychat.app.data.model.ApiPolicy
-import dev.onlychat.app.data.model.GeminiThinkingMode
 import dev.onlychat.app.data.model.NanoGptRoutingSuffix
 import dev.onlychat.app.data.model.OpenRouterSuffix
 import dev.onlychat.app.data.model.ProviderType
@@ -75,12 +74,18 @@ import dev.onlychat.app.ui.markdown.MarkdownBlockView
 import dev.onlychat.app.ui.policy.PolicyBottomSheet
 import dev.onlychat.app.ui.theme.Motion
 import dev.onlychat.app.ui.theme.pressScale
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(
     state: ChatUiState,
+    enterToSend: Boolean,
+    autoScrollStreaming: Boolean,
+    showUsageBar: Boolean,
+    showDetailedMetrics: Boolean,
+    defaultCompactPrompt: String,
     onSelectConversation: (String) -> Unit,
     onNewConversation: () -> Unit,
     onDeleteConversation: (String) -> Unit,
@@ -90,6 +95,9 @@ fun ChatScreen(
     onStopStreaming: () -> Unit,
     onRegenerateNode: (String) -> Unit,
     onSwitchVariant: (String, Int) -> Unit,
+    onDeleteNode: (String) -> Unit,
+    onCompactContext: (prompt: String, saveAsDefault: Boolean) -> Unit,
+    onEditCompaction: (variantId: String, newText: String) -> Unit,
     onSelectModel: (ProviderEntity, ModelPresetEntity) -> Unit,
     onSavePolicy: (ApiPolicy) -> Unit,
     onSaveSystemPrompt: (String) -> Unit,
@@ -113,8 +121,20 @@ fun ChatScreen(
     var showPolicySheet by remember { mutableStateOf(false) }
     var showModelPicker by remember { mutableStateOf(false) }
     var showSystemPromptDialog by remember { mutableStateOf(false) }
+    var showTimelineSheet by remember { mutableStateOf(false) }
+    var showCompactionSheet by remember { mutableStateOf(false) }
+    var editingCompaction by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var pendingDeleteIds by remember { mutableStateOf(setOf<String>()) }
+    var highlightedNodeId by remember { mutableStateOf<String?>(null) }
+
+    // Clear highlight pulse after 1.3s
+    LaunchedEffect(highlightedNodeId) {
+        if (highlightedNodeId != null) {
+            delay(1300)
+            highlightedNodeId = null
+        }
+    }
 
     // Track streaming completion/error transitions for haptics
     var wasStreaming by remember { mutableStateOf(false) }
@@ -136,7 +156,7 @@ fun ChatScreen(
         }
     }
 
-    // Smart auto-follow only when user is near the bottom
+    // Smart auto-follow only when user is near the bottom and preference is enabled
     val isNearBottom by remember {
         derivedStateOf {
             val total = listState.layoutInfo.totalItemsCount
@@ -144,8 +164,8 @@ fun ChatScreen(
             total == 0 || lastVisible >= total - 2
         }
     }
-    LaunchedEffect(state.items.size, state.isStreaming) {
-        if (state.isStreaming && isNearBottom && state.items.isNotEmpty()) {
+    LaunchedEffect(state.items.size, state.isStreaming, autoScrollStreaming) {
+        if (autoScrollStreaming && state.isStreaming && isNearBottom && state.items.isNotEmpty()) {
             listState.scrollToItem(state.items.lastIndex)
         }
     }
@@ -188,6 +208,20 @@ fun ChatScreen(
             } else {
                 onDeleteConversation(summary.id)
                 pendingDeleteIds = pendingDeleteIds - summary.id
+            }
+        }
+    }
+
+    val activeSystemPrompt = state.activeConversation?.systemPrompt.orEmpty()
+    val hasSysPromptHeader = activeSystemPrompt.isNotBlank()
+
+    val jumpToNode: (String) -> Unit = { targetNodeId ->
+        val idxInItems = state.items.indexOfFirst { it.ownerNodeId == targetNodeId }
+        if (idxInItems >= 0) {
+            val listIndex = idxInItems + if (hasSysPromptHeader) 1 else 0
+            highlightedNodeId = targetNodeId
+            scope.launch {
+                listState.animateScrollToItem(listIndex)
             }
         }
     }
@@ -267,14 +301,14 @@ fun ChatScreen(
                                 )
                         ) {
                             Row(
-                                modifier = Modifier.padding(start = 8.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
+                                modifier = Modifier.padding(start = 10.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 BrandBadge(
                                     modelId = state.activeModel?.baseModelId,
                                     providerType = providerType,
                                     providerName = state.activeProvider?.name,
-                                    size = 28.dp
+                                    size = 20.dp
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Column {
@@ -285,10 +319,11 @@ fun ChatScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = state.activeProvider?.name ?: "未配置服务商",
+                                        text = state.activeAssistant?.name ?: state.activeProvider?.name ?: "未配置服务商",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 Spacer(Modifier.width(4.dp))
@@ -302,6 +337,20 @@ fun ChatScreen(
                         }
                     },
                     actions = {
+                        if (state.timelineEntries.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    haptics.tick()
+                                    showTimelineSheet = true
+                                }
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_toc),
+                                    contentDescription = "对话时间轴",
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        }
                         IconButton(
                             onClick = {
                                 haptics.tick()
@@ -337,12 +386,28 @@ fun ChatScreen(
                                 DropdownMenuItem(
                                     leadingIcon = {
                                         Icon(
-                                            painter = painterResource(R.drawable.ic_edit),
+                                            painter = painterResource(R.drawable.ic_compress),
                                             contentDescription = null,
-                                            modifier = Modifier.size(24.dp)
+                                            modifier = Modifier.size(22.dp)
                                         )
                                     },
-                                    text = { Text("系统提示词") },
+                                    enabled = state.activeContextTurnCount > 0 && !state.isStreaming,
+                                    text = { Text("压缩上下文") },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        haptics.tick()
+                                        showCompactionSheet = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_edit),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    },
+                                    text = { Text("本对话系统提示词") },
                                     onClick = {
                                         showOverflowMenu = false
                                         haptics.tick()
@@ -354,7 +419,7 @@ fun ChatScreen(
                                         Icon(
                                             painter = painterResource(R.drawable.ic_info),
                                             contentDescription = null,
-                                            modifier = Modifier.size(24.dp)
+                                            modifier = Modifier.size(22.dp)
                                         )
                                     },
                                     enabled = latestWireTraceJson != null,
@@ -370,7 +435,7 @@ fun ChatScreen(
                                         Icon(
                                             painter = painterResource(R.drawable.ic_edit_square),
                                             contentDescription = null,
-                                            modifier = Modifier.size(24.dp)
+                                            modifier = Modifier.size(22.dp)
                                         )
                                     },
                                     text = { Text("新对话") },
@@ -388,17 +453,8 @@ fun ChatScreen(
             bottomBar = {
                 val p = state.sessionPolicyOverride
                 val eff = state.effectivePolicy
-                val isAutoMin = eff.autoMinThinking == true
-                val isHighThinking = when (providerType) {
-                    ProviderType.OPENROUTER -> !isAutoMin && eff.openRouter.reasoningEffort == "high"
-                    ProviderType.NANOGPT -> !isAutoMin && eff.nanoGpt.reasoningEffort == "high"
-                    ProviderType.GOOGLE_AI_STUDIO -> !isAutoMin && eff.gemini.thinkingMode == GeminiThinkingMode.LEVEL && eff.gemini.thinkingLevel == "high"
-                    ProviderType.OPENAI_COMPAT -> false
-                }
-                val thinkingLabel = when {
-                    isAutoMin -> "最低思考"
-                    isHighThinking -> "高思考"
-                    else -> "思考"
+                val thinkingLevel = remember(eff, providerType) {
+                    ThinkingSliderLevel.fromPolicy(eff, providerType)
                 }
                 val webActive = when (providerType) {
                     ProviderType.OPENROUTER -> eff.openRouter.webSearch
@@ -431,25 +487,14 @@ fun ChatScreen(
                     inputText = inputText,
                     onInputChange = { inputText = it },
                     isStreaming = state.isStreaming,
-                    thinkingLabel = thinkingLabel,
-                    thinkingActive = isAutoMin || isHighThinking,
-                    onCycleThinking = {
-                        val next = when {
-                            isAutoMin -> when (providerType) {
-                                ProviderType.OPENROUTER -> p.copy(autoMinThinking = false, openRouter = p.openRouter.copy(reasoningEffort = "high"))
-                                ProviderType.NANOGPT -> p.copy(autoMinThinking = false, nanoGpt = p.nanoGpt.copy(reasoningEffort = "high"))
-                                ProviderType.GOOGLE_AI_STUDIO -> p.copy(autoMinThinking = false, gemini = p.gemini.copy(thinkingMode = GeminiThinkingMode.LEVEL, thinkingLevel = "high"))
-                                ProviderType.OPENAI_COMPAT -> p.copy(autoMinThinking = false)
-                            }
-                            isHighThinking -> when (providerType) {
-                                ProviderType.OPENROUTER -> p.copy(autoMinThinking = null, openRouter = p.openRouter.copy(reasoningEffort = null))
-                                ProviderType.NANOGPT -> p.copy(autoMinThinking = null, nanoGpt = p.nanoGpt.copy(reasoningEffort = null))
-                                ProviderType.GOOGLE_AI_STUDIO -> p.copy(autoMinThinking = null, gemini = p.gemini.copy(thinkingMode = GeminiThinkingMode.AUTO))
-                                ProviderType.OPENAI_COMPAT -> p.copy(autoMinThinking = null)
-                            }
-                            else -> p.copy(autoMinThinking = true)
-                        }
-                        onSavePolicy(next)
+                    enterToSend = enterToSend,
+                    modelName = state.activeModel?.displayName ?: "选择模型",
+                    modelId = state.activeModel?.baseModelId,
+                    providerType = providerType,
+                    providerName = state.activeProvider?.name,
+                    thinkingLevel = thinkingLevel,
+                    onSelectThinkingLevel = { nextLevel ->
+                        onSavePolicy(ThinkingSliderLevel.applyToPolicy(p, nextLevel, providerType))
                     },
                     webSearchActive = webActive,
                     onToggleWebSearch = {
@@ -487,9 +532,9 @@ fun ChatScreen(
                             onSavePolicy(next)
                         }
                     } else null,
-                    hasSystemPromptOverride = !state.activeConversation?.systemPrompt.isNullOrBlank(),
-                    onOpenSystemPrompt = { showSystemPromptDialog = true },
-                    onOpenPolicy = { showPolicySheet = true },
+                    canCompact = state.activeContextTurnCount > 0 && !state.isStreaming,
+                    onOpenModelPicker = { showModelPicker = true },
+                    onOpenCompact = { showCompactionSheet = true },
                     onSend = {
                         val toSend = inputText
                         inputText = ""
@@ -523,14 +568,13 @@ fun ChatScreen(
                         onOpenPolicy = { showPolicySheet = true }
                     )
                 } else {
-                    val activeSystemPrompt = state.activeConversation?.systemPrompt.orEmpty()
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        if (activeSystemPrompt.isNotBlank()) {
+                        if (hasSysPromptHeader) {
                             item(key = "sys_prompt_chip", contentType = "sys_prompt") {
                                 val firstLine = activeSystemPrompt.lineSequence().firstOrNull().orEmpty()
                                 AssistChip(
@@ -571,8 +615,21 @@ fun ChatScreen(
                                 placementSpec = Motion.spatialDefault(),
                                 fadeOutSpec = Motion.effectsFast()
                             )
+                            val isHighlighted = highlightedNodeId != null && item.ownerNodeId == highlightedNodeId
                             when (item) {
-                                is ChatListItem.UserBubble -> UserBubbleView(item.text, modifier = itemMod)
+                                is ChatListItem.UserBubble -> UserBubbleView(
+                                    text = item.text,
+                                    highlighted = isHighlighted,
+                                    modifier = itemMod
+                                )
+                                is ChatListItem.CompactionBlock -> CompactionCardView(
+                                    text = item.text,
+                                    isStreaming = item.isStreaming,
+                                    highlighted = isHighlighted,
+                                    onEdit = { editingCompaction = item.variantId to item.text },
+                                    onDelete = { onDeleteNode(item.nodeId) },
+                                    modifier = itemMod
+                                )
                                 is ChatListItem.AssistantHeader -> AssistantHeaderView(
                                     modelLabel = item.modelLabel,
                                     isStreaming = item.isStreaming,
@@ -596,6 +653,8 @@ fun ChatScreen(
                                 is ChatListItem.AssistantFooter -> AssistantFooterView(
                                     item = item,
                                     isAnyStreaming = state.isStreaming,
+                                    showUsageBar = showUsageBar,
+                                    showDetailedMetrics = showDetailedMetrics,
                                     onRegenerate = { onRegenerateNode(item.nodeId) },
                                     onSwitchVariant = { idx -> onSwitchVariant(item.nodeId, idx) },
                                     onInspectWire = { onInspectWire(item.wireTraceJson) },
@@ -606,7 +665,7 @@ fun ChatScreen(
                     }
 
                     // Scroll-to-bottom FAB when user scrolls up
-                    androidx.compose.animation.AnimatedVisibility(
+                    AnimatedVisibility(
                         visible = !isNearBottom,
                         enter = scaleIn(Motion.expressiveFast()) + fadeIn(Motion.effectsFast()),
                         exit = scaleOut(Motion.expressiveFast()) + fadeOut(Motion.effectsFast()),
@@ -667,6 +726,42 @@ fun ChatScreen(
             assistantName = state.activeAssistant?.name,
             onSave = onSaveSystemPrompt,
             onDismiss = { showSystemPromptDialog = false }
+        )
+    }
+
+    if (showTimelineSheet) {
+        TimelineSheet(
+            entries = state.timelineEntries,
+            onJumpToNode = jumpToNode,
+            onJumpTop = {
+                scope.launch { listState.animateScrollToItem(0) }
+            },
+            onJumpBottom = {
+                scope.launch {
+                    if (state.items.isNotEmpty()) {
+                        listState.animateScrollToItem(state.items.lastIndex)
+                    }
+                }
+            },
+            onDismiss = { showTimelineSheet = false }
+        )
+    }
+
+    if (showCompactionSheet) {
+        CompactionSheet(
+            defaultPrompt = defaultCompactPrompt,
+            activeTurnsCount = state.activeContextTurnCount,
+            modelName = state.activeModel?.displayName ?: "当前模型",
+            onStartCompact = onCompactContext,
+            onDismiss = { showCompactionSheet = false }
+        )
+    }
+
+    editingCompaction?.let { (variantId, text) ->
+        EditCompactionDialog(
+            initialText = text,
+            onSave = { updated -> onEditCompaction(variantId, updated) },
+            onDismiss = { editingCompaction = null }
         )
     }
 

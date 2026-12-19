@@ -6,10 +6,10 @@
 
 ## 0. 上下文压缩快速交接卡片 (Handoff Checkpoint)
 
-* **当前版本**：`v0.4.0` (`versionCode = 4`)，Git Tag `v0.4.0`
+* **当前版本**：`v0.5.0` (`versionCode = 5`)，Git Tag `v0.5.0`
 * **稳定 APK 输出目录**：`releases/`（已列入 `.gitignore`）
-  * **Release（推荐日常使用）**：`releases/OnlyChat-v0.4.0-release.apk`（`3.7 MB`，启用 R8 混淆压缩与 Baseline Profile，包名 `dev.onlychat.app`，debug key 签名便于自用）
-  * **Debug**：`releases/OnlyChat-v0.4.0-debug.apk`（`32 MB`，包名 `dev.onlychat.app.debug`，可与 Release 并存但数据互相独立）
+  * **Release（推荐日常使用）**：`releases/OnlyChat-v0.5.0-release.apk`（`3.9 MB`，启用 R8 混淆压缩与 Baseline Profile，包名 `dev.onlychat.app`，debug key 签名便于自用）
+  * **Debug**：`releases/OnlyChat-v0.5.0-debug.apk`（`32 MB`，包名 `dev.onlychat.app.debug`，可与 Release 并存但数据互相独立）
 * **后续版本发布规范**：每次可测里程碑递增 `app/build.gradle.kts` 中的 `versionCode` / `versionName`，执行 `exportDebugApk` 与 `exportReleaseApk` 导出到 `releases/`，更新本 `DEVLOG.md` 并提交 Git Commit + Tag。
 * **工具链**：AGP `8.10.1`、`compileSdk = 36`（已安装 `platforms;android-36`）、`minSdk = 29`、`targetSdk = 35`、Compose BOM `2025.10.00`、`material3 = 1.4.0`、`profileinstaller = 1.4.1`。
 * **本机已验证构建命令**（Gradle 需要本机 native 库/Maven 访问，需 `BypassSandbox: true`）：
@@ -32,10 +32,10 @@
   * `ui/importer/`：`ImportScreen.kt`（文件选择、Dry-Run 预扫描、冲突策略选择与实时导入进度）
   * `ui/common/`：`Haptics.kt`（统一触感反馈工具）、`SettingsGroup.kt`（连接式分组卡片、`SwitchItem`、`ChoiceItem`、`SegmentedChoice`、`SliderItem`）
   * `ui/markdown/`：`MarkdownBlock.kt`、`MarkdownParser.kt`（CommonMark GFM + 流式未闭合代码块检测）、`CodeHighlighter.kt`（后台词法高亮 + LRU 缓存）、`MarkdownBlockViews.kt`
-  * `ui/chat/`：`ChatViewModel.kt`（块级扁平化 + 55ms 节流 + 多版本切换/重生成 + 角色筛选与模块合成）、`ChatScreen.kt`、`ChatComponents.kt`、`Composer.kt`、`ConversationDrawer.kt`（角色筛选条 + 分组列表 + 长按移动/置顶/删除）、`ModelPickerSheet.kt`、`SystemPromptDialog.kt`
+  * `ui/chat/`：`ChatViewModel.kt`（块级扁平化 + 55ms 节流 + 多版本切换/重生成 + 角色筛选与模块合成 + 自动最低思考降级重试链 + 上下文压缩检查点截断）、`ChatScreen.kt`、`ChatComponents.kt`（含 `CompactionCardView` 与精简 Token/缓存栏）、`Composer.kt`（舒展 8 行输入 + 左侧模型选择/工具图标 + 右侧思考程度滑块面板）、`ConversationDrawer.kt`（角色优先列表 + 弹出式 `RolePickerSheet`）、`TimelineSheet.kt`（长对话楼层时间轴定位）、`CompactionSheet.kt`（上下文压缩预设与编辑）、`ModelPickerSheet.kt`、`SystemPromptDialog.kt`
   * `ui/policy/`：`PolicyBottomSheet.kt`（三标签页 `路由 / 生成 / 高级` + 固定头部 ID 预览 + 底部操作栏）
   * `ui/inspector/`：`WireInspectorSheet.kt`（`请求 / 响应 / 请求头` 三标签页检视器）
-  * `ui/settings/`：`SettingsScreen.kt`（`LargeTopAppBar` + 分组外观/服务商/数据/关于）、`ProviderDetailScreen.kt`（全屏服务商编辑页）
+  * `ui/settings/`：`SettingsScreen.kt`（`LargeTopAppBar` + 全图标补齐 + 丰富外观/交互/上下文自定义）、`ProvidersScreen.kt`（独立服务商管理二级页，支持搜索与仅看已配置）、`ProviderDetailScreen.kt`（全屏服务商编辑页）
   * `ui/theme/`：`Theme.kt`、`Type.kt`（纯 MD3 默认字阶 + `CodeTextStyle`）、`Motion.kt`（弹簧动效 Token + `pressScale`）
   * 设计规范文档：`docs/DESIGN.md`
 
@@ -238,3 +238,33 @@
   * 新增 `ThinkingCapabilityRegistryTest`，更新 `RequestBuilderTest`（`X-Provider` 冲突防呆与 `autoMinThinking`）与 `RikkaHubImporterTest`（服务商过滤还原）。
   * 执行 `testDebugUnitTest assembleDebug assembleRelease exportDebugApk exportReleaseApk --no-daemon` 全部通过（`BUILD SUCCESSFUL in 1m 27s`）。
 * **下一步**：请用户安装 `releases/OnlyChat-v0.4.0-release.apk`（建议清空旧导入数据或覆盖后重新导入一次备份以还原服务商与修正旧对话时间戳），继续反馈真实日常使用体验。
+
+### 2026-12-19 — Session #8：v0.5.0 正版无背景厂商 Logo、舒展输入框与思考滑块、弹出式角色面板、设置页重构、自动最低思考降级链、对话时间轴与上下文压缩
+* **完成内容**：
+  1. **正版开源无背景品牌 Logo（30 家）+ 全套 Material Symbols 图标补齐**：
+     * 从 MIT 开源 `@lobehub/icons-static-svg` 下载转换 29 个正版官方 SVG 品牌矢量图（OpenAI、Claude/Anthropic、Gemini/Google、OpenRouter、DeepSeek、Grok/xAI、Meta、Mistral、Qwen、Kimi/Moonshot、Zhipu/GLM、Groq、Perplexity、Together、Fireworks、Cohere、SiliconFlow、Ollama、NVIDIA、Doubao、MiniMax、Yi、StepFun、HuggingFace、Cloudflare、Azure、Bedrock、VertexAI、GitHub + NanoGPT）。
+     * `BrandIcon.kt` 彻底移除丑陋圆圈背景框，直接渲染干净矢量 Logo，黑白系品牌自适应明暗主题。
+     * 新增 16 个 Material Symbols Rounded 图标（`ic_compress`、`ic_toc`、`ic_text_fields`、`ic_contrast`、`ic_auto_awesome`、`ic_keyboard_return`、`ic_vertical_align_bottom`、`ic_data_usage`、`ic_layers`、`ic_description`、`ic_swap_horiz`、`ic_restart_alt` 等），给设置页每一项配齐图标。
+  2. **输入框 & 底部工具栏彻底重构 + MD3 思考程度滑块 (`Composer.kt`)**：
+     * 输入框高度更舒展，展开最高支持 8 行，支持外接键盘「回车直接发送」。
+     * 下方工具栏左右分明（46dp 舒适高度）：左侧放置**模型选择器**（品牌 Logo + 模型名）与联网/路由/压缩紧凑图标开关；右侧放置**思考程度按钮**，点击在输入框上方平滑展开 **MD3 滑块面板 (`ThinkingSliderPanel`)**（8 档：`默认 / 自动最低 / 关闭 / 极低 / 低 / 中 / 高 / 极高`，带滑动震动与实时参数预览）。
+  3. **自动最低思考降级重试链 (`ThinkingCapabilityRegistry.kt` + `ChatViewModel.kt`)**：
+     * 修正 2026 模型能力表：Gemini 4 系列（carbon/neon/hydrogen）、Gemini 3.8、Gemini 3/3.1 Pro 等最低为 `low`，绝不再错误发送 `minimal`。
+     * 实现真正的自动降级重试链：`关闭 (none/budget=0)` → 若上游返回 HTTP 400/422 思考参数报错且无输出 → 自动无缝重试 `minimal` → 仍不支持则重试 `low` → 仍不支持则省略参数；成功后自动记住该模型的最低可用档位，并在设置页提供一键清除学习缓存。
+  4. **弹出式角色切换面板 (`ConversationDrawer.kt`)**：
+     * 取消抽屉底部难滑的横向角色条，改为点击底部角色卡片或顶部角色标题弹出宽敞的 `RolePickerSheet`（支持搜索、显示对话数与简介、快捷编辑与新建/管理入口）。
+  5. **设置页层级重整与丰富自定义 (`SettingsScreen.kt` + `ProvidersScreen.kt` + `UiPrefs.kt`)**：
+     * 新建独立二级页面 `ProvidersScreen` 收拢全部服务商（支持搜索与「仅看已配置 Key」筛选），设置首页不再被几十个服务商霸屏。
+     * 新增丰富实用自定义项：全局字体缩放滑块（85%–130%，通过 `LocalDensity` 实时全局生效）、回车直接发送、流式自动跟随滚底、用量与缓存栏开关、扩展指标开关、默认历史轮数上限（不限/10/20/40/80 轮）、上下文压缩默认提示词模板编辑器（含 3 套预设）、清除最低思考缓存。
+  6. **对话时间轴 (`TimelineSheet.kt`)**：
+     * 顶栏新增时间轴入口，支持百轮长对话按 `#1..#N` 轮次浏览、楼内关键词/轮次搜索、一键跳顶/跳底、点击任意节点平滑跳转并高亮闪烁 1.3s。
+  7. **上下文压缩检查点 (`CompactionSheet.kt` + `CompactionCardView`)**：
+     * 复用 Room `MessageVariantEntity.isContextCheckpoint`，支持选择内置预设（标准要点 / 技术代码 / 剧情连续性）或自定义压缩提示词流式生成压缩摘要卡片。
+     * 发送请求时自动从最新有效压缩检查点起算上下文（原百轮历史 100% 保留可向上回看），且摘要卡片支持折叠/展开、手动编辑、随时删除恢复完整上下文。
+  8. **消息底部元信息栏极简重设计 (`ChatComponents.kt`)**：
+     * 默认仅精简展示最关心的上传 / 缓存 / 下载 Token：`↑1.2k  ⚡840  ↓420`（缓存命中高亮显示），点击即可打开 Wire Inspector；耗时与服务商信息收进设置可选的「扩展指标」。
+* **验证结果**：
+  * 扩展 `ThinkingCapabilityRegistryTest` 验证 2026 Gemini 4/3.8/3.1 Pro 规则、降级链、学习缓存与 400/422 错误识别。
+  * 执行 `testDebugUnitTest assembleDebug assembleRelease exportDebugApk exportReleaseApk --no-daemon`，全部通过（`BUILD SUCCESSFUL in 1m 39s`）。
+  * 导出 `releases/OnlyChat-v0.5.0-release.apk`（`3.9 MB`）与 `releases/OnlyChat-v0.5.0-debug.apk`（`32 MB`）。
+* **下一步**：请用户安装 `releases/OnlyChat-v0.5.0-release.apk` 进行日常真机体验，重点验证新品牌图标、底部模型+右侧思考滑块、弹出式角色面板、设置页层级与自定义项、自动最低思考降级、长对话时间轴与上下文压缩。
