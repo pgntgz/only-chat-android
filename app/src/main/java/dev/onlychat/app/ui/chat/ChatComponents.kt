@@ -16,6 +16,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -266,12 +267,17 @@ fun UserBubbleView(
     val bubbleColor = if (highlighted) {
         MaterialTheme.colorScheme.tertiaryContainer
     } else {
-        MaterialTheme.colorScheme.primaryContainer
+        MaterialTheme.colorScheme.surfaceContainerHighest
     }
     val textColor = if (highlighted) {
         MaterialTheme.colorScheme.onTertiaryContainer
     } else {
-        MaterialTheme.colorScheme.onPrimaryContainer
+        MaterialTheme.colorScheme.onSurface
+    }
+    val borderStroke = if (highlighted) {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f))
+    } else {
+        BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
     }
     Row(
         modifier = modifier
@@ -293,6 +299,7 @@ fun UserBubbleView(
         Surface(
             shape = bubbleShape,
             color = bubbleColor,
+            border = borderStroke,
             modifier = Modifier
                 .widthIn(max = maxWidth)
                 .clip(bubbleShape)

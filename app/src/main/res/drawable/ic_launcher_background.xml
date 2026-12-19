@@ -5,6 +5,8 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
+    <!-- Deep obsidian-indigo base gradient -->
     <path android:pathData="M0,0h108v108h-108z">
         <aapt:attr name="android:fillColor">
             <gradient
@@ -13,9 +15,73 @@
                 android:startY="0"
                 android:endX="108"
                 android:endY="108">
-                <item android:offset="0" android:color="#4F46E5" />
-                <item android:offset="1" android:color="#8B7CF6" />
+                <item android:offset="0" android:color="#0C1026" />
+                <item android:offset="0.52" android:color="#191B42" />
+                <item android:offset="1" android:color="#0F1C3A" />
             </gradient>
         </aapt:attr>
     </path>
+
+    <!-- Upper-left violet-indigo radial glow -->
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="30"
+                android:centerY="26"
+                android:gradientRadius="62">
+                <item android:offset="0" android:color="#666366F1" />
+                <item android:offset="0.55" android:color="#224F46E5" />
+                <item android:offset="1" android:color="#004F46E5" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Lower-right cyan-teal radial aurora -->
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="82"
+                android:centerY="84"
+                android:gradientRadius="56">
+                <item android:offset="0" android:color="#5522D3EE" />
+                <item android:offset="0.55" android:color="#180EA5E9" />
+                <item android:offset="1" android:color="#000EA5E9" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle concentric instrument rings -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#1AFFFFFF"
+        android:strokeWidth="0.6"
+        android:pathData="M54,14 A40,40 0 1,1 53.99,14 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#14A5B4FC"
+        android:strokeWidth="0.6"
+        android:pathData="M54,23 A31,31 0 1,1 53.99,23 Z" />
+
+    <!-- Subtle diagonal precision grid hairlines -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#0DFFFFFF"
+        android:strokeWidth="0.5"
+        android:pathData="M18,0 L108,90 M0,18 L90,108 M90,0 L0,90 M108,18 L18,108" />
+
+    <!-- Outer corner orbital accents -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#2A38BDF8"
+        android:strokeWidth="1.2"
+        android:strokeLineCap="round"
+        android:pathData="M24,38 A33,33 0 0,1 38,24" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#2A818CF8"
+        android:strokeWidth="1.2"
+        android:strokeLineCap="round"
+        android:pathData="M84,70 A33,33 0 0,1 70,84" />
 </vector>

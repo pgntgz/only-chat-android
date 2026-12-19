@@ -6,10 +6,10 @@
 
 ## 0. 上下文压缩快速交接卡片 (Handoff Checkpoint)
 
-* **当前版本**：`v0.6.0` (`versionCode = 6`)，Git Tag `v0.6.0`
+* **当前版本**：`v0.7.0` (`versionCode = 7`)，Git Tag `v0.7.0`
 * **稳定 APK 输出目录**：`releases/`（已列入 `.gitignore`）
-  * **Release（推荐日常使用）**：`releases/OnlyChat-v0.6.0-release.apk`（`3.9 MB`，启用 R8 混淆压缩与 Baseline Profile，包名 `dev.onlychat.app`，debug key 签名便于自用）
-  * **Debug**：`releases/OnlyChat-v0.6.0-debug.apk`（`33 MB`，包名 `dev.onlychat.app.debug`，可与 Release 并存但数据互相独立）
+  * **Release（推荐日常使用）**：`releases/OnlyChat-v0.7.0-release.apk`（`3.9 MB`，启用 R8 混淆压缩与 Baseline Profile，包名 `dev.onlychat.app`，debug key 签名便于自用）
+  * **Debug**：`releases/OnlyChat-v0.7.0-debug.apk`（`33 MB`，包名 `dev.onlychat.app.debug`，可与 Release 并存但数据互相独立）
 * **后续版本发布规范**：每次可测里程碑递增 `app/build.gradle.kts` 中的 `versionCode` / `versionName`，执行 `exportDebugApk` 与 `exportReleaseApk` 导出到 `releases/`，更新本 `DEVLOG.md` 并提交 Git Commit + Tag。
 * **工具链**：AGP `8.10.1`、`compileSdk = 36`（已安装 `platforms;android-36`）、`minSdk = 29`、`targetSdk = 35`、Compose BOM `2025.10.00`、`material3 = 1.4.0`、`profileinstaller = 1.4.1`。
 * **本机已验证构建命令**（Gradle 需要本机 native 库/Maven 访问，需 `BypassSandbox: true`）：
@@ -294,3 +294,22 @@
   * 执行 `testDebugUnitTest assembleDebug assembleRelease exportDebugApk exportReleaseApk --no-daemon` 全部通过（`BUILD SUCCESSFUL in 1m 39s`）。
   * 已通过 ADB 覆盖安装 `releases/OnlyChat-v0.6.0-debug.apk` 到连接设备（`dev.onlychat.app.debug`），未触碰正式包 `dev.onlychat.app`。
 * **下一步**：请用户在手机上直接测试 `v0.6.0`（重点查看服务商页面的品牌 Logo 是否全部正常、输入框底部波纹与二级菜单、左滑呼出右侧时间轴、长按消息编辑重发/分支/收藏/分享、上下文压缩选模型与详略程度）。
+
+### 2026-12-19 — Session #10：v0.7.0 ADB 实机截图美学巡检、重绘复杂分层应用图标、修复左右滑动手势冲突与全局去霓虹化打磨
+* **完成内容**：
+  1. **重新设计分层应用图标 (`ic_launcher_background.xml`, `ic_launcher_foreground.xml`, `ic_launcher_monochrome.xml`)**：
+     * 替换原版过于简陋的单圆孔气泡，改用深邃黑曜靛蓝渐变 + 双色径向极光 + 精密同心仪表环与斜角网格底纹。
+     * 前景在安全区内绘制：柔和投影、错层半透明分支卡片、带顶部高光倒角的珍珠靛白主气泡、内嵌六边形 API 路由底板与 **三卫星节点 + 中心四芒星核心**（象征 OpenRouter / NanoGPT / Google AI Studio 多路由聚合），以及外角星芒与平衡微点；同步更新 Android 主题图标单色版 `ic_launcher_monochrome.xml`。
+  2. **修复左右滑动手势冲突 (`ChatScreen.kt`)**：
+     * 根因：`detectHorizontalDragGestures` 吞噬了全部水平拖动事件（包括向右滑），导致 `ModalNavigationDrawer` 无法呼出。
+     * 修复：改为 `awaitEachGesture` 方向判别——向右滑或纵向滚动时立刻放弃消费，完整交给抽屉与 `LazyColumn`；仅向左滑超过阈值才消费并呼出右侧 `RightTimelineOverlay`；同时在时间轴展开期间设置 `gesturesEnabled = !showTimelinePanel`，确保右滑关闭时间轴而非误开左侧抽屉。
+  3. **基于 ADB 真机截图的美学巡检与全面打磨**：
+     * **用户气泡去霓虹化 (`ChatComponents.kt`)**：Dynamic Color 在鲜艳绿色壁纸下会把 `primaryContainer` 映射成刺眼荧光绿。将默认用户气泡改为柔和耐看的 `surfaceContainerHighest` + `0.5.dp` `outlineVariant` 细描边 + `onSurface` 文字。
+     * **输入框与回到底部按钮 (`Composer.kt`, `ChatScreen.kt`)**：底部模型胶囊自动去除 `provider/` 前缀避免截断（如 `gemini-3-flash-preview` 完整显示）；`...` 快捷菜单按钮去高亮色块改为柔和圆钮 + `primary` 小圆点；回到底部按钮缩小为 `40.dp` 半透明低阴影圆钮，减少正文遮挡；顶栏模型胶囊改用 `Surface(onClick = ...)` 并补细描边。
+     * **左侧抽屉去冗余与对齐修复 (`ConversationDrawer.kt`)**：移除顶部重复的角色切换下拉箭头（保留底部统一的 `切换角色` 卡片）；`新对话` 按钮去荧光绿填充改为克制的 `surfaceContainerHighest` + `primary` 图标；自定义 `DrawerConversationRow` 使用 `14.dp` 圆角容器 + 左侧 `3.dp` 主色竖条，修复选中项贴右边缘与波纹越界问题。
+     * **模型选择与服务商页降噪 (`ModelPickerSheet.kt`, `ProvidersScreen.kt`)**：当 `displayName == baseModelId` 时隐藏重复副标题；选中模型卡片改为深色底 + `1.dp` `primary` 柔和描边；服务商页 API Key 标签改为低调紧凑的 `••xxxx` 徽章，避免挤压副标题截断。
+* **验证结果**：
+  * 执行 `testDebugUnitTest assembleDebug assembleRelease exportDebugApk exportReleaseApk --no-daemon` 全部通过（`BUILD SUCCESSFUL in 1m 30s`）。
+  * 通过 ADB 覆盖安装 `releases/OnlyChat-v0.7.0-debug.apk` 到 `00152151L001330`（`dev.onlychat.app.debug`），未触碰正式包 `dev.onlychat.app`。
+  * 真机截图复核确认：左→右滑动正常呼出抽屉、右→左滑动正常呼出时间轴、在时间轴上右滑正常关闭、用户气泡/输入框/抽屉/模型选择器视觉明显收敛干净。
+* **下一步**：请用户确认桌面新图标与 `v0.7.0` 整体观感；后续可按优先级推进 OCB v1 原生备份导出/导入实现或 `ZhiPu` 重复服务商去重提示。

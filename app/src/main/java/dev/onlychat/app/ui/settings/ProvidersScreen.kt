@@ -248,14 +248,17 @@ fun ProvidersScreen(
                                             )
                                         }
                                     } else {
+                                        val compactKey = if (provider.apiKey.length > 4) {
+                                            "••${provider.apiKey.takeLast(4)}"
+                                        } else "已配置"
                                         Surface(
                                             shape = RoundedCornerShape(8.dp),
-                                            color = MaterialTheme.colorScheme.secondaryContainer
+                                            color = MaterialTheme.colorScheme.surfaceContainerHighest
                                         ) {
                                             Text(
-                                                text = PolicyMerger.maskSecret(provider.apiKey),
+                                                text = compactKey,
                                                 style = CodeTextStyle,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                             )
                                         }

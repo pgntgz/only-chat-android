@@ -9,6 +9,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -294,6 +295,7 @@ fun ChatComposer(
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -413,17 +415,20 @@ fun ChatComposer(
                             .padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Left: Model selector pill (brand logo + short model name)
+                        // Left: Model selector pill (brand logo + concise model name)
+                        val shortModelName = remember(modelName) {
+                            if (modelName.contains('/')) modelName.substringAfter('/') else modelName
+                        }
                         Surface(
                             onClick = {
                                 haptics.tick()
                                 onOpenModelPicker()
                             },
                             shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f),
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.58f),
                             modifier = Modifier
                                 .height(34.dp)
-                                .widthIn(max = 186.dp)
+                                .widthIn(max = 204.dp)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp),
@@ -437,7 +442,7 @@ fun ChatComposer(
                                     size = 17.dp
                                 )
                                 Text(
-                                    text = modelName,
+                                    text = shortModelName,
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
@@ -455,7 +460,7 @@ fun ChatComposer(
 
                         Spacer(Modifier.width(6.dp))
 
-                        // Secondary tools menu (clean, labelled options instead of cryptic icons)
+                        // Secondary tools menu (clean, subtle icon button with indicator dot)
                         val anyQuickActive = webSearchActive || routingActive
                         Box {
                             Surface(
@@ -465,7 +470,7 @@ fun ChatComposer(
                                 },
                                 shape = CircleShape,
                                 color = if (anyQuickActive) {
-                                    MaterialTheme.colorScheme.secondaryContainer
+                                    MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f)
                                 } else {
                                     Color.Transparent
                                 },
@@ -475,7 +480,10 @@ fun ChatComposer(
                                     BadgedBox(
                                         badge = {
                                             if (anyQuickActive) {
-                                                Badge(modifier = Modifier.size(6.dp))
+                                                Badge(
+                                                    containerColor = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(6.dp)
+                                                )
                                             }
                                         }
                                     ) {
@@ -483,7 +491,7 @@ fun ChatComposer(
                                             painter = painterResource(R.drawable.ic_more_horiz),
                                             contentDescription = "快捷选项",
                                             tint = if (anyQuickActive) {
-                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                                MaterialTheme.colorScheme.onSurface
                                             } else {
                                                 MaterialTheme.colorScheme.onSurfaceVariant
                                             },

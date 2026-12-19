@@ -6,8 +6,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +33,7 @@ import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,8 +63,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
@@ -260,6 +265,7 @@ fun ChatScreen(
 
     ModalNavigationDrawer(
         drawerState = drawerState,
+        gesturesEnabled = !showTimelinePanel,
         drawerContent = {
             ConversationDrawerContent(
                 assistants = state.assistants,
@@ -317,18 +323,15 @@ fun ChatScreen(
                     },
                     title = {
                         Surface(
+                            onClick = {
+                                haptics.tick()
+                                showModelPicker = true
+                            },
+                            interactionSource = modelPillInteraction,
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier
-                                .pressScale(modelPillInteraction)
-                                .clickable(
-                                    interactionSource = modelPillInteraction,
-                                    indication = null,
-                                    onClick = {
-                                        haptics.tick()
-                                        showModelPicker = true
-                                    }
-                                )
+                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                            modifier = Modifier.pressScale(modelPillInteraction)
                         ) {
                             Row(
                                 modifier = Modifier.padding(start = 10.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
@@ -583,28 +586,51 @@ fun ChatScreen(
                 )
             }
         ) { innerPadding ->
-            var leftSwipeAccum by remember { mutableFloatStateOf(0f) }
+            val swipeThresholdPx = with(LocalDensity.current) { 72.dp.toPx() }
+            val slopPx = with(LocalDensity.current) { 12.dp.toPx() }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .pointerInput(state.timelineEntries.isNotEmpty()) {
-                        if (state.timelineEntries.isEmpty()) return@pointerInput
-                        detectHorizontalDragGestures(
-                            onDragStart = { leftSwipeAccum = 0f },
-                            onHorizontalDrag = { _, dragAmount ->
-                                if (dragAmount < 0f) {
-                                    leftSwipeAccum += -dragAmount
+                    .pointerInput(state.timelineEntries.isNotEmpty(), showTimelinePanel) {
+                        if (state.timelineEntries.isEmpty() || showTimelinePanel) return@pointerInput
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            var totalDx = 0f
+                            var totalDy = 0f
+                            var decidedLeft = false
+                            var triggered = false
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                val delta = change.positionChange()
+                                totalDx += delta.x
+                                totalDy += delta.y
+
+                                if (!decidedLeft) {
+                                    // Abort immediately on right swipe (let ModalNavigationDrawer open!)
+                                    // or vertical scroll (let LazyColumn scroll!)
+                                    if (totalDx > slopPx) return@awaitEachGesture
+                                    if (kotlin.math.abs(totalDy) > slopPx && kotlin.math.abs(totalDy) > kotlin.math.abs(totalDx)) {
+                                        return@awaitEachGesture
+                                    }
+                                    if (totalDx < -slopPx && kotlin.math.abs(totalDx) > kotlin.math.abs(totalDy) * 1.25f) {
+                                        decidedLeft = true
+                                    }
                                 }
-                            },
-                            onDragEnd = {
-                                if (leftSwipeAccum > 120f && !showTimelinePanel) {
-                                    haptics.tick()
-                                    showTimelinePanel = true
+
+                                if (decidedLeft) {
+                                    change.consume()
+                                    if (!triggered && totalDx <= -swipeThresholdPx) {
+                                        triggered = true
+                                        haptics.tick()
+                                        showTimelinePanel = true
+                                        return@awaitEachGesture
+                                    }
                                 }
-                                leftSwipeAccum = 0f
                             }
-                        )
+                        }
                     }
             ) {
                 if (state.items.isEmpty()) {
@@ -770,13 +796,18 @@ fun ChatScreen(
                                 }
                             },
                             shape = CircleShape,
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            contentColor = MaterialTheme.colorScheme.onSurface
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            elevation = FloatingActionButtonDefaults.elevation(
+                                defaultElevation = 2.dp,
+                                pressedElevation = 1.dp
+                            ),
+                            modifier = Modifier.size(40.dp)
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_keyboard_arrow_down),
                                 contentDescription = "回到底部",
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                     }

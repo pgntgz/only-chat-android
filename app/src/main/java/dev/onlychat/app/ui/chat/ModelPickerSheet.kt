@@ -1,5 +1,6 @@
 package dev.onlychat.app.ui.chat
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -186,13 +187,17 @@ fun ModelPickerSheet(
                     ) { index, model ->
                         val selected = activeProvider?.id == prov.id && activeModel?.id == model.id
                         val shape = groupItemShape(index, provModels.size)
+                        val showSubtitle = model.baseModelId.trim() != model.displayName.trim()
                         Surface(
                             shape = shape,
                             color = if (selected) {
-                                MaterialTheme.colorScheme.secondaryContainer
+                                MaterialTheme.colorScheme.surfaceContainerHighest
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainer
                             },
+                            border = if (selected) {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+                            } else null,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(bottom = if (index < provModels.lastIndex) 2.dp else 0.dp)
@@ -216,26 +221,20 @@ fun ModelPickerSheet(
                                         text = model.displayName,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        color = if (selected) {
-                                            MaterialTheme.colorScheme.onSecondaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        }
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                 },
-                                supportingContent = {
-                                    Text(
-                                        text = model.baseModelId,
-                                        style = CodeTextStyle,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        color = if (selected) {
-                                            MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f)
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        }
-                                    )
-                                },
+                                supportingContent = if (showSubtitle) {
+                                    {
+                                        Text(
+                                            text = model.baseModelId,
+                                            style = CodeTextStyle,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                } else null,
                                 trailingContent = if (selected) {
                                     {
                                         Icon(
