@@ -75,7 +75,8 @@ fun OnlyChatApp(
                 onInspectWire = viewModel::openWireInspector,
                 onCloseWireInspector = viewModel::closeWireInspector,
                 onClearBanner = viewModel::clearBanner,
-                onSelectAssistantFilter = viewModel::selectAssistantFilter,
+                onSelectAssistant = viewModel::selectAssistantFilter,
+                onEditAssistant = { id -> navController.navigate("assistant/$id") },
                 onMoveConversation = viewModel::moveConversationToAssistant,
                 onOpenAssistants = { navController.navigate("assistants") },
                 onOpenSettings = { navController.navigate("settings") }

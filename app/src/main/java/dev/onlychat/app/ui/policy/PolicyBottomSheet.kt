@@ -62,6 +62,7 @@ import dev.onlychat.app.data.model.OpenRouterSort
 import dev.onlychat.app.data.model.OpenRouterSuffix
 import dev.onlychat.app.data.model.PolicyMerger
 import dev.onlychat.app.data.model.ProviderType
+import dev.onlychat.app.data.model.ThinkingCapabilityRegistry
 import dev.onlychat.app.ui.common.ChoiceItem
 import dev.onlychat.app.ui.common.SegmentedChoice
 import dev.onlychat.app.ui.common.SettingsGroup
@@ -156,6 +157,7 @@ fun PolicyBottomSheet(
             val g = draft.gemini
             listOf(
                 g.thinkingMode != GeminiThinkingMode.AUTO,
+                draft.autoMinThinking == true,
                 g.safetyPreset != GeminiSafetyPreset.DEFAULT,
                 g.googleSearch,
                 g.urlContext,
@@ -171,6 +173,7 @@ fun PolicyBottomSheet(
         topKText.isNotBlank(),
         maxTokText.isNotBlank(),
         seedText.isNotBlank(),
+        draft.autoMinThinking == true,
         providerType == ProviderType.OPENROUTER && (draft.openRouter.reasoningEffort != null || orMaxReasonText.isNotBlank()),
         providerType == ProviderType.NANOGPT && draft.nanoGpt.reasoningEffort != null
     ).count { it }
@@ -284,6 +287,7 @@ fun PolicyBottomSheet(
                 when (page) {
                     0 -> RoutingTabContent(
                         providerType = providerType,
+                        baseModelId = activeModel?.baseModelId.orEmpty(),
                         draft = draft,
                         onDraftChange = { draft = it },
                         orOrderText = orOrderText,
@@ -302,6 +306,7 @@ fun PolicyBottomSheet(
 
                     1 -> GenerationTabContent(
                         providerType = providerType,
+                        baseModelId = activeModel?.baseModelId.orEmpty(),
                         draft = draft,
                         onDraftChange = { draft = it },
                         tempText = tempText,
@@ -395,6 +400,7 @@ fun PolicyBottomSheet(
 @Composable
 private fun RoutingTabContent(
     providerType: ProviderType,
+    baseModelId: String,
     draft: ApiPolicy,
     onDraftChange: (ApiPolicy) -> Unit,
     orOrderText: String,
@@ -594,6 +600,18 @@ private fun RoutingTabContent(
 
                 SettingsGroup(title = "思考与联网") {
                     item {
+                        Text(
+                            text = if (ngXProviderText.isNotBlank()) {
+                                "提示：已填写 X-Provider，NanoGPT 禁止同时拼装路由后缀，将自动忽略上方后缀。"
+                            } else {
+                                "路由后缀与 X-Provider 不可混用，填写 X-Provider 后会自动禁用后缀。"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (ngXProviderText.isNotBlank()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                        )
+                    }
+                    item {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -666,6 +684,15 @@ private fun RoutingTabContent(
             ProviderType.GOOGLE_AI_STUDIO -> {
                 val g = draft.gemini
                 SettingsGroup(title = "思考配置") {
+                    item {
+                        SwitchItem(
+                            leadingIconRes = R.drawable.ic_psychology,
+                            title = "自动选择最低思考",
+                            subtitle = ThinkingCapabilityRegistry.describeMinThinking(providerType, baseModelId),
+                            checked = draft.autoMinThinking == true,
+                            onCheckedChange = { onDraftChange(draft.copy(autoMinThinking = it)) }
+                        )
+                    }
                     item {
                         Column(
                             modifier = Modifier
@@ -802,6 +829,7 @@ private fun RoutingTabContent(
 @Composable
 private fun GenerationTabContent(
     providerType: ProviderType,
+    baseModelId: String,
     draft: ApiPolicy,
     onDraftChange: (ApiPolicy) -> Unit,
     tempText: String,
@@ -887,6 +915,15 @@ private fun GenerationTabContent(
             val or = draft.openRouter
             SettingsGroup(title = "推理强度") {
                 item {
+                    SwitchItem(
+                        leadingIconRes = R.drawable.ic_psychology,
+                        title = "自动选择最低思考",
+                        subtitle = ThinkingCapabilityRegistry.describeMinThinking(providerType, baseModelId),
+                        checked = draft.autoMinThinking == true,
+                        onCheckedChange = { onDraftChange(draft.copy(autoMinThinking = it)) }
+                    )
+                }
+                item {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -894,9 +931,18 @@ private fun GenerationTabContent(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         SegmentedChoice(
-                            options = listOf(null to "默认", "low" to "low", "medium" to "medium", "high" to "high"),
+                            options = listOf(
+                                null to "默认",
+                                "none" to "none",
+                                "minimal" to "minimal",
+                                "low" to "low",
+                                "medium" to "medium",
+                                "high" to "high",
+                                "xhigh" to "xhigh",
+                                "max" to "max"
+                            ),
                             selected = or.reasoningEffort,
-                            onSelect = { onDraftChange(draft.copy(openRouter = or.copy(reasoningEffort = it))) }
+                            onSelect = { onDraftChange(draft.copy(autoMinThinking = false, openRouter = or.copy(reasoningEffort = it))) }
                         )
                         OutlinedTextField(
                             value = orMaxReasonText,
@@ -914,6 +960,15 @@ private fun GenerationTabContent(
             val ng = draft.nanoGpt
             SettingsGroup(title = "推理强度") {
                 item {
+                    SwitchItem(
+                        leadingIconRes = R.drawable.ic_psychology,
+                        title = "自动选择最低思考",
+                        subtitle = ThinkingCapabilityRegistry.describeMinThinking(providerType, baseModelId),
+                        checked = draft.autoMinThinking == true,
+                        onCheckedChange = { onDraftChange(draft.copy(autoMinThinking = it)) }
+                    )
+                }
+                item {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -921,9 +976,17 @@ private fun GenerationTabContent(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         SegmentedChoice(
-                            options = listOf(null to "默认", "low" to "low", "medium" to "medium", "high" to "high", "max" to "max"),
+                            options = listOf(
+                                null to "默认",
+                                "none" to "none",
+                                "low" to "low",
+                                "medium" to "medium",
+                                "high" to "high",
+                                "xhigh" to "xhigh",
+                                "max" to "max"
+                            ),
                             selected = ng.reasoningEffort,
-                            onSelect = { onDraftChange(draft.copy(nanoGpt = ng.copy(reasoningEffort = it))) }
+                            onSelect = { onDraftChange(draft.copy(autoMinThinking = false, nanoGpt = ng.copy(reasoningEffort = it))) }
                         )
                         Text(
                             text = ":reasoning-effort & body",

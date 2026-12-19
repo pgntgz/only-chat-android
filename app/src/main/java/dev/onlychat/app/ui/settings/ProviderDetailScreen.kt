@@ -14,20 +14,32 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +60,7 @@ import dev.onlychat.app.api.FetchedModel
 import dev.onlychat.app.data.db.ModelPresetEntity
 import dev.onlychat.app.data.db.ProviderEntity
 import dev.onlychat.app.data.model.ProviderType
+import dev.onlychat.app.ui.common.BrandBadge
 import dev.onlychat.app.ui.common.SegmentedChoice
 import dev.onlychat.app.ui.common.SettingsGroup
 import dev.onlychat.app.ui.common.rememberHaptics
@@ -95,6 +108,7 @@ fun ProviderDetailScreen(
     var newModelId by remember { mutableStateOf("") }
     var fetchState by remember { mutableStateOf<String?>(null) }
     var fetching by remember { mutableStateOf(false) }
+    var fetchedPickerList by remember { mutableStateOf<List<FetchedModel>?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     val providerModels = remember(models, initial.id) {
@@ -240,8 +254,8 @@ fun ProviderDetailScreen(
                                             fetching = false
                                             res.onSuccess { list ->
                                                 haptics.confirm()
-                                                onImportFetchedModels(currentProv.id, list.take(150))
-                                                fetchState = "成功拉取 ${list.size} 个模型（已保存前 ${minOf(150, list.size)} 个）"
+                                                fetchedPickerList = list
+                                                fetchState = "已拉取 ${list.size} 个模型，请勾选需要添加的模型"
                                             }.onFailure { err ->
                                                 haptics.reject()
                                                 fetchState = "拉取失败: ${err.message}"
@@ -315,6 +329,14 @@ fun ProviderDetailScreen(
                         providerModels.forEach { m ->
                             item {
                                 ListItem(
+                                    leadingContent = {
+                                        BrandBadge(
+                                            modelId = m.baseModelId,
+                                            providerType = type,
+                                            providerName = name,
+                                            size = 32.dp
+                                        )
+                                    },
                                     headlineContent = {
                                         Text(
                                             text = m.baseModelId,
@@ -379,6 +401,21 @@ fun ProviderDetailScreen(
         }
     }
 
+    fetchedPickerList?.let { remoteModels ->
+        FetchedModelsPickerSheet(
+            providerType = type,
+            providerName = name.ifBlank { type.label },
+            fetchedModels = remoteModels,
+            existingModelIds = providerModels.map { it.baseModelId }.toSet(),
+            onConfirmAdd = { selected ->
+                onImportFetchedModels(initial.id, selected)
+                fetchState = "已添加 ${selected.size} 个模型"
+                fetchedPickerList = null
+            },
+            onDismiss = { fetchedPickerList = null }
+        )
+    }
+
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
@@ -402,5 +439,211 @@ fun ProviderDetailScreen(
                 }
             }
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FetchedModelsPickerSheet(
+    providerType: ProviderType,
+    providerName: String,
+    fetchedModels: List<FetchedModel>,
+    existingModelIds: Set<String>,
+    onConfirmAdd: (List<FetchedModel>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptics = rememberHaptics()
+    var query by remember { mutableStateOf("") }
+    var selectedIds by remember { mutableStateOf(setOf<String>()) }
+
+    val filtered = remember(fetchedModels, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) fetchedModels
+        else fetchedModels.filter {
+            it.id.lowercase().contains(q) || it.displayName.lowercase().contains(q)
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 640.dp)
+                .padding(bottom = 16.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "筛选并添加模型",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_close),
+                        contentDescription = "关闭",
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            TextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("搜索模型 ID 或名称（如 gemini-4 / opus）…") },
+                leadingIcon = {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_search),
+                        contentDescription = null,
+                        modifier = Modifier.size(24.dp)
+                    )
+                },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_close),
+                                contentDescription = "清除",
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = CircleShape,
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "共 ${filtered.size} 个匹配 · 已选 ${selectedIds.size}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = {
+                        haptics.tick()
+                        selectedIds = selectedIds + filtered.map { it.id }
+                    }
+                ) { Text("全选当前") }
+                TextButton(
+                    enabled = selectedIds.isNotEmpty(),
+                    onClick = {
+                        haptics.tick()
+                        selectedIds = emptySet()
+                    }
+                ) { Text("清空") }
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false),
+                contentPadding = PaddingValues(horizontal = 8.dp)
+            ) {
+                items(filtered, key = { it.id }) { m ->
+                    val alreadyAdded = m.id in existingModelIds
+                    val checked = m.id in selectedIds
+                    ListItem(
+                        leadingContent = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = null
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                BrandBadge(
+                                    modelId = m.id,
+                                    providerType = providerType,
+                                    providerName = providerName,
+                                    size = 28.dp
+                                )
+                            }
+                        },
+                        headlineContent = {
+                            Text(
+                                text = m.displayName,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        supportingContent = {
+                            Text(
+                                text = m.id,
+                                style = CodeTextStyle,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        trailingContent = if (alreadyAdded) {
+                            {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Text(
+                                        text = "已添加",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        } else null,
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                haptics.tick()
+                                selectedIds = if (checked) selectedIds - m.id else selectedIds + m.id
+                            }
+                    )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = onDismiss) { Text("取消") }
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    enabled = selectedIds.isNotEmpty(),
+                    onClick = {
+                        haptics.confirm()
+                        val toAdd = fetchedModels.filter { it.id in selectedIds }
+                        onConfirmAdd(toAdd)
+                    }
+                ) {
+                    Text("确认添加 (${selectedIds.size})")
+                }
+            }
+        }
     }
 }

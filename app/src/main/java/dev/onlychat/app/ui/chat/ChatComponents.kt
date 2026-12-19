@@ -61,6 +61,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.onlychat.app.R
+import dev.onlychat.app.data.model.ProviderType
+import dev.onlychat.app.ui.common.BrandBadge
 import dev.onlychat.app.ui.common.rememberHaptics
 import dev.onlychat.app.ui.theme.Motion
 import dev.onlychat.app.ui.theme.pressScale
@@ -99,6 +101,8 @@ fun TypingDots(modifier: Modifier = Modifier) {
 fun EmptyChatState(
     modifier: Modifier,
     modelName: String,
+    modelId: String?,
+    providerType: ProviderType?,
     providerName: String,
     policyChips: List<String>,
     hasApiKey: Boolean,
@@ -172,9 +176,16 @@ fun EmptyChatState(
                 )
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                BrandBadge(
+                    modelId = modelId,
+                    providerType = providerType,
+                    providerName = providerName,
+                    size = 38.dp
+                )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = modelName,
@@ -274,8 +285,12 @@ fun AssistantHeaderView(
             .fillMaxWidth()
             .padding(top = 10.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        BrandBadge(
+            modelId = modelLabel,
+            size = 20.dp
+        )
         Text(
             text = modelLabel,
             style = MaterialTheme.typography.labelMedium,
