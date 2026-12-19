@@ -75,10 +75,10 @@ fun SearchScreen(
     var localQuery by remember { mutableStateOf(searchQuery) }
     val dateFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
 
-    val assistantNameById = remember(assistants) {
-        assistants.associate { it.id to it.name }
+    val assistantById = remember(assistants) {
+        assistants.associateBy { it.id }
     }
-    val activeRoleName = assistantNameById[selectedAssistantId] ?: "当前角色"
+    val activeRoleName = assistantById[selectedAssistantId]?.name ?: "当前角色"
 
     LaunchedEffect(Unit) {
         runCatching { focusRequester.requestFocus() }
@@ -267,7 +267,8 @@ fun SearchScreen(
                     key = { it.id },
                     contentType = { "result" }
                 ) { summary ->
-                    val roleName = assistantNameById[summary.assistantId]
+                    val role = assistantById[summary.assistantId]
+                    val roleName = role?.name
                     val timeText = remember(summary.updatedAt) {
                         if (summary.updatedAt > 0L) dateFmt.format(Date(summary.updatedAt)) else "更早"
                     }
@@ -322,7 +323,11 @@ fun SearchScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    RoleAvatar(name = roleName, size = 16.dp)
+                                    RoleAvatar(
+                                        name = roleName,
+                                        avatarPath = role?.avatarPath,
+                                        size = 16.dp
+                                    )
                                     Text(
                                         text = roleName,
                                         style = MaterialTheme.typography.labelSmall,

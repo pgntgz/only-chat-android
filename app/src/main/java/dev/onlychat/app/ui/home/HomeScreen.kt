@@ -120,7 +120,7 @@ fun HomeScreen(
         }
     }
     val configuredProviders = remember(providers) { providers.count { it.apiKey.isNotBlank() } }
-    val assistantNameById = remember(assistants) { assistants.associate { it.id to it.name } }
+    val assistantById = remember(assistants) { assistants.associateBy { it.id } }
     val topRecents = remember(recentSummaries) {
         recentSummaries.filter { it.preview.isNotBlank() || it.title != "新对话" }.take(4)
     }
@@ -326,7 +326,8 @@ fun HomeScreen(
                         items = topRecents,
                         key = { "recent:${it.id}" }
                     ) { summary ->
-                        val roleName = assistantNameById[summary.assistantId]
+                        val role = assistantById[summary.assistantId]
+                        val roleName = role?.name
                         val timeText = remember(summary.updatedAt) {
                             if (summary.updatedAt > 0L) dateFmt.format(Date(summary.updatedAt)) else "更早"
                         }
@@ -349,6 +350,7 @@ fun HomeScreen(
                             ) {
                                 RoleAvatar(
                                     name = roleName ?: "对",
+                                    avatarPath = role?.avatarPath,
                                     size = 34.dp
                                 )
                                 Column(

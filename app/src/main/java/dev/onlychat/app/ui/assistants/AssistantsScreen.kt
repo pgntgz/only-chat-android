@@ -53,8 +53,10 @@ import dev.onlychat.app.R
 import dev.onlychat.app.data.db.AssistantEntity
 import dev.onlychat.app.data.db.ConversationSummary
 import dev.onlychat.app.data.db.PromptModuleEntity
+import dev.onlychat.app.ui.common.RoleAvatar
 import dev.onlychat.app.ui.common.SettingsGroup
 import dev.onlychat.app.ui.common.rememberHaptics
+import androidx.compose.foundation.BorderStroke
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import java.util.UUID
@@ -73,6 +75,7 @@ fun AssistantsScreen(
     summaries: List<ConversationSummary>,
     onOpenAssistant: (String) -> Unit,
     onAddAssistant: () -> Unit,
+    onMergeDuplicates: () -> Unit,
     onSaveModule: (PromptModuleEntity) -> Unit,
     onDeleteModule: (String) -> Unit,
     onBack: () -> Unit
@@ -87,6 +90,12 @@ fun AssistantsScreen(
 
     val convCountByAssistant = remember(summaries) {
         summaries.groupingBy { it.assistantId }.eachCount()
+    }
+    val duplicateGroupCount = remember(assistants) {
+        assistants
+            .filter { it.name.trim().isNotBlank() }
+            .groupBy { it.name.trim().lowercase() }
+            .count { (_, list) -> list.size > 1 }
     }
     val moduleUsageCount = remember(assistants) {
         val map = mutableMapOf<String, Int>()
@@ -169,8 +178,55 @@ fun AssistantsScreen(
                 if (page == 0) {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        if (duplicateGroupCount > 0) {
+                            item(key = "dup_merge_banner") {
+                                Surface(
+                                    onClick = {
+                                        haptics.confirm()
+                                        onMergeDuplicates()
+                                    },
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_swap_horiz),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "发现 $duplicateGroupCount 组同名重复角色",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                            Text(
+                                                text = "点击一键合并对话记录并保留提示词最完整的一个",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                                            )
+                                        }
+                                        Text(
+                                            text = "合并",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         item(key = "assistants_list") {
                             SettingsGroup(title = "所有角色") {
                                 assistants.forEach { assistant ->
@@ -183,24 +239,11 @@ fun AssistantsScreen(
 
                                         ListItem(
                                             leadingContent = {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(40.dp)
-                                                        .background(
-                                                            if (assistant.isDefault) MaterialTheme.colorScheme.secondaryContainer
-                                                            else MaterialTheme.colorScheme.primaryContainer,
-                                                            CircleShape
-                                                        ),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Icon(
-                                                        painter = painterResource(R.drawable.ic_person),
-                                                        contentDescription = null,
-                                                        tint = if (assistant.isDefault) MaterialTheme.colorScheme.onSecondaryContainer
-                                                        else MaterialTheme.colorScheme.onPrimaryContainer,
-                                                        modifier = Modifier.size(24.dp)
-                                                    )
-                                                }
+                                                RoleAvatar(
+                                                    name = assistant.name,
+                                                    avatarPath = assistant.avatarPath,
+                                                    size = 40.dp
+                                                )
                                             },
                                             headlineContent = {
                                                 Text(

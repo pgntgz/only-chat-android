@@ -19,7 +19,7 @@ import dev.onlychat.app.data.model.DEFAULT_ASSISTANT_ID
         MessageVariantEntity::class,
         MessageVariantFtsEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class OnlyChatDatabase : RoomDatabase() {
@@ -101,6 +101,14 @@ abstract class OnlyChatDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `assistants` ADD COLUMN `avatarPath` TEXT"
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: OnlyChatDatabase? = null
 
@@ -111,7 +119,7 @@ abstract class OnlyChatDatabase : RoomDatabase() {
                     OnlyChatDatabase::class.java,
                     "onlychat.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

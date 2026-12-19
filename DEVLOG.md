@@ -6,10 +6,10 @@
 
 ## 0. 上下文压缩快速交接卡片 (Handoff Checkpoint)
 
-* **当前版本**：`v0.10.0` (`versionCode = 10`)，Git Tag `v0.10.0`
+* **当前版本**：`v0.11.0` (`versionCode = 11`)，Git Tag `v0.11.0`
 * **稳定 APK 输出目录**：`releases/`（已列入 `.gitignore`）
-  * **Release（推荐日常使用）**：`releases/OnlyChat-v0.10.0-release.apk`（`4.0 MB`，启用 R8 混淆压缩与 Baseline Profile，包名 `dev.onlychat.app`，debug key 签名便于自用）
-  * **Debug**：`releases/OnlyChat-v0.10.0-debug.apk`（`33 MB`，包名 `dev.onlychat.app.debug`，可与 Release 并存但数据互相独立）
+  * **Release（推荐日常使用）**：`releases/OnlyChat-v0.11.0-release.apk`（`4.1 MB`，启用 R8 混淆压缩与 Baseline Profile，包名 `dev.onlychat.app`，debug key 签名便于自用）
+  * **Debug**：`releases/OnlyChat-v0.11.0-debug.apk`（`33 MB`，包名 `dev.onlychat.app.debug`，可与 Release 并存但数据互相独立）
 * **后续版本发布规范**：每次可测里程碑递增 `app/build.gradle.kts` 中的 `versionCode` / `versionName`，执行 `exportDebugApk` 与 `exportReleaseApk` 导出到 `releases/`，更新本 `DEVLOG.md` 并提交 Git Commit + Tag。
 * **工具链**：AGP `8.10.1`、`compileSdk = 36`（已安装 `platforms;android-36`）、`minSdk = 29`、`targetSdk = 35`、Compose BOM `2025.10.00`、`material3 = 1.4.0`、`profileinstaller = 1.4.1`。
 * **本机已验证构建命令**（Gradle 需要本机 native 库/Maven 访问，需 `BypassSandbox: true`）：
@@ -389,3 +389,18 @@
   * 导出 `releases/OnlyChat-v0.10.0-debug.apk`（`33M`）与 `releases/OnlyChat-v0.10.0-release.apk`（`4.0M`），并覆盖安装 Debug 包至 `dev.onlychat.app.debug`（`Success`），未触碰正式包 `dev.onlychat.app`。
   * 真机截图复核 `HomeScreen`（`v0100_home.png`）：新首字头像、时段滚动标语与极简 Logo 均清晰协调。
 * **下一步**：请用户体验 `v0.10.0` 全部修复与新功能（重点验证 AIS 添加/拉取模型保留、中文搜索与光标稳定、模型收藏、长按重新生成/重命名标题、思考参数说明与自定义输入）。
+
+### 2026-12-20 — Session #14：v0.11.0 收尾打磨（AIS 默认关过滤器、思考块折叠修复、辅助标题报错修复、流式渲染缓存、角色自定义头像、文泉驿字体、提示词拖拽挂载/长按移除与重复角色一键合并）
+* **完成内容**：
+  1. **AIS 默认关闭安全过滤器 (`ApiPolicy.kt`)**：`GeminiPolicy.safetyPreset` 默认值改为 `GeminiSafetyPreset.OFF`，无需每次手动关闭。
+  2. **修复思考块流式输出时手动折叠被自动弹开 (`ChatComponents.kt`)**：将 `ThinkingCardView` 的 `rememberSaveable(text.hashCode())` 改为仅依赖 `LazyColumn` 稳定项 key 的 `rememberSaveable`，流式新 token 到达不再重置用户的折叠状态。
+  3. **修复辅助模型生成标题误报未填 Key (`ChatViewModel.kt`)**：`generateTitleForContent` 改为返回 `Result<String>`，将 `maxTokens` 提升至 `256` 并接入 `RequestBuilder.buildRequest(..., minThinkingOverride = spec)` 思考降级链，真实透传 `StreamEvent.Error(message, statusCode)`，避免因思考耗尽或参数报错误导用户以为未填 Key。
+  4. **流式渲染性能优化 (`ChatViewModel.kt`)**：将 `timeline` 与 `activeContextTurns` 计算与 `streamSnap` 解耦并按 `nodes` 引用缓存，避免每 55ms 流式刷新都重建整条时间轴和计数。
+  5. **角色自定义图片头像 (`Entities.kt`, `OnlyChatDatabase.kt`, `RoleAvatar.kt`, `AssistantDetailScreen.kt`, `AssistantsScreen.kt`, `HomeScreen.kt`, `ConversationDrawer.kt`, `SearchScreen.kt`)**：Room 升至 v4 并提供无损 `MIGRATION_3_4`（`assistants.avatarPath`）；支持本地选图自动居中裁切为 256×256 PNG 并可随时恢复首字头像。
+  6. **新增文泉驿字体一键下载 (`FontManager.kt`)**：新增 **文泉驿微米黑 (`wqy-microhei.ttc`)** 与 **文泉驿正黑 (`wqy-zenhei.ttc`)** 下载预设。
+  7. **提示词模块体验升级 (`AssistantDetailScreen.kt`)**：支持通过 Compose 原生 `dragAndDropSource` / `dragAndDropTarget` 将未挂载模块按住拖入已挂载区（保留轻点添加与上下排序），并对已挂载模块支持**长按移除**。
+  8. **重复角色一键合并 (`ChatRepository.kt`, `ChatViewModel.kt`, `AssistantsScreen.kt`)**：在角色页自动检测同名重复角色（如导入自双平台的两个 `mzk`），提供顶部一键合并卡片，安全迁移全部对话并保留提示词最完整的一项。
+* **验证结果**：
+  * `versionCode = 11` / `versionName = "0.11.0"`；执行 `testDebugUnitTest assembleDebug assembleRelease exportDebugApk exportReleaseApk --no-daemon` 全部通过（`BUILD SUCCESSFUL in 1m 51s`）。
+  * 导出 `releases/OnlyChat-v0.11.0-debug.apk`（`33M`）与 `releases/OnlyChat-v0.11.0-release.apk`（`4.1M`），已覆盖安装 Debug 包至 `dev.onlychat.app.debug`（`Success`），未触碰正式包 `dev.onlychat.app`。
+* **下一步**：请用户体验 `v0.11.0` 收尾版本，可在「设置 → 角色与提示词」顶部直接一键合并同名重复角色（如两个 `mzk`）。

@@ -237,6 +237,12 @@ class ChatRepository(private val db: OnlyChatDatabase) {
         db.assistantDao().deleteById(assistantId)
     }
 
+    suspend fun mergeAssistantInto(sourceAssistantId: String, targetAssistantId: String) {
+        if (sourceAssistantId == targetAssistantId || sourceAssistantId == DEFAULT_ASSISTANT_ID) return
+        db.conversationDao().reassignAssistant(sourceAssistantId, targetAssistantId)
+        db.assistantDao().deleteById(sourceAssistantId)
+    }
+
     suspend fun upsertPromptModule(module: PromptModuleEntity) = db.promptModuleDao().upsert(module)
     suspend fun deletePromptModule(id: String) = db.promptModuleDao().deleteById(id)
 
