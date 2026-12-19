@@ -1,0 +1,131 @@
+package dev.onlychat.app.data.db
+
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Fts4
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+@Entity(tableName = "providers")
+data class ProviderEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val type: String, // ProviderType.name
+    val baseUrl: String,
+    val apiKey: String = "",
+    val defaultPolicyJson: String = "{}",
+    val enabled: Boolean = true,
+    val sortOrder: Int = 0
+)
+
+@Entity(
+    tableName = "model_presets",
+    foreignKeys = [
+        ForeignKey(
+            entity = ProviderEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["providerId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("providerId")]
+)
+data class ModelPresetEntity(
+    @PrimaryKey val id: String,
+    val providerId: String,
+    val baseModelId: String,
+    val displayName: String,
+    val defaultPolicyJson: String = "{}",
+    val contextLength: Int? = null,
+    val isFavorite: Boolean = false
+)
+
+@Entity(
+    tableName = "conversations",
+    indices = [
+        Index("updatedAt"),
+        Index(value = ["sourceApp", "externalId"])
+    ]
+)
+data class ConversationEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val systemPrompt: String = "",
+    val activeProviderId: String? = null,
+    val activeModelId: String? = null,
+    val policyOverrideJson: String = "{}",
+    val preview: String = "",
+    val isPinned: Boolean = false,
+    val sourceApp: String? = null,
+    val externalId: String? = null,
+    val contentHash: String? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "message_nodes",
+    foreignKeys = [
+        ForeignKey(
+            entity = ConversationEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["conversationId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["conversationId", "nodeIndex"])]
+)
+data class MessageNodeEntity(
+    @PrimaryKey val id: String,
+    val conversationId: String,
+    val nodeIndex: Int,
+    val selectedVariantIndex: Int = 0,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "message_variants",
+    foreignKeys = [
+        ForeignKey(
+            entity = MessageNodeEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["nodeId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["nodeId", "variantIndex"])]
+)
+data class MessageVariantEntity(
+    @PrimaryKey val id: String,
+    val nodeId: String,
+    val conversationId: String,
+    val variantIndex: Int,
+    val role: String, // user | assistant | system
+    val partsJson: String = "[]",
+    val plainText: String = "",
+    val status: String = "success",
+    val modelSnapshotJson: String? = null,
+    val usageJson: String? = null,
+    val wireTraceJson: String? = null,
+    val isContextCheckpoint: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
+    val finishedAt: Long? = null
+)
+
+@Fts4(contentEntity = MessageVariantEntity::class)
+@Entity(tableName = "message_variants_fts")
+data class MessageVariantFtsEntity(
+    @ColumnInfo(name = "plainText")
+    val plainText: String
+)
+
+data class ConversationSummary(
+    val id: String,
+    val title: String,
+    val preview: String,
+    val isPinned: Boolean,
+    val updatedAt: Long,
+    val activeProviderId: String?,
+    val activeModelId: String?
+)

@@ -1,0 +1,382 @@
+package dev.onlychat.app.ui.markdown
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.onlychat.app.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Composable
+fun MarkdownBlockView(
+    block: MarkdownBlock,
+    modifier: Modifier = Modifier
+) {
+    when (block) {
+        is MarkdownBlock.Heading -> HeadingView(block, modifier)
+        is MarkdownBlock.Paragraph -> ParagraphView(block, modifier)
+        is MarkdownBlock.CodeBlock -> CodeBlockView(block, modifier)
+        is MarkdownBlock.QuoteBlock -> QuoteBlockView(block, modifier)
+        is MarkdownBlock.ListBlock -> ListBlockView(block, modifier)
+        is MarkdownBlock.TableBlock -> TableBlockView(block, modifier)
+        MarkdownBlock.Divider -> HorizontalDivider(
+            modifier = modifier.padding(vertical = 8.dp),
+            color = MaterialTheme.colorScheme.outlineVariant
+        )
+    }
+}
+
+@Composable
+private fun rememberInlineAnnotated(spans: List<InlineSpan>): AnnotatedString {
+    val codeBg = MaterialTheme.colorScheme.surfaceContainerHighest
+    val codeFg = MaterialTheme.colorScheme.onSurface
+    val linkColor = MaterialTheme.colorScheme.primary
+    return remember(spans, codeBg, codeFg, linkColor) {
+        buildAnnotatedString {
+            fun appendSpans(list: List<InlineSpan>) {
+                for (span in list) {
+                    when (span) {
+                        is InlineSpan.Text -> append(span.text)
+                        is InlineSpan.Strong -> {
+                            val start = length
+                            appendSpans(span.children)
+                            addStyle(SpanStyle(fontWeight = FontWeight.SemiBold), start, length)
+                        }
+                        is InlineSpan.Emphasis -> {
+                            val start = length
+                            appendSpans(span.children)
+                            addStyle(SpanStyle(fontStyle = FontStyle.Italic), start, length)
+                        }
+                        is InlineSpan.Strike -> {
+                            val start = length
+                            appendSpans(span.children)
+                            addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough), start, length)
+                        }
+                        is InlineSpan.Code -> {
+                            val start = length
+                            append(" ${span.code} ")
+                            addStyle(
+                                SpanStyle(
+                                    fontFamily = FontFamily.Monospace,
+                                    background = codeBg,
+                                    color = codeFg,
+                                    fontSize = 13.sp
+                                ),
+                                start,
+                                length
+                            )
+                        }
+                        is InlineSpan.Link -> {
+                            val start = length
+                            appendSpans(span.children)
+                            addStyle(
+                                SpanStyle(
+                                    color = linkColor,
+                                    textDecoration = TextDecoration.Underline
+                                ),
+                                start,
+                                length
+                            )
+                        }
+                    }
+                }
+            }
+            appendSpans(spans)
+        }
+    }
+}
+
+@Composable
+private fun HeadingView(block: MarkdownBlock.Heading, modifier: Modifier) {
+    val style = when (block.level) {
+        1 -> MaterialTheme.typography.titleLarge
+        2 -> MaterialTheme.typography.titleMedium
+        else -> MaterialTheme.typography.titleSmall
+    }
+    Text(
+        text = rememberInlineAnnotated(block.spans),
+        style = style,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = modifier.padding(top = 6.dp, bottom = 2.dp)
+    )
+}
+
+@Composable
+private fun ParagraphView(block: MarkdownBlock.Paragraph, modifier: Modifier) {
+    Text(
+        text = rememberInlineAnnotated(block.spans),
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun QuoteBlockView(block: MarkdownBlock.QuoteBlock, modifier: Modifier) {
+    val barColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .drawBehind {
+                drawLine(
+                    color = barColor,
+                    start = Offset(4.dp.toPx(), 2.dp.toPx()),
+                    end = Offset(4.dp.toPx(), size.height - 2.dp.toPx()),
+                    strokeWidth = 3.dp.toPx()
+                )
+            }
+            .padding(start = 14.dp, top = 2.dp, bottom = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        block.blocks.forEach { inner ->
+            MarkdownBlockView(inner)
+        }
+    }
+}
+
+@Composable
+private fun ListBlockView(block: MarkdownBlock.ListBlock, modifier: Modifier) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        block.items.forEachIndexed { idx, spans ->
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = if (block.ordered) "${block.startIndex + idx}." else "•",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(end = 8.dp)
+                )
+                Text(
+                    text = rememberInlineAnnotated(spans),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TableBlockView(block: MarkdownBlock.TableBlock, modifier: Modifier) {
+    val borderColor = MaterialTheme.colorScheme.outlineVariant
+    val headerBg = MaterialTheme.colorScheme.surfaceContainerHigh
+    val scroll = rememberScrollState()
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .border(1.dp, borderColor, RoundedCornerShape(10.dp))
+            .horizontalScroll(scroll)
+    ) {
+        Column(modifier = Modifier.width(IntrinsicSize.Max)) {
+            if (block.headers.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(headerBg)
+                ) {
+                    block.headers.forEach { cell ->
+                        Text(
+                            text = rememberInlineAnnotated(cell),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+                HorizontalDivider(color = borderColor)
+            }
+            block.rows.forEachIndexed { rIdx, row ->
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    row.forEach { cell ->
+                        Text(
+                            text = rememberInlineAnnotated(cell),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+                if (rIdx < block.rows.lastIndex) {
+                    HorizontalDivider(color = borderColor)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CodeBlockView(block: MarkdownBlock.CodeBlock, modifier: Modifier) {
+    val clipboard = LocalClipboardManager.current
+    val isDark = isSystemInDarkTheme()
+    val lineCount = remember(block.code) { block.code.count { it == '\n' } + 1 }
+    val isCollapsible = block.isClosed && lineCount > 30
+    var expanded by remember(block.code.hashCode()) { mutableStateOf(!isCollapsible) }
+    var copied by remember { mutableStateOf(false) }
+
+    var highlighted by remember(block.code, block.language, block.isClosed, isDark) {
+        mutableStateOf(AnnotatedString(block.code))
+    }
+
+    LaunchedEffect(block.code, block.language, block.isClosed, isDark) {
+        if (block.isClosed) {
+            val result = withContext(Dispatchers.Default) {
+                CodeHighlighter.highlight(block.code, block.language, isDark)
+            }
+            highlighted = result
+        } else {
+            highlighted = AnnotatedString(block.code)
+        }
+    }
+
+    val displayText = if (expanded || !isCollapsible) {
+        highlighted
+    } else {
+        remember(highlighted) {
+            val text = highlighted.text
+            var nl = 0
+            var cut = text.length
+            for (i in text.indices) {
+                if (text[i] == '\n') {
+                    nl++
+                    if (nl >= 18) {
+                        cut = i
+                        break
+                    }
+                }
+            }
+            highlighted.subSequence(0, cut)
+        }
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 1.dp
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                    .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_code),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = block.language.ifBlank { "code" } + if (!block.isClosed) " · 生成中" else " · $lineCount 行",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(block.code))
+                        copied = true
+                    },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(if (copied) R.drawable.ic_check else R.drawable.ic_copy),
+                        contentDescription = "复制代码",
+                        tint = if (copied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(12.dp)
+            ) {
+                SelectionContainer {
+                    Text(
+                        text = displayText,
+                        style = TextStyle(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    )
+                }
+            }
+
+            if (isCollapsible) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                TextButton(
+                    onClick = { expanded = !expanded },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(38.dp)
+                ) {
+                    Text(
+                        text = if (expanded) "收起代码" else "展开全部 $lineCount 行",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+        }
+    }
+}

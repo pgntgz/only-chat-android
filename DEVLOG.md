@@ -1,0 +1,172 @@
+# Only-Chat 开发日志与项目基线 (DEVLOG)
+
+> **使用约定**：本文件作为跨会话/上下文压缩后的唯一真相来源（Single Source of Truth）。每次工作结束前，必须在文末的「开发日志」追加本次完成的内容、关键决策、遗留问题与下一步计划。
+
+---
+
+## 0. 上下文压缩快速交接卡片 (Handoff Checkpoint)
+
+* **当前版本**：`v0.1.0` (`versionCode = 1`)，Git Tag `v0.1.0`
+* **稳定 APK 输出目录**：`releases/`（已列入 `.gitignore`），当前版本位于 `releases/OnlyChat-v0.1.0-debug.apk`
+* **后续版本发布规范**：每次可测里程碑递增 `app/build.gradle.kts` 中的 `versionCode` / `versionName`，执行 `exportDebugApk` 导出到 `releases/OnlyChat-v<versionName>-debug.apk`，更新本 `DEVLOG.md` 并提交 Git Commit + Tag。
+* **本机已验证构建命令**（Gradle 需要本机 native 库/Maven 访问，需 `BypassSandbox: true`）：
+  ```bash
+  /home/archuser/.gradle/wrapper/dists/gradle-8.11.1-bin/bpt9gzteqjrbo1mjrsomdt32c/gradle-8.11.1/bin/gradle testDebugUnitTest assembleDebug exportDebugApk --no-daemon
+  ```
+* **不可违背红线（Invariants）**：
+  1. **严禁读取工作区内两份私人历史备份压缩包（`cherry-studio.202612191626.zip`、`rikkahub_backup_20261219_162835.zip`）的任何聊天正文内容**；仅允许结构/Schema 级脚本分析，且绝不可提交进 Git。
+  2. **100% FOSS / F-Droid 合规**：仅使用 `google()` 与 `mavenCentral()`，禁止 Google Play Services、Firebase、闭源 SDK 与已弃用的 `material-icons-extended`。
+  3. **UI 规范**：严格遵循 Material Design 3（参考 sing-box for Android 的清爽风格）+ 统一 Material Symbols Rounded 矢量图标；参数面板必须用直白中文解释每个参数的含义并标注实际线上传输名（如 `便宜优先 (:floor)`），绝不阉割 API 能力。
+  4. **拒绝臃肿**：不做本地 Agent、不做 MCP、不做终端沙盒。
+* **代码模块地图 (`app/src/main/java/dev/onlychat/app/`)**：
+  * `data/model/`：`ApiPolicy.kt`（三大服务商策略 + 四层合并 + `extra_body` 深度合并）、`MessageModels.kt`（`MessagePart` + `metadataJson`、`ModelSnapshot`、`MessageUsage`、`WireTrace`）
+  * `data/db/`：`Entities.kt`、`Daos.kt`、`OnlyChatDatabase.kt`（Room + 多版本节点 `MessageNode`/`MessageVariant` + `MessageVariantFtsEntity` FTS4）
+  * `data/repository/`：`ChatRepository.kt`（默认服务商预置与 CRUD）
+  * `api/`：`RequestBuilder.kt`（OpenRouter / NanoGPT / Gemini 原生 REST 请求构造）、`LlmStreamingClient.kt`（OkHttp SSE 流式 + `/models` 拉取）
+  * `ui/markdown/`：`MarkdownBlock.kt`、`MarkdownParser.kt`（CommonMark GFM + 流式未闭合代码块检测）、`CodeHighlighter.kt`（后台词法高亮 + LRU 缓存）、`MarkdownBlockViews.kt`
+  * `ui/chat/`：`ChatViewModel.kt`（块级扁平化 + 55ms 节流 + 多版本切换/重生成）、`ChatScreen.kt`
+  * `ui/policy/`：`PolicyBottomSheet.kt`（按服务商自适应的策略与后缀选单 + Raw JSON 逃生舱）
+  * `ui/inspector/`：`WireInspectorSheet.kt`（请求/响应透明检视）
+  * `ui/settings/`：`SettingsScreen.kt`（服务商管理 + 拉取模型 + Phase 2 导入入口）
+  * `ui/theme/`：`Theme.kt`、`Type.kt`
+
+---
+
+## 1. 项目定位与核心原则
+
+* **定位**：面向进阶用户/开发者的原生 Android 极简 AI 聊天客户端（Kotlin + Jetpack Compose）。短期自用验证，体验成熟后考虑开源。
+* **坚决不做（Anti-Goals）**：
+  * 不做本地 Agent 循环、不做 MCP 工具链生态、不做终端/沙盒执行环境、不做复杂角色卡/世界书系统。
+  * 不把用户当傻子——不隐藏、不阉割 API 参数，不为了“简化”牺牲可控性。
+  * 不自创三流美学、不手绘粗糙图标——严格遵循 **Material Design 3 (MD3)** 成熟设计体系。
+* **核心竞争力**：
+  1. **API-Policy-First（API 策略优先）**：把厂商原生能力、聚合商路由后缀与参数做成一等公民 UI（选单/Chip），同时保留完整的 Raw JSON (`extra_body`) 与自定义 Header 透传，并提供请求/响应原文检视器。
+  2. **超长上下文零卡顿渲染**：针对 Markdown 与代码块在流式输出和长对话下的性能痛点，从底层做块级扁平化虚拟列表与异步高亮架构。
+  3. **纯正 Material Design 3 质感**：动态取色（Material You）、规范表面层级、统一 Material Symbols 矢量图标、标准动效与手势。
+
+---
+
+## 2. 本机环境调研结论（可行性确认）
+
+* **工作目录**：`/home/archuser/文档/git/only-chat`（初始为空目录，尚未初始化 Git 与 Gradle 工程）
+* **JDK**：OpenJDK `21.0.13.1`（`/usr/bin/java`），完全满足 AGP 8.x / Kotlin 2.x 要求。
+* **Android SDK**：已就绪于 `/home/archuser/Android/Sdk`
+  * `platforms`: `android-35`（API 35）
+  * `build-tools`: `34.0.0`、`35.0.0`
+  * `cmdline-tools`、`platform-tools`、`licenses` 均存在。
+* **结论**：本机具备直接开发与编译 Android Kotlin 原生 APK 的基础环境，无需重装 SDK。后续初始化工程时使用 Gradle Wrapper (`./gradlew`) 保证构建环境可复现。
+
+---
+
+## 3. 核心架构与技术可行性方案
+
+### 3.1 设计体系：严格 Material Design 3 (MD3)
+* **色彩**：Android 12+ 默认启用 `dynamicLightColorScheme` / `dynamicDarkColorScheme`，低版本使用 Material Theme Builder 生成的标准 tonal palette；严格使用语义化 Token（`surfaceContainerLowest` ~ `surfaceContainerHighest`、`primaryContainer`、`secondaryContainer`、`outlineVariant`），杜绝硬编码色值。
+* **图标**：统一采用 Google Fonts **Material Symbols**（锁定单一风格，如 `Rounded`，固定 Weight=400 / Optical Size=24dp）导入为 Android Vector Drawable XML，不引入过时且臃肿的 `material-icons-extended`，绝不混用第三方或手绘图标。
+* **布局与交互**：
+  * Edge-to-Edge 全面屏适配（正确处理状态栏、导航栏与软键盘 `imePadding`）。
+  * `ModalNavigationDrawer` 管理会话列表；`TopAppBar` 展示当前模型与路由后缀状态胶囊；`ModalBottomSheet` 承载单手可操作的 API 策略/后缀/路由快速切换面板。
+  * 使用 `FilterChip`、`InputChip`、`SingleChoiceSegmentedButtonRow` 表达后缀与参数开关，所有交互热区满足 ≥ 48dp 规范。
+
+### 3.2 高性能 Markdown / 代码块渲染架构（核心攻坚点）
+针对 Cherry Studio (TS/WebView) 等客户端在长上下文/多代码块时卡顿掉帧的根因，采用以下原生架构：
+1. **块级扁平化虚拟列表（Block-Level Flattening）**：
+   * **禁止**“一条消息 = 一个 `LazyColumn` Item”。
+   * 将每条消息解析为不可变（`@Immutable`）的块列表（`Paragraph`、`Heading`、`CodeBlock`、`Quote`、`List`、`Table`、`ThinkingBlock`），以 `(messageId, blockIndex)` 作为稳定 key 扁平展开到 `LazyColumn` 中，配合 `contentType` 复用。即使单条消息上万字含十几个代码块，屏幕也只测量渲染可视区内的少数块。
+2. **双区增量流式解析（Frozen Blocks + Active Tail）**：
+   * 流式接收 SSE 时，以 ~50–66ms 节流合批刷新 UI（而非逐 token 触发重组）。
+   * 段落或围栏代码块一旦闭合即“冻结”为不可变块，后续流式追加绝不触发上方历史块的重新解析与重组，仅更新最末尾的 Active Block。
+3. **代码块延迟异步高亮 + LRU 缓存**：
+   * 未闭合（正在流式输出）的代码块仅以纯等宽字体渲染，零高亮开销。
+   * 闭合后或加载历史消息时，在 `Dispatchers.Default` 后台线程执行轻量词法高亮，按 `(language, codeHash)` 写入 LRU 缓存，生成 `AnnotatedString` 后回填。
+   * 支持水平滚动不干扰列表纵向惯性滑动、一键复制、超长代码块折叠。
+4. **解析器选型方向**：基于 CommonMark（`org.commonmark`）或 JetBrains `org.jetbrains:markdown` 在后台线程解析为自研轻量 Block AST，保留 100% 掌控权（便于扩展 `<think>` 折叠、表格与后续 LaTeX）。
+
+### 3.3 API-Policy-First：三大主力服务商能力矩阵
+
+采用 **四层策略继承与深度合并**：`Provider 全局默认 → Model 预设 → Session 会话策略 → 单次发送临时覆写`；所有层级均支持自定义 HTTP Headers 与 `extra_body` Raw JSON 深度合并，并提供「请求/响应原文检视器（Wire Inspector）」。
+
+| 服务商 | 协议路线 | 专属一等公民 UI 能力 |
+| :--- | :--- | :--- |
+| **OpenRouter** | OpenAI 兼容 (`/api/v1/chat/completions`) + `/models` & `/endpoints` 元数据拉取 | • **路由后缀选单**（不改底层模型 ID，动态拼装）：`Default` / `:nitro` / `:floor` / `:exacto`；联网插件 (`web` / `openrouter:web_search`)<br>• **`provider` 路由策略对象**：`order`、`only`、`ignore`、`allow_fallbacks`、`sort` (`price`/`throughput`/`latency`)、`quantizations`、`data_collection`、`zdr`、`require_parameters`、`max_price`<br>• **推理与变换**：`reasoning` (`effort` / `max_tokens` / `exclude`)、`transforms` (`middle-out`) |
+| **NanoGPT** | OpenAI 兼容 (`/api/v1/chat/completions`，可选 `/v1legacy`、`/v1thinking`) | • **路由后缀选单**：`:fast` / `:cheap` / `:floor` / `:throughput` / `:latency` / `:official` / `:tools`<br>• **思考/联网后缀与参数**：`:thinking`（含可选预算）、`:reasoning-effort/<level>`、`:reasoning-exclude`、`:online`，以及 Body 内 `reasoning.effort`<br>• **提供商锁定 Header**：`X-Provider: <name>`（UI 明确标注可能走按量计费） |
+| **Google AI Studio** | **Gemini 原生 REST API** (`v1beta/models/{model}:streamGenerateContent?alt=sse`)，不走被阉割的 OpenAI 兼容层 | • **`thinkingConfig`**：按模型代际区分 `thinkingLevel` (`minimal`/`low`/`medium`/`high`) 或 `thinkingBudget`（互斥校验，避免 400）+ `includeThoughts`<br>• **`safetySettings`**：按危害类别精细配置阈值（含 `OFF`）<br>• **服务端原生能力开关（非本地 Agent）**：Google Search Grounding (`googleSearch`)、URL Context (`urlContext`)、Code Execution (`codeExecution`)<br>• **完整 `generationConfig`**：`temperature`、`topP`、`topK`、`maxOutputTokens`、`seed`、`presencePenalty`、`frequencyPenalty`、`stopSequences`、`responseMimeType` |
+| **通用 OpenAI 兼容** | 标准 OpenAI Chat Completions | 自定义 Base URL、Endpoint Path、Headers、`extra_body` JSON 合并 |
+
+---
+
+## 4. 建议分阶段路线图 (Roadmap)
+
+* **Phase 0（骨架与基建）**：初始化 Git & Kotlin Android 工程（Compose + MD3 + Room + Ktor/OkHttp + Kotlinx Serialization）、配置 Material Symbols 与 MD3 主题。
+* **Phase 1（MVP 可用聊天）**：核心数据模型（Provider / Model / Session / Message）、OpenAI 兼容 + Gemini 原生 SSE 流式引擎、块级扁平化 Markdown/代码块渲染器（先跑通真机流畅度压测）。
+* **Phase 2（API-Policy-First 核心体验）**：三大服务商（Google AI Studio / OpenRouter / NanoGPT）的后缀与策略选单 BottomSheet、四层策略合并引擎、Raw `extra_body` / Header 编辑器、Wire Inspector（请求/响应/实际路由提供商/耗时/TPS 检视）。
+* **Phase 3（日常打磨与可开源化）**：消息编辑/重生成/分支树、多模态图片附件、配置与聊天记录导入导出（纯 JSON）、APK 体积与 R8 性能调优、开源前安全审计与文档整理。
+
+---
+
+## 5. 开发日志 (Session Log)
+
+### 2026-12-19 — Session #1：需求定调、环境核验与可行性调研
+* **完成内容**：
+  1. 明确项目核心定位：原生 Kotlin + Jetpack Compose + 严格 MD3 体系、拒绝 Agent 臃肿、主打 API 策略优先与超长上下文 Markdown 高性能渲染。
+  2. 核验本机开发环境：确认 OpenJDK 21 及 `/home/archuser/Android/Sdk`（含 `android-35`、`build-tools 34.0.0/35.0.0`）已就绪，具备直接本地编译条件。
+  3. 调研三大主力服务商（Google AI Studio 原生 REST、OpenRouter、NanoGPT）的最新路由后缀与扩展参数规范，整理为能力矩阵。
+  4. 确立 Markdown/代码块高性能渲染核心方案（块级扁平化 `LazyColumn` + 双区增量流式解析 + 闭合后异步语法高亮与 LRU 缓存）。
+  5. 创建本文件 `DEVLOG.md`，建立跨会话持久化记录规范。
+* **待确认决策**：
+  1. 应用包名、最低支持 Android 版本（建议 `minSdk = 26` 或 `29`，`targetSdk = 35`）。
+  2. 首期架构确认（是否直接采用单模块清晰分层，先快速跑出可安装自用的 Phase 0 + Phase 1 APK，还是先做更细的 UI/数据模型设计文档）。
+  3. Material Symbols 风格偏好（推荐 `Rounded`，更契合 MD3 现代观感，或 `Outlined`）。
+
+### 2026-12-19 — Session #2：真实历史备份数据结构调研（零正文读取）与导入/存储架构修正
+* **完成内容**：
+  1. 严格遵循隐私边界，仅通过 Python 脚本统计两份备份压缩包的 Schema、字段类型、记录数与长度分布，**未读取任何聊天正文内容**。
+  2. **Cherry Studio 备份 (`cherry-studio.202612191626.zip`, 20.1 MB → `data.json` 53.6 MB)** 结构摸底：
+     * 规模：2,004 个 Topic、14,900 条消息（单会话最高 **639 条**）、16,104 个 Block（单块最高 **18,334 字符**）、49 个 Assistant（System Prompt 最高 20,053 字符）。
+     * 关系：`indexedDB.topics[].messages[]` 通过 `blocks[]` 引用 `indexedDB.message_blocks[]`（类型含 `main_text`/`thinking`/`image`/`file`/`error`/`unknown`/`tool`/`citation`）；Topic 标题与 Assistant 配置藏在双层 JSON 编码的 `localStorage["persist:cherry-studio"]` 中。
+  3. **RikkaHub 备份 (`rikkahub_backup_20261219_162835.zip`, 63.6 MB → `rikka_hub.db` 150.2 MB + `settings.json` 90 KB)** 结构摸底：
+     * 规模：302 个会话、3,007 个 `message_node`、**13,442 条消息变体**（单会话最高 112 节点）。
+     * **关键发现 #1（多版本/重生成节点）**：3,007 个节点中有 **2,224 个节点存在 >1 个变体（最高 34 个变体）**。Only-Chat 数据模型必须从第一天就原生支持 `MessageNode + MessageVariant` 多版本结构，否则会丢失大量历史重生成分支。
+     * **关键发现 #2（原生推理元数据）**：`parts[].metadata` 中包含 Gemini 的 `thoughtSignature` 与 OpenRouter 的 `openrouter_reasoning_details`，以及 `isContextCheckpoint`、`cachedTokens`、`generationTimeMs`，Only-Chat 需原生保留透传字段以兼容多轮推理。
+  4. **冲突与导入架构设计**：
+     * 两份备份 UUID 重叠为 0，但仍需应对重复导入、跨端同内容冲突、孤立 Topic（Cherry Studio 中部分 Topic 无对应 Assistant 条目）及历史模型快照失效问题。
+     * 确立方案：`externalId + contentHash` 双指纹预扫描（Dry-Run）+ 冲突解决策略（跳过 / 增量合并 / 覆盖 / 保留副本）；历史消息保留不可变 `modelSnapshot`；大文件采用流式 JSON 解析（Cherry Studio）与临时只读 SQLite 游标分批导入（RikkaHub），避免移动端 OOM。
+     * 数据库从第一天启用 **FTS5 全文检索** 与 **会话列表轻量化索引**（不加载消息正文），支撑 2,300+ 会话 / 28,000+ 变体规模。
+     * **安全规范**：初始化 Git 时必须将 `*.zip`、`*backup*`、`cherry-studio*`、`rikkahub*` 列入 `.gitignore`，严防私人聊天记录误提交。
+* **下一步**：确认基础工程参数（包名、minSdk、图标风格）与推进节奏后，进入 Phase 0 工程骨架搭建与数据层落地。
+
+### 2026-12-19 — Session #3：Phase 0 + Phase 1 初版 MVP 落地与首次编译通过
+* **完成内容**：
+  1. **工程骨架与安全基线 (Phase 0)**：
+     * 初始化 Git 仓库并优先创建 `.gitignore`（严格忽略 `*.zip`、`*backup*`、`cherry-studio*`、`rikkahub*`、`*.db`、`*.sqlite`、`local.properties` 与构建产物）。
+     * 建立 `OnlyChat` (`dev.onlychat.app`) Android Kotlin + Jetpack Compose + Material Design 3 工程（AGP `8.7.3`、Kotlin `2.1.0`、KSP `2.1.0-1.0.29`、Compose BOM `2025.02.00`、Room `2.6.1`、OkHttp `4.12.0`、CommonMark `0.24.0`）。
+     * SDK 配置：`compileSdk = 35`、`minSdk = 29`、`targetSdk = 35`；100% FOSS 依赖（仅 `google()` 与 `mavenCentral()`，无 Google Play Services / Firebase / `material-icons-extended`），兼容未来 F-Droid 收录。
+     * 生成 27 个风格统一的 Material Symbols Rounded 24dp Vector Drawable 图标。
+  2. **数据层 (`dev.onlychat.app.data`)**：
+     * 实现 `ApiPolicy` 三大主力服务商（OpenRouter / NanoGPT / Google AI Studio）+ 通用 OpenAI 兼容策略模型、`PolicyMerger` 多层继承与 `extra_body` JSON 深度合并工具。
+     * Room 数据库原生支持 **`MessageNodeEntity` + `MessageVariantEntity`** 多版本重生成分支、`partsJson` 无损保留 `metadataJson`（兼容 Gemini `thoughtSignature` 与 OpenRouter `openrouter_reasoning_details`），并内置 **`MessageVariantFtsEntity` (`@Fts4`)** 全文检索。
+     * 首次启动自动预置 OpenRouter、NanoGPT、Google AI Studio 三个服务商模板及常用入门模型。
+  3. **网络与 API 策略引擎 (`dev.onlychat.app.api`)**：
+     * `RequestBuilder`：OpenRouter 动态后缀（`:floor`/`:nitro`/`:exacto`）+ `provider` 对象 + `reasoning` + `plugins` + `transforms`；NanoGPT 路由/思考/联网后缀 + `X-Provider` + 端点切换（`/v1`、`/v1legacy`、`/v1thinking`）；Google AI Studio 直连 Gemini 原生 `v1beta` REST（`thinkingLevel` / `thinkingBudget` 自动互斥、`safetySettings`、`googleSearch`/`urlContext`/`codeExecution`）。
+     * `LlmStreamingClient`：OkHttp SSE 流式解析、取消中断、使用统计与命中提供商解析、一键拉取远端 `/models` 列表。
+  4. **高性能 Markdown 与代码块渲染 (`dev.onlychat.app.ui.markdown`)**：
+     * 块级扁平化虚拟列表（按 `(variantId, blockIndex)` + `contentType` 展开到 `LazyColumn`）。
+     * 55ms 流式节流合批 + CommonMark GFM 表格/删除线解析 + 未闭合代码块流式跳过高亮 + 闭合后 `Dispatchers.Default` 异步词法高亮与 `LruCache` 缓存 + >30 行自动折叠与横向滚动。
+  5. **纯正 Material Design 3 UI (`dev.onlychat.app.ui`)**：
+     * 严格动态取色（API 31+）与清爽中性蓝兜底色板。
+     * 实现 `ChatScreen`（抽屉会话管理 + FTS 搜索 + 顶部模型与策略胶囊 + 输入栏活跃策略 Chips）、`PolicyBottomSheet`（直白中文说明 + 参数原文标注 + Raw `extra_body` JSON 逃生舱）、`WireInspectorSheet`（请求 URL/Header 脱敏/格式化 JSON 检视）与 `SettingsScreen`（服务商编辑与拉取模型）。
+  6. **验证结果**：
+     * 新增 `RequestBuilderTest`（3 项）与 `MarkdownParserTest`（3 项）单元测试，全部通过。
+     * 执行 `gradle testDebugUnitTest assembleDebug --no-daemon` 成功构建 `app/build/outputs/apk/debug/app-debug.apk`。
+* **已知限制与下一步 (Phase 2)**：
+  * 暂无 Gradle Wrapper JAR（本机沙盒内限制了 Gradle native 服务，后续可由用户或无沙盒环境补齐 `gradlew` 便于跨机与 CI）。
+  * `MarkdownParser.kt` 中 `OrderedList.startNumber` 有 2 处弃用警告（无功能影响，后续可改用 `markerStartNumber`）。
+  * 下一阶段重点：**流式导入 Cherry Studio (`.zip`/`.json`) 与 RikkaHub (`.zip`/`.db`) 历史备份**，实现 Dry-Run 冲突预扫描、多版本节点完整导入及 `modelSnapshot` 保真。
+
+### 2026-12-19 — Session #4：建立版本控制规范、固定 APK 发布目录与上下文压缩交接
+* **完成内容**：
+  1. 在工作区建立固定产物目录 `releases/`（已加入 `.gitignore`），导出首个版本化安装包 `releases/OnlyChat-v0.1.0-debug.apk`（`27 MB`）。
+  2. 在 `app/build.gradle.kts` 中新增 `exportDebugApk` 任务，后续构建可直接输出规范命名的 `releases/OnlyChat-v<versionName>-debug.apk`。
+  3. 核验 `git status` 确认两份私人备份 `.zip` 与 `local.properties` 均被严格忽略，完成初始 Git 提交并打上 `v0.1.0` 标签。
+  4. 在本文件顶部补充「上下文压缩快速交接卡片」，整理当前版本、验证过的构建命令、模块地图与不可违背红线，确保后续 `/compact` 后无缝续接 Phase 2。
+* **下一步**：等待用户真机试玩 `v0.1.0` 反馈，并在压缩后的新上下文中启动 **Phase 2（Cherry Studio + RikkaHub 大文件流式导入器与冲突预扫描合并）**。
