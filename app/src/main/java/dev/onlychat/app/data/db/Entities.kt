@@ -6,6 +6,41 @@ import androidx.room.ForeignKey
 import androidx.room.Fts4
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import dev.onlychat.app.data.model.DEFAULT_ASSISTANT_ID
+
+@Entity(tableName = "prompt_modules")
+data class PromptModuleEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val content: String,
+    val description: String = "",
+    val sortOrder: Int = 0,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "assistants",
+    indices = [
+        Index(value = ["sourceApp", "externalId"])
+    ]
+)
+data class AssistantEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val description: String = "",
+    val corePrompt: String = "",
+    val moduleIdsJson: String = "[]",
+    val defaultProviderId: String? = null,
+    val defaultModelId: String? = null,
+    val defaultPolicyJson: String = "{}",
+    val isDefault: Boolean = false,
+    val sourceApp: String? = null,
+    val externalId: String? = null,
+    val sortOrder: Int = 0,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
 
 @Entity(tableName = "providers")
 data class ProviderEntity(
@@ -45,12 +80,14 @@ data class ModelPresetEntity(
     tableName = "conversations",
     indices = [
         Index("updatedAt"),
+        Index("assistantId"),
         Index(value = ["sourceApp", "externalId"])
     ]
 )
 data class ConversationEntity(
     @PrimaryKey val id: String,
     val title: String,
+    val assistantId: String = DEFAULT_ASSISTANT_ID,
     val systemPrompt: String = "",
     val activeProviderId: String? = null,
     val activeModelId: String? = null,
@@ -126,6 +163,7 @@ data class ConversationSummary(
     val preview: String,
     val isPinned: Boolean,
     val updatedAt: Long,
+    val assistantId: String,
     val activeProviderId: String?,
     val activeModelId: String?
 )
