@@ -1,156 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Soft ambient shadow beneath main emblem -->
+    <!-- Back abstract reply plane (soft indigo, slightly offset up-right) -->
     <path
-        android:fillColor="#38040614"
-        android:pathData="M56,33 C70.5,33 82,42.5 82,54.5 C82,66.5 70.5,76 56,76 L46,76 L35.5,82.5 C34.1,83.4 32.4,82.1 32.8,80.5 L35.2,71 C31.4,66.9 29,61 29,54.5 C29,42.5 41.5,33 56,33 Z" />
+        android:fillColor="#FF6B70F2"
+        android:pathData="M49,33 H65 A10,10 0 0 1 75,43 V49 A10,10 0 0 1 65,59 H49 A10,10 0 0 1 39,49 V43 A10,10 0 0 1 49,33 Z" />
 
-    <!-- Secondary layered translucent chat card (depth / multi-branch conversations) -->
+    <!-- Front abstract message plane (crisp warm white, sharp bottom-left corner) -->
     <path
-        android:pathData="M43,27 L69,27 C75.6,27 81,32.4 81,39 L81,53 C81,59.6 75.6,65 69,65 L65,65 L65,62 L69,62 C73.9,62 78,57.9 78,53 L78,39 C78,34.1 73.9,30 69,30 L43,30 C39.5,30 36.4,32 34.9,35 L32,33.5 C34.1,29.6 38.2,27 43,27 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:type="linear"
-                android:startX="32"
-                android:startY="27"
-                android:endX="81"
-                android:endY="65">
-                <item android:offset="0" android:color="#AA818CF8" />
-                <item android:offset="1" android:color="#AA22D3EE" />
-            </gradient>
-        </aapt:attr>
-    </path>
+        android:fillColor="#FFF5F6FB"
+        android:pathData="M45,45 H61 A12,12 0 0 1 73,57 V61 A12,12 0 0 1 61,73 H37 A4,4 0 0 1 33,69 V57 A12,12 0 0 1 45,45 Z" />
 
-    <!-- Primary crisp speech bubble with cool pearl-indigo gradient -->
+    <!-- Subtle overlap bridge accent for pure geometric depth -->
     <path
-        android:pathData="M52,32 C65.8,32 77,41 77,52.2 C77,63.4 65.8,72.4 52,72.4 L43.4,72.4 L33.6,78.4 C32.3,79.2 30.7,78 31.1,76.5 L33.3,68.2 C29.4,64.2 27,58.5 27,52.2 C27,41 38.2,32 52,32 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:type="linear"
-                android:startX="28"
-                android:startY="32"
-                android:endX="76"
-                android:endY="78">
-                <item android:offset="0" android:color="#FFFFFFFF" />
-                <item android:offset="0.58" android:color="#EEF2FF" />
-                <item android:offset="1" android:color="#D6E4FF" />
-            </gradient>
-        </aapt:attr>
-    </path>
+        android:fillColor="#FF6B70F2"
+        android:fillAlpha="0.22"
+        android:pathData="M45,45 H61 A12,12 0 0 1 73,57 V59 H49 A10,10 0 0 1 39,49 V46.6 A12,12 0 0 1 45,45 Z" />
 
-    <!-- Inner subtle bevel rim along top arc of the bubble -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#CCFFFFFF"
-        android:strokeWidth="0.9"
-        android:strokeLineCap="round"
-        android:pathData="M33.5,43 C37.5,37.2 44.3,33.6 52,33.6 C59.8,33.6 66.7,37.3 70.6,43.2" />
-
-    <!-- API-routing inner core hexagon plate (subtle tinted inset) -->
-    <path
-        android:fillColor="#1A4F46E5"
-        android:pathData="M52,39 L63.5,45.6 L63.5,58.8 L52,65.4 L40.5,58.8 L40.5,45.6 Z" />
-
-    <!-- Precision routing circuit connectors from center core to 3 provider nodes -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeWidth="2.1"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M52,52.2 L52,43 M52,52.2 L43.4,57.2 M52,52.2 L60.6,57.2">
-        <aapt:attr name="android:strokeColor">
-            <gradient
-                android:type="linear"
-                android:startX="43"
-                android:startY="43"
-                android:endX="61"
-                android:endY="58">
-                <item android:offset="0" android:color="#4F46E5" />
-                <item android:offset="1" android:color="#0891B2" />
-            </gradient>
-        </aapt:attr>
-    </path>
-
-    <!-- Subtle outer hexagon frame linking the 3 routing nodes -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#4A6366F1"
-        android:strokeWidth="1.05"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M52,43 L60.6,47.9 L60.6,57.2 L52,61.6 L43.4,57.2 L43.4,47.9 Z" />
-
-    <!-- Top routing node (Google AI Studio / indigo) -->
-    <path
-        android:fillColor="#4F46E5"
-        android:pathData="M52,40.4 A2.6,2.6 0 1,1 51.99,40.4 Z" />
-    <path
-        android:fillColor="#C7D2FE"
-        android:pathData="M52,42 A1.0,1.0 0 1,1 51.99,42 Z" />
-
-    <!-- Bottom-left routing node (OpenRouter / violet) -->
-    <path
-        android:fillColor="#7C3AED"
-        android:pathData="M43.4,54.6 A2.6,2.6 0 1,1 43.39,54.6 Z" />
-    <path
-        android:fillColor="#DDD6FE"
-        android:pathData="M43.4,56.2 A1.0,1.0 0 1,1 43.39,56.2 Z" />
-
-    <!-- Bottom-right routing node (NanoGPT / cyan) -->
-    <path
-        android:fillColor="#0891B2"
-        android:pathData="M60.6,54.6 A2.6,2.6 0 1,1 60.59,54.6 Z" />
-    <path
-        android:fillColor="#CFFAFE"
-        android:pathData="M60.6,56.2 A1.0,1.0 0 1,1 60.59,56.2 Z" />
-
-    <!-- Central four-point precision diamond core -->
-    <path
-        android:pathData="M52,46.4 L53.9,50.3 L57.8,52.2 L53.9,54.1 L52,58 L50.1,54.1 L46.2,52.2 L50.1,50.3 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:type="linear"
-                android:startX="46"
-                android:startY="46"
-                android:endX="58"
-                android:endY="58">
-                <item android:offset="0" android:color="#4338CA" />
-                <item android:offset="0.5" android:color="#6366F1" />
-                <item android:offset="1" android:color="#06B6D4" />
-            </gradient>
-        </aapt:attr>
-    </path>
-    <!-- Crisp inner highlight dot in diamond core -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M52,50.9 A1.3,1.3 0 1,1 51.99,50.9 Z" />
-
-    <!-- Top-right crisp spark accent floating outside bubble -->
-    <path
-        android:pathData="M78,29 L79.1,32.2 L82.3,33.3 L79.1,34.4 L78,37.6 L76.9,34.4 L73.7,33.3 L76.9,32.2 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:type="linear"
-                android:startX="74"
-                android:startY="29"
-                android:endX="82"
-                android:endY="37">
-                <item android:offset="0" android:color="#FDE68A" />
-                <item android:offset="1" android:color="#67E8F9" />
-            </gradient>
-        </aapt:attr>
-    </path>
-    <!-- Tiny satellite dot accents for balance -->
-    <path
-        android:fillColor="#CC67E8F9"
-        android:pathData="M29,34.5 A1.6,1.6 0 1,1 28.99,34.5 Z" />
-    <path
-        android:fillColor="#AA818CF8"
-        android:pathData="M72.5,73.5 A1.8,1.8 0 1,1 72.49,73.5 Z" />
 </vector>

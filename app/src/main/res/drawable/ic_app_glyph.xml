@@ -2,10 +2,18 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <!-- Back abstract capsule (muted) -->
     <path
-        android:fillColor="@android:color/black"
-        android:fillType="evenOdd"
-        android:pathData="M54,26 A26,26 0 1,1 35.61,70.39 L26,80 L28.95,61.07 A26,26 0 0,1 54,26 Z M46,52 a8,8 0 1,0 16,0 a8,8 0 1,0 -16,0 Z" />
+        android:fillColor="#FFFFFFFF"
+        android:fillAlpha="0.42"
+        android:pathData="M10.5,4 H17.5 A4,4 0 0 1 21.5,8 V10 A4,4 0 0 1 17.5,14 H10.5 A4,4 0 0 1 6.5,10 V8 A4,4 0 0 1 10.5,4 Z" />
+
+    <!-- Front abstract chat form -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M8.5,8.5 H15.5 A5,5 0 0 1 20.5,13.5 V15 A5,5 0 0 1 15.5,20 H4.5 A2,2 0 0 1 2.5,18 V13.5 A5,5 0 0 1 8.5,8.5 Z" />
+
 </vector>

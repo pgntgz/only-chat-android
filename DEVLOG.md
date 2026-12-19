@@ -6,10 +6,10 @@
 
 ## 0. 上下文压缩快速交接卡片 (Handoff Checkpoint)
 
-* **当前版本**：`v0.8.0` (`versionCode = 8`)，Git Tag `v0.8.0`
+* **当前版本**：`v0.9.0` (`versionCode = 9`)，Git Tag `v0.9.0`
 * **稳定 APK 输出目录**：`releases/`（已列入 `.gitignore`）
-  * **Release（推荐日常使用）**：`releases/OnlyChat-v0.8.0-release.apk`（`3.9 MB`，启用 R8 混淆压缩与 Baseline Profile，包名 `dev.onlychat.app`，debug key 签名便于自用）
-  * **Debug**：`releases/OnlyChat-v0.8.0-debug.apk`（`34 MB`，包名 `dev.onlychat.app.debug`，可与 Release 并存但数据互相独立）
+  * **Release（推荐日常使用）**：`releases/OnlyChat-v0.9.0-release.apk`（`4.0 MB`，启用 R8 混淆压缩与 Baseline Profile，包名 `dev.onlychat.app`，debug key 签名便于自用）
+  * **Debug**：`releases/OnlyChat-v0.9.0-debug.apk`（`33 MB`，包名 `dev.onlychat.app.debug`，可与 Release 并存但数据互相独立）
 * **后续版本发布规范**：每次可测里程碑递增 `app/build.gradle.kts` 中的 `versionCode` / `versionName`，执行 `exportDebugApk` 与 `exportReleaseApk` 导出到 `releases/`，更新本 `DEVLOG.md` 并提交 Git Commit + Tag。
 * **工具链**：AGP `8.10.1`、`compileSdk = 36`（已安装 `platforms;android-36`）、`minSdk = 29`、`targetSdk = 35`、Compose BOM `2025.10.00`、`material3 = 1.4.0`、`profileinstaller = 1.4.1`。
 * **本机已验证构建命令**（Gradle 需要本机 native 库/Maven 访问，需 `BypassSandbox: true`）：
@@ -341,3 +341,26 @@
   * 通过 ADB 覆盖安装 `releases/OnlyChat-v0.8.0-debug.apk` 到 `00152151L001330`（`dev.onlychat.app.debug`），未触碰正式包 `dev.onlychat.app`。
   * 真机截图复核确认：一体化输入框、现代 `快捷工具` 底部面板、抽屉搜索栏 IME 展开无截断、全屏时间轴清晰区分用户/AI 回复、设置页多套配色预设色卡与字体入口均表现清爽协调。
 * **下一步**：等待用户对 `v0.8.0` 配色预设、思源等宽黑体下载/导入体验、全屏时间轴与长对话跳转流畅度的反馈；后续按需推进 OCB v1 原生备份导出/导入、`ZhiPu` 重复服务商去重提示及 `LocalClipboard` 弃用告警清理。
+
+### 2026-12-19 — Session #12：v0.9.0 KISS 极简抽象图标、独立首页与搜索页、系统返回键/软键盘全链路修复与辅助快速模型自动标题
+* **完成内容**：
+  1. **KISS 极简抽象几何图标重绘 (`ic_launcher_background.xml`, `ic_launcher_foreground.xml`, `ic_launcher_monochrome.xml`, `ic_app_glyph.xml`)**：
+     * 摒弃此前过于复杂的同心仪表盘/六边形节点设计，回归克制、耐看、现代的双层错位圆角平面抽象几何造型（象征对话与分支），同步统一桌面图标、主题单色图标与应用内品牌标记。
+  2. **修复系统返回键误退应用与软键盘滞留 (`ChatScreen.kt`, `OnlyChatApp.kt`)**：
+     * 根因：`ChatScreen` 之前未注册任何 `BackHandler`，导致抽屉或时间轴展开时按系统返回键会直接退出整个应用；且打开抽屉/时间轴时未收起软键盘。
+     * 修复：注册 `BackHandler` 优先级链（`showTimelinePanel` → 关闭时间轴；`drawerState.isOpen` → 关闭抽屉；其余返回 → 回到 `home` 首页）；在左抽屉打开、时间轴打开及页面跳转时自动调用 `focusManager.clearFocus()` + `keyboardController?.hide()` 收起输入法。
+  3. **新增独立全屏首页 (`HomeScreen.kt`)**：
+     * 作为新的 `startDestination = "home"`，告别冷启动直接面对空白输入框。
+     * 展示极简抽象 Logo、时段问候语与简洁标语、「开始新对话 / 搜索」主操作区、「继续上次」近期对话卡片，以及「服务商与模型 / 角色与提示词 / 外观与字体 / 辅助快速模型」推荐快捷卡片。
+  4. **新增独立全屏对话搜索页 (`SearchScreen.kt` + `ConversationDrawer.kt`)**：
+     * 从狭窄的侧边抽屉中移除内联 `TextField`，替换为清爽的「搜索对话…」入口胶囊，跳转至全屏 `SearchScreen`。
+     * 支持自动聚焦、跨标题与正文 FTS 搜索、`全部角色 / 当前角色` 范围筛选、结果计数、角色标记与一键直达对话（并同步收起键盘）。
+     * 抽屉底部改为并排的「首页 / 设置」快捷入口。
+  5. **辅助快速模型与自动生成对话标题 (`UiPrefs.kt`, `ChatViewModel.kt`, `SettingsScreen.kt`)**：
+     * 在「设置 → 对话与交互」新增「自动生成对话标题」开关与「辅助快速模型」可搜索选择器（默认跟随当前模型，可指定如 Flash / Mini 等低成本快速模型）。
+     * 新对话首轮回复完成后，后台静默使用辅助模型生成简短中文标题并自动更新会话。
+* **验证结果**：
+  * 执行 `testDebugUnitTest assembleDebug assembleRelease exportDebugApk exportReleaseApk --no-daemon` 全部通过（`BUILD SUCCESSFUL in 1m 35s`）。
+  * 通过 ADB 覆盖安装 `releases/OnlyChat-v0.9.0-debug.apk` 到 `00152151L001330`（`dev.onlychat.app.debug`），未触碰正式包 `dev.onlychat.app`。
+  * 真机截图复核确认：`HomeScreen`（极简新 Logo + 问候 + 继续上次 + 快捷入口）、`SearchScreen`（1841 条全库搜索与筛选）、`ConversationDrawer`（搜索胶囊 + `首页/设置` 并排）、以及**抽屉展开时按系统返回键正确收起抽屉并停留在 `ChatScreen`** 全部正常。
+* **下一步**：请用户体验 `v0.9.0` 的首页、独立搜索页、极简新图标、全链路返回键手感与自动生成标题效果。

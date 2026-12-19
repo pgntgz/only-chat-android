@@ -115,6 +115,8 @@ fun ConversationDrawerContent(
     onMoveConversation: (String, String) -> Unit,
     onRequestDelete: (ConversationSummary) -> Unit,
     onOpenAssistants: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onOpenHome: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val haptics = rememberHaptics()
@@ -229,38 +231,38 @@ fun ConversationDrawerContent(
                         .height(48.dp)
                 )
 
-                TextField(
-                    value = searchQuery,
-                    onValueChange = onSearchQueryChange,
-                    placeholder = { Text("搜索当前角色对话…") },
-                    leadingIcon = {
+                // Clean clickable trigger to dedicated full-page SearchScreen
+                Surface(
+                    onClick = {
+                        haptics.tick()
+                        onOpenSearch()
+                    },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_search),
                             contentDescription = null,
-                            modifier = Modifier.size(22.dp)
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
                         )
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { onSearchQueryChange("") }) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_close),
-                                    contentDescription = "清除",
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = CircleShape,
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                        Text(
+                            text = "搜索对话…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
 
             HorizontalDivider(
@@ -365,22 +367,43 @@ fun ConversationDrawerContent(
                     }
                 }
 
-                NavigationDrawerItem(
-                    selected = false,
-                    onClick = {
-                        haptics.tick()
-                        onOpenSettings()
-                    },
-                    icon = {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_settings),
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    },
-                    label = { Text("设置") },
-                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    NavigationDrawerItem(
+                        selected = false,
+                        onClick = {
+                            haptics.tick()
+                            onOpenHome()
+                        },
+                        icon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_app_glyph),
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        label = { Text("首页") },
+                        modifier = Modifier.weight(1f)
+                    )
+                    NavigationDrawerItem(
+                        selected = false,
+                        onClick = {
+                            haptics.tick()
+                            onOpenSettings()
+                        },
+                        icon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_settings),
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        label = { Text("设置") },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 }
             }
         }

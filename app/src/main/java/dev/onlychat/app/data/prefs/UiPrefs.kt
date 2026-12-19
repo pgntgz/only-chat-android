@@ -129,6 +129,13 @@ class UiPrefs(context: Context) {
     )
     val compactPrompt: StateFlow<String> = _compactPrompt.asStateFlow()
 
+    /** Optional dedicated cheap/fast model preset ID for auto-title generation and lightweight tasks. Empty = use active model. */
+    private val _auxModelId = MutableStateFlow(prefs.getString(KEY_AUX_MODEL_ID, "").orEmpty())
+    val auxModelId: StateFlow<String> = _auxModelId.asStateFlow()
+
+    private val _autoTitleEnabled = MutableStateFlow(prefs.getBoolean(KEY_AUTO_TITLE_ENABLED, true))
+    val autoTitleEnabled: StateFlow<Boolean> = _autoTitleEnabled.asStateFlow()
+
     fun setThemeMode(mode: ThemeMode) {
         _themeMode.value = mode
         prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
@@ -222,6 +229,16 @@ class UiPrefs(context: Context) {
         prefs.edit().putString(KEY_COMPACT_PROMPT, value).apply()
     }
 
+    fun setAuxModelId(modelPresetId: String) {
+        _auxModelId.value = modelPresetId
+        prefs.edit().putString(KEY_AUX_MODEL_ID, modelPresetId).apply()
+    }
+
+    fun setAutoTitleEnabled(enabled: Boolean) {
+        _autoTitleEnabled.value = enabled
+        prefs.edit().putBoolean(KEY_AUTO_TITLE_ENABLED, enabled).apply()
+    }
+
     private companion object {
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_DYNAMIC_COLOR = "dynamic_color"
@@ -237,5 +254,7 @@ class UiPrefs(context: Context) {
         const val KEY_SHOW_DETAILED_METRICS = "show_detailed_metrics"
         const val KEY_CONTEXT_TURN_LIMIT = "context_turn_limit"
         const val KEY_COMPACT_PROMPT = "compact_prompt"
+        const val KEY_AUX_MODEL_ID = "aux_model_id"
+        const val KEY_AUTO_TITLE_ENABLED = "auto_title_enabled"
     }
 }
