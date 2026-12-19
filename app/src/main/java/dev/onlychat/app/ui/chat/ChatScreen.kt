@@ -1,56 +1,52 @@
 package dev.onlychat.app.ui.chat
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.NavigationDrawerItem
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,16 +55,22 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.onlychat.app.R
+import dev.onlychat.app.data.db.ConversationSummary
+import dev.onlychat.app.data.db.ModelPresetEntity
+import dev.onlychat.app.data.db.ProviderEntity
+import dev.onlychat.app.data.model.ApiPolicy
 import dev.onlychat.app.data.model.ProviderType
+import dev.onlychat.app.ui.common.rememberHaptics
 import dev.onlychat.app.ui.inspector.WireInspectorSheet
 import dev.onlychat.app.ui.markdown.MarkdownBlockView
 import dev.onlychat.app.ui.policy.PolicyBottomSheet
+import dev.onlychat.app.ui.theme.Motion
+import dev.onlychat.app.ui.theme.pressScale
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -84,8 +86,8 @@ fun ChatScreen(
     onStopStreaming: () -> Unit,
     onRegenerateNode: (String) -> Unit,
     onSwitchVariant: (String, Int) -> Unit,
-    onSelectModel: (dev.onlychat.app.data.db.ProviderEntity, dev.onlychat.app.data.db.ModelPresetEntity) -> Unit,
-    onSavePolicy: (dev.onlychat.app.data.model.ApiPolicy) -> Unit,
+    onSelectModel: (ProviderEntity, ModelPresetEntity) -> Unit,
+    onSavePolicy: (ApiPolicy) -> Unit,
     onSaveSystemPrompt: (String) -> Unit,
     onInspectWire: (String?) -> Unit,
     onCloseWireInspector: () -> Unit,
@@ -96,9 +98,28 @@ fun ChatScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val haptics = rememberHaptics()
 
     var inputText by rememberSaveable { mutableStateOf("") }
     var showPolicySheet by remember { mutableStateOf(false) }
+    var showModelPicker by remember { mutableStateOf(false) }
+    var showSystemPromptDialog by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var pendingDeleteIds by remember { mutableStateOf(setOf<String>()) }
+
+    // Track streaming completion/error transitions for haptics
+    var wasStreaming by remember { mutableStateOf(false) }
+    var hadErrorCount by remember { mutableStateOf(0) }
+    val errorCount = remember(state.items) { state.items.count { it is ChatListItem.ErrorBlock } }
+
+    LaunchedEffect(state.isStreaming) {
+        if (wasStreaming && !state.isStreaming) {
+            if (errorCount > hadErrorCount) haptics.reject() else haptics.tick()
+        }
+        wasStreaming = state.isStreaming
+        hadErrorCount = errorCount
+    }
 
     LaunchedEffect(state.statusBanner) {
         state.statusBanner?.let {
@@ -107,180 +128,126 @@ fun ChatScreen(
         }
     }
 
-    // Smoothly scroll to bottom when new items arrive during streaming
+    // Smart auto-follow only when user is near the bottom
+    val isNearBottom by remember {
+        derivedStateOf {
+            val total = listState.layoutInfo.totalItemsCount
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total == 0 || lastVisible >= total - 2
+        }
+    }
     LaunchedEffect(state.items.size, state.isStreaming) {
-        if (state.isStreaming && state.items.isNotEmpty()) {
-            listState.animateScrollToItem(state.items.lastIndex)
+        if (state.isStreaming && isNearBottom && state.items.isNotEmpty()) {
+            listState.scrollToItem(state.items.lastIndex)
         }
     }
 
-    val providerType = state.activeProvider?.let {
-        runCatching { ProviderType.valueOf(it.type) }.getOrNull()
-    } ?: ProviderType.OPENAI_COMPAT
-
+    val providerType = remember(state.activeProvider?.type) {
+        state.activeProvider?.let {
+            runCatching { ProviderType.valueOf(it.type) }.getOrNull()
+        } ?: ProviderType.OPENAI_COMPAT
+    }
     val policyChips = remember(state.effectivePolicy, providerType) {
         state.effectivePolicy.summaryChips(providerType)
     }
 
+    val visibleSummaries = remember(state.summaries, pendingDeleteIds) {
+        if (pendingDeleteIds.isEmpty()) state.summaries
+        else state.summaries.filterNot { it.id in pendingDeleteIds }
+    }
+    val visibleSearchResults = remember(state.searchResults, pendingDeleteIds) {
+        if (pendingDeleteIds.isEmpty()) state.searchResults
+        else state.searchResults.filterNot { it.id in pendingDeleteIds }
+    }
+
+    val latestWireTraceJson = remember(state.items) {
+        state.items.filterIsInstance<ChatListItem.AssistantFooter>()
+            .lastOrNull { !it.wireTraceJson.isNullOrBlank() }
+            ?.wireTraceJson
+    }
+
+    val handleRequestDelete: (ConversationSummary) -> Unit = { summary ->
+        pendingDeleteIds = pendingDeleteIds + summary.id
+        scope.launch {
+            val result = snackbarHostState.showSnackbar(
+                message = "已删除「${summary.title}」",
+                actionLabel = "撤销",
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                haptics.tick()
+                pendingDeleteIds = pendingDeleteIds - summary.id
+            } else {
+                onDeleteConversation(summary.id)
+                pendingDeleteIds = pendingDeleteIds - summary.id
+            }
+        }
+    }
+
+    val modelPillInteraction = remember { MutableInteractionSource() }
+
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
-            ModalDrawerSheet(modifier = Modifier.width(300.dp)) {
-                Column(modifier = Modifier.fillMaxHeight()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "OnlyChat",
-                            style = MaterialTheme.typography.titleLarge,
-                            modifier = Modifier.weight(1f)
-                        )
-                        FilledIconButton(
-                            onClick = {
-                                onNewConversation()
-                                scope.launch { drawerState.close() }
-                            },
-                            modifier = Modifier.size(38.dp)
-                        ) {
-                            Icon(painterResource(R.drawable.ic_add), contentDescription = "新对话", modifier = Modifier.size(20.dp))
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = state.searchQuery,
-                        onValueChange = onSearchQueryChange,
-                        placeholder = { Text("搜索会话或全文...") },
-                        leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null, modifier = Modifier.size(20.dp)) },
-                        trailingIcon = {
-                            if (state.searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { onSearchQueryChange("") }) {
-                                    Icon(painterResource(R.drawable.ic_close), contentDescription = "清除", modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(24.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
-                    )
-
-                    Spacer(Modifier.height(10.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    val listToShow = if (state.searchQuery.isBlank()) state.summaries else state.searchResults
-                    LazyColumn(
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        if (listToShow.isEmpty()) {
-                            item {
-                                Text(
-                                    text = if (state.searchQuery.isBlank()) "暂无会话" else "没有匹配的记录",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(16.dp)
-                                )
-                            }
-                        }
-                        items(listToShow, key = { it.id }) { summary ->
-                            NavigationDrawerItem(
-                                selected = state.activeConversation?.id == summary.id,
-                                onClick = {
-                                    onSelectConversation(summary.id)
-                                    scope.launch { drawerState.close() }
-                                },
-                                label = {
-                                    Column {
-                                        Text(
-                                            text = summary.title,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            style = MaterialTheme.typography.bodyMedium
-                                        )
-                                        if (summary.preview.isNotBlank()) {
-                                            Text(
-                                                text = summary.preview,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                },
-                                icon = if (summary.isPinned) {
-                                    { Icon(painterResource(R.drawable.ic_push_pin), contentDescription = null, modifier = Modifier.size(16.dp)) }
-                                } else null,
-                                badge = {
-                                    Row {
-                                        IconButton(
-                                            onClick = { onTogglePin(summary.id, summary.isPinned) },
-                                            modifier = Modifier.size(30.dp)
-                                        ) {
-                                            Icon(
-                                                painterResource(R.drawable.ic_push_pin),
-                                                contentDescription = "置顶",
-                                                tint = if (summary.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { onDeleteConversation(summary.id) },
-                                            modifier = Modifier.size(30.dp)
-                                        ) {
-                                            Icon(
-                                                painterResource(R.drawable.ic_delete),
-                                                contentDescription = "删除",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    NavigationDrawerItem(
-                        selected = false,
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            onOpenSettings()
-                        },
-                        icon = { Icon(painterResource(R.drawable.ic_settings), contentDescription = null) },
-                        label = { Text("服务商与设置") },
-                        modifier = Modifier.padding(8.dp)
-                    )
+            ConversationDrawerContent(
+                summaries = visibleSummaries,
+                searchQuery = state.searchQuery,
+                searchResults = visibleSearchResults,
+                activeConversationId = state.activeConversation?.id,
+                onSearchQueryChange = onSearchQueryChange,
+                onNewConversation = {
+                    onNewConversation()
+                    scope.launch { drawerState.close() }
+                },
+                onSelectConversation = { id ->
+                    onSelectConversation(id)
+                    scope.launch { drawerState.close() }
+                },
+                onTogglePin = onTogglePin,
+                onRequestDelete = handleRequestDelete,
+                onOpenSettings = {
+                    scope.launch { drawerState.close() }
+                    onOpenSettings()
                 }
-            }
+            )
         }
     ) {
         Scaffold(
+            modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 TopAppBar(
+                    scrollBehavior = scrollBehavior,
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
                     ),
                     navigationIcon = {
                         IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                            Icon(painterResource(R.drawable.ic_menu), contentDescription = "打开菜单")
+                            Icon(
+                                painter = painterResource(R.drawable.ic_menu),
+                                contentDescription = "打开菜单",
+                                modifier = Modifier.size(24.dp)
+                            )
                         }
                     },
                     title = {
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = CircleShape,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.clickable { showPolicySheet = true }
+                            modifier = Modifier
+                                .pressScale(modelPillInteraction)
+                                .clickable(
+                                    interactionSource = modelPillInteraction,
+                                    indication = null,
+                                    onClick = {
+                                        haptics.tick()
+                                        showModelPicker = true
+                                    }
+                                )
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column {
@@ -299,145 +266,244 @@ fun ChatScreen(
                                 }
                                 Spacer(Modifier.width(4.dp))
                                 Icon(
-                                    painterResource(R.drawable.ic_expand_more),
+                                    painter = painterResource(R.drawable.ic_expand_more),
                                     contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
                     },
                     actions = {
-                        IconButton(onClick = { showPolicySheet = true }) {
-                            Icon(painterResource(R.drawable.ic_tune), contentDescription = "API 策略")
+                        IconButton(
+                            onClick = {
+                                haptics.tick()
+                                showPolicySheet = true
+                            }
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    if (policyChips.isNotEmpty()) {
+                                        Badge()
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_tune),
+                                    contentDescription = "请求策略",
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
                         }
-                        IconButton(onClick = onNewConversation) {
-                            Icon(painterResource(R.drawable.ic_add), contentDescription = "新对话")
+                        Box {
+                            IconButton(onClick = { showOverflowMenu = true }) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_more_vert),
+                                    contentDescription = "更多选项",
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showOverflowMenu,
+                                onDismissRequest = { showOverflowMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_edit),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    },
+                                    text = { Text("系统提示词") },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        haptics.tick()
+                                        showSystemPromptDialog = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_info),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    },
+                                    enabled = latestWireTraceJson != null,
+                                    text = { Text("查看最近请求") },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        haptics.tick()
+                                        onInspectWire(latestWireTraceJson)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_edit_square),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    },
+                                    text = { Text("新对话") },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        haptics.confirm()
+                                        onNewConversation()
+                                    }
+                                )
+                            }
                         }
                     }
                 )
             },
             bottomBar = {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    tonalElevation = 2.dp
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .imePadding()
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                ChatComposer(
+                    inputText = inputText,
+                    onInputChange = { inputText = it },
+                    isStreaming = state.isStreaming,
+                    policyChips = policyChips,
+                    onOpenPolicy = { showPolicySheet = true },
+                    onSend = {
+                        val toSend = inputText
+                        inputText = ""
+                        onSendMessage(toSend)
+                        scope.launch {
+                            if (state.items.isNotEmpty()) {
+                                listState.animateScrollToItem(state.items.lastIndex)
+                            }
+                        }
+                    },
+                    onStop = onStopStreaming
+                )
+            }
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (state.items.isEmpty()) {
+                    EmptyChatState(
+                        modifier = Modifier.fillMaxSize(),
+                        modelName = state.activeModel?.displayName ?: "选择模型",
+                        providerName = state.activeProvider?.name ?: "未配置服务商",
+                        policyChips = policyChips,
+                        hasApiKey = state.activeProvider?.apiKey?.isNotBlank() == true,
+                        onOpenModelPicker = { showModelPicker = true },
+                        onOpenSettings = onOpenSettings,
+                        onOpenPolicy = { showPolicySheet = true }
+                    )
+                } else {
+                    val activeSystemPrompt = state.activeConversation?.systemPrompt.orEmpty()
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        // Active policy chips row (quick API-policy visibility)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            AssistChip(
-                                onClick = { showPolicySheet = true },
-                                leadingIcon = {
-                                    Icon(
-                                        painterResource(R.drawable.ic_tune),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                label = { Text("策略", style = MaterialTheme.typography.labelSmall) }
-                            )
-                            policyChips.forEach { chipText ->
+                        if (activeSystemPrompt.isNotBlank()) {
+                            item(key = "sys_prompt_chip", contentType = "sys_prompt") {
+                                val firstLine = activeSystemPrompt.lineSequence().firstOrNull().orEmpty()
                                 AssistChip(
-                                    onClick = { showPolicySheet = true },
-                                    label = { Text(chipText, style = MaterialTheme.typography.labelSmall) }
+                                    onClick = {
+                                        haptics.tick()
+                                        showSystemPromptDialog = true
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_edit),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = firstLine,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = Motion.effectsDefault(),
+                                        placementSpec = Motion.spatialDefault(),
+                                        fadeOutSpec = Motion.effectsFast()
+                                    )
                                 )
                             }
                         }
 
-                        Spacer(Modifier.height(4.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.Bottom,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = inputText,
-                                onValueChange = { inputText = it },
-                                placeholder = { Text("输入消息…") },
-                                maxLines = 6,
-                                shape = RoundedCornerShape(24.dp),
-                                modifier = Modifier.weight(1f)
+                        items(
+                            items = state.items,
+                            key = { it.stableKey },
+                            contentType = { it.contentType }
+                        ) { item ->
+                            val itemMod = Modifier.animateItem(
+                                fadeInSpec = Motion.effectsDefault(),
+                                placementSpec = Motion.spatialDefault(),
+                                fadeOutSpec = Motion.effectsFast()
                             )
-                            if (state.isStreaming) {
-                                FilledIconButton(
-                                    onClick = onStopStreaming,
-                                    shape = CircleShape,
-                                    colors = IconButtonDefaults.filledIconButtonColors(
-                                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                                        contentColor = MaterialTheme.colorScheme.onErrorContainer
-                                    ),
-                                    modifier = Modifier.size(48.dp)
-                                ) {
-                                    Icon(painterResource(R.drawable.ic_stop), contentDescription = "停止生成")
-                                }
-                            } else {
-                                FilledIconButton(
-                                    onClick = {
-                                        if (inputText.isNotBlank()) {
-                                            val toSend = inputText
-                                            inputText = ""
-                                            onSendMessage(toSend)
-                                        }
-                                    },
-                                    enabled = inputText.isNotBlank(),
-                                    shape = CircleShape,
-                                    modifier = Modifier.size(48.dp)
-                                ) {
-                                    Icon(painterResource(R.drawable.ic_send), contentDescription = "发送")
-                                }
+                            when (item) {
+                                is ChatListItem.UserBubble -> UserBubbleView(item.text, modifier = itemMod)
+                                is ChatListItem.AssistantHeader -> AssistantHeaderView(
+                                    modelLabel = item.modelLabel,
+                                    isStreaming = item.isStreaming,
+                                    modifier = itemMod
+                                )
+                                is ChatListItem.ThinkingBlock -> ThinkingCardView(
+                                    text = item.text,
+                                    isStreaming = item.isStreaming,
+                                    modifier = itemMod
+                                )
+                                is ChatListItem.MarkdownBlockItem -> MarkdownBlockView(
+                                    block = item.block,
+                                    modifier = itemMod
+                                )
+                                is ChatListItem.ErrorBlock -> ErrorBannerView(
+                                    message = item.message,
+                                    isAnyStreaming = state.isStreaming,
+                                    onRetry = { onRegenerateNode(item.nodeId) },
+                                    modifier = itemMod
+                                )
+                                is ChatListItem.AssistantFooter -> AssistantFooterView(
+                                    item = item,
+                                    isAnyStreaming = state.isStreaming,
+                                    onRegenerate = { onRegenerateNode(item.nodeId) },
+                                    onSwitchVariant = { idx -> onSwitchVariant(item.nodeId, idx) },
+                                    onInspectWire = { onInspectWire(item.wireTraceJson) },
+                                    modifier = itemMod
+                                )
                             }
                         }
                     }
-                }
-            }
-        ) { innerPadding ->
-            if (state.items.isEmpty()) {
-                EmptyChatState(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                    hasApiKey = state.activeProvider?.apiKey?.isNotBlank() == true,
-                    onOpenSettings = onOpenSettings,
-                    onOpenPolicy = { showPolicySheet = true }
-                )
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(
-                        items = state.items,
-                        key = { it.stableKey },
-                        contentType = { it.contentType }
-                    ) { item ->
-                        when (item) {
-                            is ChatListItem.UserBubble -> UserBubbleView(item.text)
-                            is ChatListItem.AssistantHeader -> AssistantHeaderView(item.modelLabel, item.isStreaming)
-                            is ChatListItem.ThinkingBlock -> ThinkingCardView(item.text, item.isStreaming)
-                            is ChatListItem.MarkdownBlockItem -> MarkdownBlockView(item.block)
-                            is ChatListItem.ErrorBlock -> ErrorBannerView(item.message)
-                            is ChatListItem.AssistantFooter -> AssistantFooterView(
-                                item = item,
-                                isAnyStreaming = state.isStreaming,
-                                onRegenerate = { onRegenerateNode(item.nodeId) },
-                                onSwitchVariant = { idx -> onSwitchVariant(item.nodeId, idx) },
-                                onInspectWire = { onInspectWire(item.wireTraceJson) }
+
+                    // Scroll-to-bottom FAB when user scrolls up
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = !isNearBottom,
+                        enter = scaleIn(Motion.expressiveFast()) + fadeIn(Motion.effectsFast()),
+                        exit = scaleOut(Motion.expressiveFast()) + fadeOut(Motion.effectsFast()),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 16.dp, bottom = 12.dp)
+                    ) {
+                        SmallFloatingActionButton(
+                            onClick = {
+                                haptics.tick()
+                                scope.launch {
+                                    if (state.items.isNotEmpty()) {
+                                        listState.animateScrollToItem(state.items.lastIndex)
+                                    }
+                                }
+                            },
+                            shape = CircleShape,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_keyboard_arrow_down),
+                                contentDescription = "回到底部",
+                                modifier = Modifier.size(24.dp)
                             )
                         }
                     }
@@ -446,18 +512,33 @@ fun ChatScreen(
         }
     }
 
-    if (showPolicySheet) {
-        PolicyBottomSheet(
+    if (showModelPicker) {
+        ModelPickerSheet(
             providers = state.providers,
             models = state.models,
             activeProvider = state.activeProvider,
             activeModel = state.activeModel,
-            currentPolicy = state.sessionPolicyOverride,
-            systemPrompt = state.activeConversation?.systemPrompt.orEmpty(),
             onSelectModel = onSelectModel,
+            onManageProviders = onOpenSettings,
+            onDismiss = { showModelPicker = false }
+        )
+    }
+
+    if (showPolicySheet) {
+        PolicyBottomSheet(
+            activeProvider = state.activeProvider,
+            activeModel = state.activeModel,
+            currentPolicy = state.sessionPolicyOverride,
             onSavePolicy = onSavePolicy,
-            onSaveSystemPrompt = onSaveSystemPrompt,
             onDismiss = { showPolicySheet = false }
+        )
+    }
+
+    if (showSystemPromptDialog) {
+        SystemPromptDialog(
+            initialPrompt = state.activeConversation?.systemPrompt.orEmpty(),
+            onSave = onSaveSystemPrompt,
+            onDismiss = { showSystemPromptDialog = false }
         )
     }
 
@@ -466,248 +547,5 @@ fun ChatScreen(
             trace = trace,
             onDismiss = onCloseWireInspector
         )
-    }
-}
-
-@Composable
-private fun EmptyChatState(
-    modifier: Modifier,
-    hasApiKey: Boolean,
-    onOpenSettings: () -> Unit,
-    onOpenPolicy: () -> Unit
-) {
-    Column(
-        modifier = modifier.padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text("OnlyChat", style = MaterialTheme.typography.titleLarge)
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = "极简纯聊天 · API 策略优先 · 无 Agent 干扰",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(20.dp))
-        if (!hasApiKey) {
-            TextButton(onClick = onOpenSettings) {
-                Icon(painterResource(R.drawable.ic_key), contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("前往配置 API Key")
-            }
-        }
-        TextButton(onClick = onOpenPolicy) {
-            Icon(painterResource(R.drawable.ic_tune), contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("预设路由后缀与请求策略")
-        }
-    }
-}
-
-@Composable
-private fun UserBubbleView(text: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 10.dp, bottom = 4.dp),
-        horizontalArrangement = Arrangement.End
-    ) {
-        Surface(
-            shape = RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp),
-            color = MaterialTheme.colorScheme.primaryContainer,
-            modifier = Modifier.widthIn(max = 310.dp)
-        ) {
-            SelectionContainer {
-                Text(
-                    text = text,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun AssistantHeaderView(modelLabel: String, isStreaming: Boolean) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text(
-            text = modelLabel,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false)
-        )
-        if (isStreaming) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .width(42.dp)
-                    .height(3.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun ThinkingCardView(text: String, isStreaming: Boolean) {
-    var expanded by rememberSaveable(text.hashCode()) { mutableStateOf(isStreaming) }
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { expanded = !expanded }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    painterResource(R.drawable.ic_psychology),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = if (isStreaming) "正在思考…" else "思考过程（点击${if (expanded) "收起" else "展开"}）",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
-                )
-                Icon(
-                    painterResource(if (expanded) R.drawable.ic_expand_less else R.drawable.ic_expand_more),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            AnimatedVisibility(visible = expanded) {
-                SelectionContainer {
-                    Text(
-                        text = text,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ErrorBannerView(message: String) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.errorContainer,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        SelectionContainer {
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-                modifier = Modifier.padding(12.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun AssistantFooterView(
-    item: ChatListItem.AssistantFooter,
-    isAnyStreaming: Boolean,
-    onRegenerate: () -> Unit,
-    onSwitchVariant: (Int) -> Unit,
-    onInspectWire: () -> Unit
-) {
-    val clipboard = LocalClipboardManager.current
-    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (item.variantCount > 1) {
-                IconButton(
-                    onClick = { onSwitchVariant((item.variantIndex - 1).coerceAtLeast(0)) },
-                    enabled = item.variantIndex > 0,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(painterResource(R.drawable.ic_chevron_left), contentDescription = "上一版本", modifier = Modifier.size(18.dp))
-                }
-                Text(
-                    text = "${item.variantIndex + 1}/${item.variantCount}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                IconButton(
-                    onClick = { onSwitchVariant((item.variantIndex + 1).coerceAtMost(item.variantCount - 1)) },
-                    enabled = item.variantIndex < item.variantCount - 1,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = "下一版本", modifier = Modifier.size(18.dp))
-                }
-            }
-
-            IconButton(
-                onClick = { clipboard.setText(AnnotatedString(item.plainText)) },
-                modifier = Modifier.size(34.dp)
-            ) {
-                Icon(
-                    painterResource(R.drawable.ic_copy),
-                    contentDescription = "复制",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-            IconButton(
-                onClick = onRegenerate,
-                enabled = !isAnyStreaming,
-                modifier = Modifier.size(34.dp)
-            ) {
-                Icon(
-                    painterResource(R.drawable.ic_refresh),
-                    contentDescription = "重新生成",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-            if (!item.wireTraceJson.isNullOrBlank()) {
-                IconButton(
-                    onClick = onInspectWire,
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Icon(
-                        painterResource(R.drawable.ic_info),
-                        contentDescription = "查看实际请求",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(17.dp)
-                    )
-                }
-            }
-
-            item.usageSummary?.let { usage ->
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = usage,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
     }
 }

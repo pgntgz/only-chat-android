@@ -1,5 +1,9 @@
 package dev.onlychat.app.ui.inspector
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -9,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -20,12 +25,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -34,14 +43,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.onlychat.app.R
 import dev.onlychat.app.data.model.PolicyMerger
 import dev.onlychat.app.data.model.WireTrace
-import kotlinx.serialization.encodeToString
+import dev.onlychat.app.ui.common.rememberHaptics
+import dev.onlychat.app.ui.theme.CodeTextStyle
+import dev.onlychat.app.ui.theme.Motion
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 
 private val prettyJson = Json { prettyPrint = true; ignoreUnknownKeys = true }
 
@@ -53,7 +64,17 @@ fun WireInspectorSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val clipboard = LocalClipboardManager.current
+    val haptics = rememberHaptics()
     var showSecrets by remember { mutableStateOf(false) }
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var copiedTab by remember { mutableIntStateOf(-1) }
+
+    LaunchedEffect(copiedTab) {
+        if (copiedTab >= 0) {
+            delay(1500)
+            copiedTab = -1
+        }
+    }
 
     val displayHeaders = remember(trace.requestHeaders, showSecrets) {
         if (showSecrets) trace.requestHeaders else PolicyMerger.redactHeaders(trace.requestHeaders)
@@ -62,9 +83,29 @@ fun WireInspectorSheet(
     val formattedBody = remember(trace.requestBody) {
         runCatching {
             val el = prettyJson.parseToJsonElement(trace.requestBody)
-            prettyJson.encodeToString(kotlinx.serialization.json.JsonElement.serializer(), el)
+            prettyJson.encodeToString(JsonElement.serializer(), el)
         }.getOrDefault(trace.requestBody)
     }
+
+    val headersText = remember(displayHeaders) {
+        displayHeaders.entries.joinToString("\n") { "${it.key}: ${it.value}" }
+    }
+
+    val responseSummary = remember(trace) {
+        buildString {
+            appendLine("HTTP Status: ${trace.responseStatus ?: "N/A"}")
+            if (!trace.actualProvider.isNullOrBlank()) {
+                appendLine("Actual Provider: ${trace.actualProvider}")
+            }
+            if (!trace.errorMessage.isNullOrBlank()) {
+                appendLine()
+                appendLine("Error:")
+                appendLine(trace.errorMessage)
+            }
+        }.trim()
+    }
+
+    val tabs = listOf("请求", "响应", "请求头")
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -73,33 +114,39 @@ fun WireInspectorSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .heightIn(max = 640.dp)
+                .padding(bottom = 24.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "请求检视器 (Wire Inspector)",
+                    text = "请求检视器",
                     style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.weight(1f)
                 )
                 IconButton(onClick = onDismiss) {
-                    Icon(painterResource(R.drawable.ic_close), contentDescription = "关闭")
+                    Icon(
+                        painter = painterResource(R.drawable.ic_close),
+                        contentDescription = "关闭",
+                        modifier = Modifier.size(24.dp)
+                    )
                 }
             }
 
-            // Status & endpoint
+            // Status & endpoint banner
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
             ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(trace.method, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                         trace.responseStatus?.let { code ->
                             Text(
@@ -119,80 +166,93 @@ fun WireInspectorSheet(
                     SelectionContainer {
                         Text(
                             text = trace.url,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            style = CodeTextStyle,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
-                    trace.errorMessage?.let { err ->
-                        Spacer(Modifier.height(4.dp))
-                        Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+
+            PrimaryTabRow(selectedTabIndex = selectedTab) {
+                tabs.forEachIndexed { index, title ->
+                    Tab(
+                        selected = selectedTab == index,
+                        onClick = {
+                            if (selectedTab != index) haptics.tick()
+                            selectedTab = index
+                        },
+                        text = { Text(title) }
+                    )
+                }
+            }
+
+            val currentText = when (selectedTab) {
+                0 -> formattedBody
+                1 -> responseSummary
+                else -> headersText
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End
+            ) {
+                if (selectedTab == 2) {
+                    TextButton(onClick = {
+                        haptics.tick()
+                        showSecrets = !showSecrets
+                    }) {
+                        Icon(
+                            painter = painterResource(if (showSecrets) R.drawable.ic_visibility_off else R.drawable.ic_visibility),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(if (showSecrets) " 隐藏密钥" else " 显示密钥")
                     }
                 }
-            }
-
-            // Headers
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("请求头 (Headers)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                TextButton(onClick = { showSecrets = !showSecrets }) {
-                    Icon(
-                        painter = painterResource(if (showSecrets) R.drawable.ic_visibility_off else R.drawable.ic_visibility),
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(if (showSecrets) " 隐藏密钥" else " 显示密钥", style = MaterialTheme.typography.labelMedium)
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(10.dp))
-                    .horizontalScroll(rememberScrollState())
-                    .padding(12.dp)
-            ) {
-                SelectionContainer {
-                    Text(
-                        text = displayHeaders.entries.joinToString("\n") { "${it.key}: ${it.value}" },
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp
+                TextButton(
+                    onClick = {
+                        haptics.confirm()
+                        clipboard.setText(AnnotatedString(currentText))
+                        copiedTab = selectedTab
+                    }
+                ) {
+                    AnimatedContent(
+                        targetState = copiedTab == selectedTab,
+                        transitionSpec = { fadeIn(Motion.effectsFast()) togetherWith fadeOut(Motion.effectsFast()) },
+                        label = "copyIcon"
+                    ) { isCopied ->
+                        Icon(
+                            painter = painterResource(if (isCopied) R.drawable.ic_check else R.drawable.ic_copy),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
                         )
-                    )
+                    }
+                    Text(if (copiedTab == selectedTab) " 已复制" else " 复制")
                 }
             }
 
-            // Request body JSON
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("实际请求体 (Request JSON)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                TextButton(onClick = { clipboard.setText(AnnotatedString(formattedBody)) }) {
-                    Icon(painterResource(R.drawable.ic_copy), contentDescription = null, modifier = Modifier.size(16.dp))
-                    Text(" 复制", style = MaterialTheme.typography.labelMedium)
-                }
-            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(10.dp))
+                    .weight(1f, fill = false)
+                    .padding(horizontal = 16.dp)
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(16.dp))
+                    .verticalScroll(rememberScrollState())
                     .horizontalScroll(rememberScrollState())
-                    .padding(12.dp)
+                    .padding(14.dp)
             ) {
                 SelectionContainer {
                     Text(
-                        text = formattedBody,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp
-                        )
+                        text = currentText.ifEmpty { "（空）" },
+                        style = CodeTextStyle,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
+            Spacer(Modifier.height(4.dp))
         }
     }
 }

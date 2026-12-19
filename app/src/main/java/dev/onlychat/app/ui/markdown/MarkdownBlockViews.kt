@@ -1,5 +1,9 @@
 package dev.onlychat.app.ui.markdown
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -49,7 +53,11 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.onlychat.app.R
+import dev.onlychat.app.ui.common.rememberHaptics
+import dev.onlychat.app.ui.theme.CodeTextStyle
+import dev.onlychat.app.ui.theme.Motion
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -299,29 +307,36 @@ private fun CodeBlockView(block: MarkdownBlock.CodeBlock, modifier: Modifier) {
         }
     }
 
+    val haptics = rememberHaptics()
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1500)
+            copied = false
+        }
+    }
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        tonalElevation = 1.dp
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                    .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .padding(start = 14.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_code),
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(18.dp)
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(8.dp))
                 Text(
                     text = block.language.ifBlank { "code" } + if (!block.isClosed) " · 生成中" else " · $lineCount 行",
                     style = MaterialTheme.typography.labelMedium,
@@ -330,17 +345,23 @@ private fun CodeBlockView(block: MarkdownBlock.CodeBlock, modifier: Modifier) {
                 )
                 IconButton(
                     onClick = {
+                        haptics.confirm()
                         clipboard.setText(AnnotatedString(block.code))
                         copied = true
-                    },
-                    modifier = Modifier.size(36.dp)
+                    }
                 ) {
-                    Icon(
-                        painter = painterResource(if (copied) R.drawable.ic_check else R.drawable.ic_copy),
-                        contentDescription = "复制代码",
-                        tint = if (copied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    AnimatedContent(
+                        targetState = copied,
+                        transitionSpec = { fadeIn(Motion.effectsFast()) togetherWith fadeOut(Motion.effectsFast()) },
+                        label = "codeCopy"
+                    ) { isCopied ->
+                        Icon(
+                            painter = painterResource(if (isCopied) R.drawable.ic_check else R.drawable.ic_copy),
+                            contentDescription = "复制代码",
+                            tint = if (isCopied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
             }
 
@@ -348,17 +369,12 @@ private fun CodeBlockView(block: MarkdownBlock.CodeBlock, modifier: Modifier) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(12.dp)
+                    .padding(14.dp)
             ) {
                 SelectionContainer {
                     Text(
                         text = displayText,
-                        style = TextStyle(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.sp,
-                            lineHeight = 19.sp,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        style = CodeTextStyle.copy(color = MaterialTheme.colorScheme.onSurface)
                     )
                 }
             }
@@ -366,10 +382,11 @@ private fun CodeBlockView(block: MarkdownBlock.CodeBlock, modifier: Modifier) {
             if (isCollapsible) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 TextButton(
-                    onClick = { expanded = !expanded },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(38.dp)
+                    onClick = {
+                        haptics.tick()
+                        expanded = !expanded
+                    },
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = if (expanded) "收起代码" else "展开全部 $lineCount 行",
