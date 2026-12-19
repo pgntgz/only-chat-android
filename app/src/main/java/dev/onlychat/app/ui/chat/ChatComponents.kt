@@ -1,0 +1,578 @@
+package dev.onlychat.app.ui.chat
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.onlychat.app.R
+import dev.onlychat.app.ui.common.rememberHaptics
+import dev.onlychat.app.ui.theme.Motion
+import dev.onlychat.app.ui.theme.pressScale
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@Composable
+fun TypingDots(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "typingDots")
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        repeat(3) { index ->
+            val alpha by transition.animateFloat(
+                initialValue = 0.25f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 550, delayMillis = index * 150),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "dot$index"
+            )
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .alpha(alpha)
+                    .background(MaterialTheme.colorScheme.primary, CircleShape)
+            )
+        }
+    }
+}
+
+@Composable
+fun EmptyChatState(
+    modifier: Modifier,
+    modelName: String,
+    providerName: String,
+    policyChips: List<String>,
+    hasApiKey: Boolean,
+    onOpenModelPicker: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenPolicy: () -> Unit
+) {
+    val haptics = rememberHaptics()
+    val anims = remember { List(4) { Animatable(0f) } }
+    LaunchedEffect(Unit) {
+        anims.forEachIndexed { idx, anim ->
+            launch {
+                delay(idx * 60L)
+                anim.animateTo(1f, animationSpec = Motion.expressiveDefault())
+            }
+        }
+    }
+
+    fun Modifier.stagger(index: Int): Modifier = graphicsLayer {
+        val p = anims[index].value
+        alpha = p
+        translationY = (1f - p) * 28f
+    }
+
+    Column(
+        modifier = modifier.padding(horizontal = 28.dp, vertical = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .stagger(0)
+                .size(96.dp)
+                .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_app_glyph),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(48.dp)
+            )
+        }
+
+        Spacer(Modifier.height(20.dp))
+
+        Text(
+            text = "开始新对话",
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.stagger(1)
+        )
+
+        Spacer(Modifier.height(20.dp))
+
+        val cardInteraction = remember { MutableInteractionSource() }
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            modifier = Modifier
+                .stagger(2)
+                .fillMaxWidth()
+                .pressScale(cardInteraction)
+                .clickable(
+                    interactionSource = cardInteraction,
+                    indication = null,
+                    onClick = {
+                        haptics.tick()
+                        onOpenModelPicker()
+                    }
+                )
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = modelName,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = providerName + if (policyChips.isNotEmpty()) {
+                            " · " + policyChips.take(2).joinToString(" · ")
+                        } else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    painter = painterResource(R.drawable.ic_expand_more),
+                    contentDescription = "切换模型",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
+
+        Spacer(Modifier.height(20.dp))
+
+        Column(
+            modifier = Modifier.stagger(3),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (!hasApiKey) {
+                FilledTonalButton(onClick = onOpenSettings) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_key),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("配置 API Key")
+                }
+            }
+            OutlinedButton(
+                onClick = {
+                    haptics.tick()
+                    onOpenPolicy()
+                }
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_tune),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("调整路由策略")
+            }
+        }
+    }
+}
+
+@Composable
+fun UserBubbleView(text: String, modifier: Modifier = Modifier) {
+    val maxWidth = (LocalConfiguration.current.screenWidthDp * 0.85f).dp
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.End
+    ) {
+        Surface(
+            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 6.dp, bottomStart = 20.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+            modifier = Modifier.widthIn(max = maxWidth)
+        ) {
+            SelectionContainer {
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun AssistantHeaderView(
+    modelLabel: String,
+    isStreaming: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = modelLabel,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
+        if (isStreaming) {
+            TypingDots()
+        }
+    }
+}
+
+@Composable
+fun ThinkingCardView(
+    text: String,
+    isStreaming: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val haptics = rememberHaptics()
+    var expanded by rememberSaveable(text.hashCode()) { mutableStateOf(isStreaming) }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = Motion.spatialDefault(),
+        label = "thinkingChevron"
+    )
+    val shimmerAlpha = if (isStreaming) {
+        val t = rememberInfiniteTransition(label = "thinkingShimmer")
+        t.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(800),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "shimmerAlpha"
+        ).value
+    } else 1f
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        haptics.tick()
+                        expanded = !expanded
+                    }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    painter = painterResource(
+                        if (expanded) R.drawable.ic_psychology_filled else R.drawable.ic_psychology
+                    ),
+                    contentDescription = null,
+                    tint = if (expanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(24.dp)
+                        .alpha(shimmerAlpha)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (isStreaming) "正在思考…" else "思考过程 · ${text.length} 字",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .weight(1f)
+                        .alpha(shimmerAlpha)
+                )
+                Icon(
+                    painter = painterResource(R.drawable.ic_expand_more),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(24.dp)
+                        .rotate(chevronRotation)
+                )
+            }
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(Motion.spatialDefault()) + fadeIn(Motion.effectsDefault()),
+                exit = shrinkVertically(Motion.spatialDefault()) + fadeOut(Motion.effectsFast())
+            ) {
+                SelectionContainer {
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ErrorBannerView(
+    message: String,
+    isAnyStreaming: Boolean,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = rememberHaptics()
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_error),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.size(24.dp)
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "请求失败",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+                SelectionContainer {
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                }
+            }
+            TextButton(
+                enabled = !isAnyStreaming,
+                onClick = {
+                    haptics.tick()
+                    onRetry()
+                }
+            ) {
+                Text("重试", color = MaterialTheme.colorScheme.onErrorContainer)
+            }
+        }
+    }
+}
+
+@Composable
+fun AssistantFooterView(
+    item: ChatListItem.AssistantFooter,
+    isAnyStreaming: Boolean,
+    onRegenerate: () -> Unit,
+    onSwitchVariant: (Int) -> Unit,
+    onInspectWire: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val clipboard = LocalClipboardManager.current
+    val haptics = rememberHaptics()
+    var copied by remember { mutableStateOf(false) }
+    var lastVariantIdx by remember(item.nodeId) { mutableIntStateOf(item.variantIndex) }
+    val slideForward = item.variantIndex >= lastVariantIdx
+
+    LaunchedEffect(item.variantIndex) {
+        lastVariantIdx = item.variantIndex
+    }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1500)
+            copied = false
+        }
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (item.variantCount > 1) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = {
+                            haptics.tick()
+                            onSwitchVariant((item.variantIndex - 1).coerceAtLeast(0))
+                        },
+                        enabled = item.variantIndex > 0
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_chevron_left),
+                            contentDescription = "上一版本",
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    AnimatedContent(
+                        targetState = item.variantIndex,
+                        transitionSpec = {
+                            val dir = if (slideForward) 1 else -1
+                            (slideInVertically(Motion.spatialFast()) { dir * it } + fadeIn(Motion.effectsFast())) togetherWith
+                                (slideOutVertically(Motion.spatialFast()) { -dir * it } + fadeOut(Motion.effectsFast()))
+                        },
+                        label = "variantIndex"
+                    ) { idx ->
+                        Text(
+                            text = "${idx + 1}/${item.variantCount}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            haptics.tick()
+                            onSwitchVariant((item.variantIndex + 1).coerceAtMost(item.variantCount - 1))
+                        },
+                        enabled = item.variantIndex < item.variantCount - 1
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_chevron_right),
+                            contentDescription = "下一版本",
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.width(4.dp))
+        }
+
+        IconButton(
+            onClick = {
+                haptics.confirm()
+                clipboard.setText(AnnotatedString(item.plainText))
+                copied = true
+            }
+        ) {
+            AnimatedContent(
+                targetState = copied,
+                transitionSpec = { fadeIn(Motion.effectsFast()) togetherWith fadeOut(Motion.effectsFast()) },
+                label = "copyFooter"
+            ) { isCopied ->
+                Icon(
+                    painter = painterResource(if (isCopied) R.drawable.ic_check else R.drawable.ic_copy),
+                    contentDescription = "复制",
+                    tint = if (isCopied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
+        IconButton(
+            onClick = {
+                haptics.tick()
+                onRegenerate()
+            },
+            enabled = !isAnyStreaming
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_refresh),
+                contentDescription = "重新生成",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(24.dp)
+            )
+        }
+        if (!item.wireTraceJson.isNullOrBlank()) {
+            IconButton(
+                onClick = {
+                    haptics.tick()
+                    onInspectWire()
+                }
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_info),
+                    contentDescription = "查看实际请求",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
+
+        item.usageSummary?.let { usage ->
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = usage,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}

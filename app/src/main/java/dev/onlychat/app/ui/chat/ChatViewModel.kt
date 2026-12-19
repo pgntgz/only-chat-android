@@ -118,12 +118,14 @@ sealed interface ChatListItem {
     }
 }
 
+@Immutable
 data class StreamingSnapshot(
     val variantId: String,
     val reasoning: String,
     val text: String
 )
 
+@Immutable
 data class ChatUiState(
     val providers: List<ProviderEntity> = emptyList(),
     val models: List<ModelPresetEntity> = emptyList(),

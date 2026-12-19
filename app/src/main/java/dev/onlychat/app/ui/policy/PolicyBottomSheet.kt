@@ -1,30 +1,38 @@
 package dev.onlychat.app.ui.policy
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -32,11 +40,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.onlychat.app.R
@@ -54,24 +62,31 @@ import dev.onlychat.app.data.model.OpenRouterSort
 import dev.onlychat.app.data.model.OpenRouterSuffix
 import dev.onlychat.app.data.model.PolicyMerger
 import dev.onlychat.app.data.model.ProviderType
+import dev.onlychat.app.ui.common.ChoiceItem
+import dev.onlychat.app.ui.common.SegmentedChoice
+import dev.onlychat.app.ui.common.SettingsGroup
+import dev.onlychat.app.ui.common.SliderItem
+import dev.onlychat.app.ui.common.SwitchItem
+import dev.onlychat.app.ui.common.rememberHaptics
+import dev.onlychat.app.ui.theme.CodeTextStyle
+import dev.onlychat.app.ui.theme.Motion
+import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PolicyBottomSheet(
-    providers: List<ProviderEntity>,
-    models: List<ModelPresetEntity>,
     activeProvider: ProviderEntity?,
     activeModel: ModelPresetEntity?,
     currentPolicy: ApiPolicy,
-    systemPrompt: String,
-    onSelectModel: (ProviderEntity, ModelPresetEntity) -> Unit,
     onSavePolicy: (ApiPolicy) -> Unit,
-    onSaveSystemPrompt: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptics = rememberHaptics()
+    val scope = rememberCoroutineScope()
+    val pagerState = rememberPagerState(pageCount = { 3 })
+
     var draft by remember(currentPolicy) { mutableStateOf(currentPolicy) }
-    var draftSystem by remember(systemPrompt) { mutableStateOf(systemPrompt) }
 
     var orOrderText by remember(currentPolicy) { mutableStateOf(currentPolicy.openRouter.order.joinToString(", ")) }
     var orOnlyText by remember(currentPolicy) { mutableStateOf(currentPolicy.openRouter.only.joinToString(", ")) }
@@ -108,6 +123,65 @@ fun PolicyBottomSheet(
         )
     } ?: "未选择模型"
 
+    // Count non-default overrides per tab for badges
+    val routingCount = when (providerType) {
+        ProviderType.OPENROUTER -> {
+            val or = draft.openRouter
+            listOf(
+                or.suffix != OpenRouterSuffix.NONE,
+                or.sort != OpenRouterSort.NONE,
+                orOrderText.isNotBlank(),
+                orOnlyText.isNotBlank(),
+                orIgnoreText.isNotBlank(),
+                orQuantText.isNotBlank(),
+                or.allowFallbacks == false,
+                or.zdr == true,
+                or.requireParameters == true,
+                or.webSearch,
+                or.middleOutTransform,
+                or.dataCollection != OpenRouterDataCollection.DEFAULT
+            ).count { it }
+        }
+        ProviderType.NANOGPT -> {
+            val ng = draft.nanoGpt
+            listOf(
+                ng.routingSuffix != NanoGptRoutingSuffix.NONE,
+                ng.thinkingMode != NanoGptThinkingMode.DEFAULT,
+                ng.online,
+                ngXProviderText.isNotBlank(),
+                ng.endpointMode != NanoGptEndpointMode.STANDARD
+            ).count { it }
+        }
+        ProviderType.GOOGLE_AI_STUDIO -> {
+            val g = draft.gemini
+            listOf(
+                g.thinkingMode != GeminiThinkingMode.AUTO,
+                g.safetyPreset != GeminiSafetyPreset.DEFAULT,
+                g.googleSearch,
+                g.urlContext,
+                g.codeExecution
+            ).count { it }
+        }
+        ProviderType.OPENAI_COMPAT -> 0
+    }
+
+    val genCount = listOf(
+        tempText.isNotBlank(),
+        topPText.isNotBlank(),
+        topKText.isNotBlank(),
+        maxTokText.isNotBlank(),
+        seedText.isNotBlank(),
+        providerType == ProviderType.OPENROUTER && (draft.openRouter.reasoningEffort != null || orMaxReasonText.isNotBlank()),
+        providerType == ProviderType.NANOGPT && draft.nanoGpt.reasoningEffort != null
+    ).count { it }
+
+    val advCount = listOf(
+        extraJsonText.isNotBlank(),
+        headersText.isNotBlank()
+    ).count { it }
+
+    val tabs = listOf("路由" to routingCount, "生成" to genCount, "高级" to advCount)
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState
@@ -115,200 +189,167 @@ fun PolicyBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .heightIn(max = 680.dp)
         ) {
-            // Header
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("模型与 API 策略", style = MaterialTheme.typography.titleLarge)
+            // Fixed header
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = "实际发送 ID: $previewModelId",
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = MaterialTheme.colorScheme.primary
+                        text = "请求策略",
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.weight(1f)
                     )
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_close),
+                            contentDescription = "关闭",
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
-                IconButton(onClick = onDismiss) {
-                    Icon(painterResource(R.drawable.ic_close), contentDescription = "关闭")
-                }
-            }
-
-            // Quick model picker
-            Text("切换模型", style = MaterialTheme.typography.titleMedium)
-            providers.filter { it.enabled }.forEach { prov ->
-                val provModels = models.filter { it.providerId == prov.id }
-                if (provModels.isNotEmpty()) {
-                    Text(
-                        text = prov.name + if (prov.apiKey.isBlank()) "（未填 Key）" else "",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        provModels.take(12).forEach { m ->
-                            val selected = activeProvider?.id == prov.id && activeModel?.id == m.id
-                            FilterChip(
-                                selected = selected,
-                                onClick = { onSelectModel(prov, m) },
-                                label = { Text(m.displayName, style = MaterialTheme.typography.labelMedium) }
+                        Icon(
+                            painter = painterResource(R.drawable.ic_route),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        AnimatedContent(
+                            targetState = previewModelId,
+                            transitionSpec = { fadeIn(Motion.effectsFast()) togetherWith fadeOut(Motion.effectsFast()) },
+                            label = "previewModelId",
+                            modifier = Modifier.weight(1f)
+                        ) { modelId ->
+                            Text(
+                                text = modelId,
+                                style = CodeTextStyle,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
                             )
                         }
                     }
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            // Provider-specific Policy Section
-            when (providerType) {
-                ProviderType.OPENROUTER -> OpenRouterPolicySection(
-                    draft = draft,
-                    onDraftChange = { draft = it },
-                    orderText = orOrderText,
-                    onOrderChange = { orOrderText = it },
-                    onlyText = orOnlyText,
-                    onOnlyChange = { orOnlyText = it },
-                    ignoreText = orIgnoreText,
-                    onIgnoreChange = { orIgnoreText = it },
-                    quantText = orQuantText,
-                    onQuantChange = { orQuantText = it },
-                    maxReasonText = orMaxReasonText,
-                    onMaxReasonChange = { orMaxReasonText = it }
-                )
-
-                ProviderType.NANOGPT -> NanoGptPolicySection(
-                    draft = draft,
-                    onDraftChange = { draft = it },
-                    xProviderText = ngXProviderText,
-                    onXProviderChange = { ngXProviderText = it }
-                )
-
-                ProviderType.GOOGLE_AI_STUDIO -> GeminiPolicySection(
-                    draft = draft,
-                    onDraftChange = { draft = it },
-                    budgetText = gemBudgetText,
-                    onBudgetChange = { gemBudgetText = it }
-                )
-
-                ProviderType.OPENAI_COMPAT -> {
-                    Text(
-                        "通用 OpenAI 兼容接口：可在下方调整采样参数或直接填写自定义请求头与 extra_body。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+            // Tab row
+            PrimaryTabRow(selectedTabIndex = pagerState.currentPage) {
+                tabs.forEachIndexed { index, (label, count) ->
+                    Tab(
+                        selected = pagerState.currentPage == index,
+                        onClick = {
+                            if (pagerState.currentPage != index) {
+                                haptics.tick()
+                                scope.launch { pagerState.animateScrollToPage(index) }
+                            }
+                        },
+                        text = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(label)
+                                if (count > 0) {
+                                    Badge { Text("$count") }
+                                }
+                            }
+                        }
                     )
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            // Pager body
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+            ) { page ->
+                when (page) {
+                    0 -> RoutingTabContent(
+                        providerType = providerType,
+                        draft = draft,
+                        onDraftChange = { draft = it },
+                        orOrderText = orOrderText,
+                        onOrderChange = { orOrderText = it },
+                        orOnlyText = orOnlyText,
+                        onOnlyChange = { orOnlyText = it },
+                        orIgnoreText = orIgnoreText,
+                        onIgnoreChange = { orIgnoreText = it },
+                        orQuantText = orQuantText,
+                        onQuantChange = { orQuantText = it },
+                        ngXProviderText = ngXProviderText,
+                        onXProviderChange = { ngXProviderText = it },
+                        gemBudgetText = gemBudgetText,
+                        onBudgetChange = { gemBudgetText = it }
+                    )
 
-            // System prompt
-            Text("系统提示词 (System Prompt)", style = MaterialTheme.typography.titleMedium)
-            OutlinedTextField(
-                value = draftSystem,
-                onValueChange = { draftSystem = it },
-                placeholder = { Text("留空则不发送 system 消息") },
-                minLines = 2,
-                maxLines = 5,
-                modifier = Modifier.fillMaxWidth()
-            )
+                    1 -> GenerationTabContent(
+                        providerType = providerType,
+                        draft = draft,
+                        onDraftChange = { draft = it },
+                        tempText = tempText,
+                        onTempChange = { tempText = it },
+                        topPText = topPText,
+                        onTopPChange = { topPText = it },
+                        topKText = topKText,
+                        onTopKChange = { topKText = it },
+                        maxTokText = maxTokText,
+                        onMaxTokChange = { maxTokText = it },
+                        seedText = seedText,
+                        onSeedChange = { seedText = it },
+                        orMaxReasonText = orMaxReasonText,
+                        onOrMaxReasonChange = { orMaxReasonText = it }
+                    )
 
-            // Common Sampling Parameters
-            Text("通用采样参数（留空 = 不传，使用服务端默认）", style = MaterialTheme.typography.titleMedium)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = tempText,
-                    onValueChange = { tempText = it },
-                    label = { Text("Temperature") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = topPText,
-                    onValueChange = { topPText = it },
-                    label = { Text("Top P") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
+                    else -> AdvancedTabContent(
+                        extraJsonText = extraJsonText,
+                        onExtraJsonChange = { extraJsonText = it },
+                        jsonValid = jsonValid,
+                        headersText = headersText,
+                        onHeadersChange = { headersText = it }
+                    )
+                }
             }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = maxTokText,
-                    onValueChange = { maxTokText = it },
-                    label = { Text("Max Tokens") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = topKText,
-                    onValueChange = { topKText = it },
-                    label = { Text("Top K") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            OutlinedTextField(
-                value = seedText,
-                onValueChange = { seedText = it },
-                label = { Text("Seed (固定随机种子，可选)") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
 
+            // Fixed bottom bar
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            // Escape Hatch: Raw JSON + Custom Headers
-            Text("高级透传（Raw Escape Hatch）", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "任意厂商新出的参数都可以直接写在这里，发送前会深度合并（deep-merge）到请求体，不会覆盖正常字段。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            OutlinedTextField(
-                value = extraJsonText,
-                onValueChange = { extraJsonText = it },
-                label = { Text("extra_body (JSON 对象)") },
-                placeholder = { Text("""{"provider":{"allow_fallbacks":false}}""") },
-                isError = !jsonValid,
-                supportingText = { if (!jsonValid) Text("JSON 格式无效，请检查括号与引号") },
-                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                minLines = 2,
-                maxLines = 6,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = headersText,
-                onValueChange = { headersText = it },
-                label = { Text("自定义请求头 (每行 Key: Value)") },
-                placeholder = { Text("HTTP-Referer: https://example.com") },
-                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                minLines = 2,
-                maxLines = 4,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(Modifier.height(4.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 TextButton(
                     onClick = {
+                        haptics.reject()
                         onSavePolicy(ApiPolicy())
                         onDismiss()
-                    },
-                    modifier = Modifier.weight(1f)
+                    }
                 ) {
-                    Text("重置会话策略")
+                    Text("重置")
                 }
+                Spacer(Modifier.weight(1f))
                 Button(
                     enabled = jsonValid,
                     onClick = {
+                        haptics.confirm()
                         val parsedHeaders = headersText.lines()
                             .mapNotNull { line ->
                                 val idx = line.indexOf(':')
@@ -340,11 +381,9 @@ fun PolicyBottomSheet(
                             customHeaders = parsedHeaders,
                             extraBodyJson = extraJsonText.trim()
                         )
-                        onSaveSystemPrompt(draftSystem)
                         onSavePolicy(finalPolicy)
                         onDismiss()
-                    },
-                    modifier = Modifier.weight(1f)
+                    }
                 ) {
                     Text("应用策略")
                 }
@@ -353,343 +392,621 @@ fun PolicyBottomSheet(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun OpenRouterPolicySection(
+private fun RoutingTabContent(
+    providerType: ProviderType,
     draft: ApiPolicy,
     onDraftChange: (ApiPolicy) -> Unit,
-    orderText: String,
+    orOrderText: String,
     onOrderChange: (String) -> Unit,
-    onlyText: String,
+    orOnlyText: String,
     onOnlyChange: (String) -> Unit,
-    ignoreText: String,
+    orIgnoreText: String,
     onIgnoreChange: (String) -> Unit,
-    quantText: String,
+    orQuantText: String,
     onQuantChange: (String) -> Unit,
-    maxReasonText: String,
-    onMaxReasonChange: (String) -> Unit
-) {
-    val or = draft.openRouter
-    Text("OpenRouter 路由后缀", style = MaterialTheme.typography.titleMedium)
-    Text(
-        or.suffix.description,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OpenRouterSuffix.entries.forEach { s ->
-            FilterChip(
-                selected = or.suffix == s,
-                onClick = { onDraftChange(draft.copy(openRouter = or.copy(suffix = s))) },
-                label = { Text(if (s.wire.isEmpty()) s.label else "${s.label} (${s.wire})") }
-            )
-        }
-    }
-
-    Text("排序偏好 (provider.sort)", style = MaterialTheme.typography.titleSmall)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OpenRouterSort.entries.forEach { s ->
-            FilterChip(
-                selected = or.sort == s,
-                onClick = { onDraftChange(draft.copy(openRouter = or.copy(sort = s))) },
-                label = { Text(s.label) }
-            )
-        }
-    }
-
-    Text("指定提供商 (provider 对象，逗号分隔 slug)", style = MaterialTheme.typography.titleSmall)
-    OutlinedTextField(
-        value = orderText,
-        onValueChange = onOrderChange,
-        label = { Text("优先顺序 order（如 anthropic, deepinfra）") },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth()
-    )
-    OutlinedTextField(
-        value = onlyText,
-        onValueChange = onOnlyChange,
-        label = { Text("仅允许 only（硬限制，不可用则报错）") },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth()
-    )
-    OutlinedTextField(
-        value = ignoreText,
-        onValueChange = onIgnoreChange,
-        label = { Text("拉黑排除 ignore") },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth()
-    )
-    OutlinedTextField(
-        value = quantText,
-        onValueChange = onQuantChange,
-        label = { Text("量化筛选 quantizations（如 fp16, fp8, int8）") },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth()
-    )
-
-    ToggleRow(
-        title = "禁止回退备用提供商",
-        subtitle = "provider.allow_fallbacks = false",
-        checked = or.allowFallbacks == false,
-        onCheckedChange = {
-            onDraftChange(draft.copy(openRouter = or.copy(allowFallbacks = if (it) false else null)))
-        }
-    )
-    ToggleRow(
-        title = "仅使用零数据留存 (ZDR)",
-        subtitle = "provider.zdr = true，保护隐私",
-        checked = or.zdr == true,
-        onCheckedChange = {
-            onDraftChange(draft.copy(openRouter = or.copy(zdr = if (it) true else null)))
-        }
-    )
-    ToggleRow(
-        title = "必须支持全部请求参数",
-        subtitle = "provider.require_parameters = true",
-        checked = or.requireParameters == true,
-        onCheckedChange = {
-            onDraftChange(draft.copy(openRouter = or.copy(requireParameters = if (it) true else null)))
-        }
-    )
-    ToggleRow(
-        title = "联网搜索插件",
-        subtitle = "附加 plugins: [{id: \"web\"}]",
-        checked = or.webSearch,
-        onCheckedChange = { onDraftChange(draft.copy(openRouter = or.copy(webSearch = it))) }
-    )
-    ToggleRow(
-        title = "超长上下文自动压缩 (middle-out)",
-        subtitle = "transforms: [\"middle-out\"]",
-        checked = or.middleOutTransform,
-        onCheckedChange = { onDraftChange(draft.copy(openRouter = or.copy(middleOutTransform = it))) }
-    )
-
-    Text("数据收集策略 (data_collection)", style = MaterialTheme.typography.titleSmall)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OpenRouterDataCollection.entries.forEach { dc ->
-            FilterChip(
-                selected = or.dataCollection == dc,
-                onClick = { onDraftChange(draft.copy(openRouter = or.copy(dataCollection = dc))) },
-                label = { Text(dc.label) }
-            )
-        }
-    }
-
-    Text("思考强度 (reasoning.effort)", style = MaterialTheme.typography.titleSmall)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(null to "默认", "low" to "low", "medium" to "medium", "high" to "high").forEach { (valStr, lbl) ->
-            FilterChip(
-                selected = or.reasoningEffort == valStr,
-                onClick = { onDraftChange(draft.copy(openRouter = or.copy(reasoningEffort = valStr))) },
-                label = { Text(lbl) }
-            )
-        }
-    }
-    OutlinedTextField(
-        value = maxReasonText,
-        onValueChange = onMaxReasonChange,
-        label = { Text("思考 Token 上限 reasoning.max_tokens（可选）") },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth()
-    )
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun NanoGptPolicySection(
-    draft: ApiPolicy,
-    onDraftChange: (ApiPolicy) -> Unit,
-    xProviderText: String,
-    onXProviderChange: (String) -> Unit
-) {
-    val ng = draft.nanoGpt
-    Text("NanoGPT 路由后缀", style = MaterialTheme.typography.titleMedium)
-    Text(
-        ng.routingSuffix.description,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        NanoGptRoutingSuffix.entries.forEach { s ->
-            FilterChip(
-                selected = ng.routingSuffix == s,
-                onClick = { onDraftChange(draft.copy(nanoGpt = ng.copy(routingSuffix = s))) },
-                label = { Text(if (s.wire.isEmpty()) s.label else "${s.label} (${s.wire})") }
-            )
-        }
-    }
-
-    Text("思考模式后缀", style = MaterialTheme.typography.titleSmall)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        NanoGptThinkingMode.entries.forEach { m ->
-            FilterChip(
-                selected = ng.thinkingMode == m,
-                onClick = { onDraftChange(draft.copy(nanoGpt = ng.copy(thinkingMode = m))) },
-                label = { Text(m.label) }
-            )
-        }
-    }
-
-    Text("推理强度 (:reasoning-effort & body)", style = MaterialTheme.typography.titleSmall)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(null to "默认", "low" to "low", "medium" to "medium", "high" to "high", "max" to "max").forEach { (v, lbl) ->
-            FilterChip(
-                selected = ng.reasoningEffort == v,
-                onClick = { onDraftChange(draft.copy(nanoGpt = ng.copy(reasoningEffort = v))) },
-                label = { Text(lbl) }
-            )
-        }
-    }
-
-    ToggleRow(
-        title = "联网搜索 (:online)",
-        subtitle = "在模型 ID 后追加 :online 开启联网",
-        checked = ng.online,
-        onCheckedChange = { onDraftChange(draft.copy(nanoGpt = ng.copy(online = it))) }
-    )
-
-    OutlinedTextField(
-        value = xProviderText,
-        onValueChange = onXProviderChange,
-        label = { Text("指定提供商 Header: X-Provider") },
-        supportingText = { Text("注意：强制指定提供商可能绕过订阅额度，按该提供商单价按量计费") },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth()
-    )
-
-    Text("端点路径", style = MaterialTheme.typography.titleSmall)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        NanoGptEndpointMode.entries.forEach { ep ->
-            FilterChip(
-                selected = ng.endpointMode == ep,
-                onClick = { onDraftChange(draft.copy(nanoGpt = ng.copy(endpointMode = ep))) },
-                label = { Text(ep.label) }
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun GeminiPolicySection(
-    draft: ApiPolicy,
-    onDraftChange: (ApiPolicy) -> Unit,
-    budgetText: String,
+    ngXProviderText: String,
+    onXProviderChange: (String) -> Unit,
+    gemBudgetText: String,
     onBudgetChange: (String) -> Unit
 ) {
-    val g = draft.gemini
-    Text("Google AI Studio 原生策略", style = MaterialTheme.typography.titleMedium)
-    Text(
-        "直连 Gemini v1beta 原生 REST 接口，thinkingLevel 与 thinkingBudget 自动互斥防报错。",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 20.dp)
+    ) {
+        when (providerType) {
+            ProviderType.OPENROUTER -> {
+                val or = draft.openRouter
+                SettingsGroup(title = "路由后缀") {
+                    OpenRouterSuffix.entries.forEach { s ->
+                        item {
+                            ChoiceItem(
+                                title = s.label,
+                                subtitle = s.description,
+                                wireBadge = s.wire.ifEmpty { null },
+                                selected = or.suffix == s,
+                                onClick = { onDraftChange(draft.copy(openRouter = or.copy(suffix = s))) }
+                            )
+                        }
+                    }
+                }
 
-    Text("思考配置 (thinkingConfig)", style = MaterialTheme.typography.titleSmall)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        GeminiThinkingMode.entries.forEach { mode ->
-            FilterChip(
-                selected = g.thinkingMode == mode,
-                onClick = { onDraftChange(draft.copy(gemini = g.copy(thinkingMode = mode))) },
-                label = { Text(mode.label) }
-            )
+                SettingsGroup(title = "提供商选择") {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("排序偏好", style = MaterialTheme.typography.bodyLarge)
+                            SegmentedChoice(
+                                options = OpenRouterSort.entries.map { it to it.label },
+                                selected = or.sort,
+                                onSelect = { onDraftChange(draft.copy(openRouter = or.copy(sort = it))) }
+                            )
+                            Text(
+                                text = "provider.sort",
+                                style = CodeTextStyle.copy(color = MaterialTheme.colorScheme.outline)
+                            )
+                        }
+                    }
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = orOrderText,
+                                onValueChange = onOrderChange,
+                                label = { Text("优先顺序") },
+                                supportingText = { Text("逗号分隔 slug，如 anthropic, deepinfra · provider.order") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = orOnlyText,
+                                onValueChange = onOnlyChange,
+                                label = { Text("仅允许") },
+                                supportingText = { Text("硬限制，不可用则报错 · provider.only") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = orIgnoreText,
+                                onValueChange = onIgnoreChange,
+                                label = { Text("拉黑排除") },
+                                supportingText = { Text("跳过指定提供商 · provider.ignore") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = orQuantText,
+                                onValueChange = onQuantChange,
+                                label = { Text("量化筛选") },
+                                supportingText = { Text("如 fp16, fp8, int8 · provider.quantizations") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+
+                SettingsGroup(title = "行为") {
+                    item {
+                        SwitchItem(
+                            title = "禁止回退备用提供商",
+                            wireName = "provider.allow_fallbacks = false",
+                            checked = or.allowFallbacks == false,
+                            onCheckedChange = {
+                                onDraftChange(draft.copy(openRouter = or.copy(allowFallbacks = if (it) false else null)))
+                            }
+                        )
+                    }
+                    item {
+                        SwitchItem(
+                            title = "仅使用零数据留存 (ZDR)",
+                            subtitle = "仅路由至不保存请求内容的提供商",
+                            wireName = "provider.zdr = true",
+                            checked = or.zdr == true,
+                            onCheckedChange = {
+                                onDraftChange(draft.copy(openRouter = or.copy(zdr = if (it) true else null)))
+                            }
+                        )
+                    }
+                    item {
+                        SwitchItem(
+                            title = "必须支持全部请求参数",
+                            wireName = "provider.require_parameters = true",
+                            checked = or.requireParameters == true,
+                            onCheckedChange = {
+                                onDraftChange(draft.copy(openRouter = or.copy(requireParameters = if (it) true else null)))
+                            }
+                        )
+                    }
+                    item {
+                        SwitchItem(
+                            title = "超长上下文自动压缩",
+                            wireName = "transforms: [\"middle-out\"]",
+                            checked = or.middleOutTransform,
+                            onCheckedChange = {
+                                onDraftChange(draft.copy(openRouter = or.copy(middleOutTransform = it)))
+                            }
+                        )
+                    }
+                }
+
+                SettingsGroup(title = "隐私") {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("数据收集策略", style = MaterialTheme.typography.bodyLarge)
+                            SegmentedChoice(
+                                options = OpenRouterDataCollection.entries.map { it to it.label },
+                                selected = or.dataCollection,
+                                onSelect = { onDraftChange(draft.copy(openRouter = or.copy(dataCollection = it))) }
+                            )
+                            Text(
+                                text = "provider.data_collection",
+                                style = CodeTextStyle.copy(color = MaterialTheme.colorScheme.outline)
+                            )
+                        }
+                    }
+                }
+
+                SettingsGroup(title = "联网") {
+                    item {
+                        SwitchItem(
+                            leadingIconRes = R.drawable.ic_public,
+                            title = "联网搜索插件",
+                            wireName = "plugins: [{id: \"web\"}]",
+                            checked = or.webSearch,
+                            onCheckedChange = { onDraftChange(draft.copy(openRouter = or.copy(webSearch = it))) }
+                        )
+                    }
+                }
+            }
+
+            ProviderType.NANOGPT -> {
+                val ng = draft.nanoGpt
+                SettingsGroup(title = "路由后缀") {
+                    NanoGptRoutingSuffix.entries.forEach { s ->
+                        item {
+                            ChoiceItem(
+                                title = s.label,
+                                subtitle = s.description,
+                                wireBadge = s.wire.ifEmpty { null },
+                                selected = ng.routingSuffix == s,
+                                onClick = { onDraftChange(draft.copy(nanoGpt = ng.copy(routingSuffix = s))) }
+                            )
+                        }
+                    }
+                }
+
+                SettingsGroup(title = "思考与联网") {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("思考模式后缀", style = MaterialTheme.typography.bodyLarge)
+                            SegmentedChoice(
+                                options = NanoGptThinkingMode.entries.map { it to it.label },
+                                selected = ng.thinkingMode,
+                                onSelect = { onDraftChange(draft.copy(nanoGpt = ng.copy(thinkingMode = it))) }
+                            )
+                        }
+                    }
+                    item {
+                        SwitchItem(
+                            leadingIconRes = R.drawable.ic_public,
+                            title = "联网搜索",
+                            subtitle = "在模型 ID 后追加 :online",
+                            wireName = ":online",
+                            checked = ng.online,
+                            onCheckedChange = { onDraftChange(draft.copy(nanoGpt = ng.copy(online = it))) }
+                        )
+                    }
+                }
+
+                SettingsGroup(title = "提供商与端点") {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = ngXProviderText,
+                                onValueChange = onXProviderChange,
+                                label = { Text("指定提供商 (X-Provider)") },
+                                supportingText = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_error),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            "可能绕过订阅额度，按该提供商单价按量计费",
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text("端点路径", style = MaterialTheme.typography.bodyLarge)
+                            SegmentedChoice(
+                                options = NanoGptEndpointMode.entries.map { it to it.label },
+                                selected = ng.endpointMode,
+                                onSelect = { onDraftChange(draft.copy(nanoGpt = ng.copy(endpointMode = it))) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            ProviderType.GOOGLE_AI_STUDIO -> {
+                val g = draft.gemini
+                SettingsGroup(title = "思考配置") {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("thinkingConfig 模式", style = MaterialTheme.typography.bodyLarge)
+                            SegmentedChoice(
+                                options = GeminiThinkingMode.entries.map { it to it.label },
+                                selected = g.thinkingMode,
+                                onSelect = { onDraftChange(draft.copy(gemini = g.copy(thinkingMode = it))) }
+                            )
+                            AnimatedContent(
+                                targetState = g.thinkingMode,
+                                transitionSpec = { fadeIn(Motion.effectsFast()) togetherWith fadeOut(Motion.effectsFast()) },
+                                label = "geminiThinking"
+                            ) { mode ->
+                                when (mode) {
+                                    GeminiThinkingMode.LEVEL -> {
+                                        SegmentedChoice(
+                                            options = listOf("minimal", "low", "medium", "high").map { it to it },
+                                            selected = g.thinkingLevel,
+                                            onSelect = { onDraftChange(draft.copy(gemini = g.copy(thinkingLevel = it))) }
+                                        )
+                                    }
+                                    GeminiThinkingMode.BUDGET -> {
+                                        OutlinedTextField(
+                                            value = gemBudgetText,
+                                            onValueChange = onBudgetChange,
+                                            label = { Text("thinkingBudget (Token)") },
+                                            supportingText = { Text("例如 2048 / 8192") },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                    GeminiThinkingMode.AUTO -> {
+                                        Text(
+                                            "自动模式下由服务端决定思考强度，thinkingLevel 与 thinkingBudget 自动互斥防报错。",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (g.thinkingMode != GeminiThinkingMode.AUTO) {
+                        item {
+                            SwitchItem(
+                                leadingIconRes = R.drawable.ic_psychology,
+                                title = "返回思考摘要",
+                                subtitle = "开启后可展开查看模型推理过程",
+                                wireName = "includeThoughts",
+                                checked = g.includeThoughts,
+                                onCheckedChange = { onDraftChange(draft.copy(gemini = g.copy(includeThoughts = it))) }
+                            )
+                        }
+                    }
+                }
+
+                SettingsGroup(title = "安全") {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("安全过滤阈值", style = MaterialTheme.typography.bodyLarge)
+                            SegmentedChoice(
+                                options = GeminiSafetyPreset.entries.map { it to it.label },
+                                selected = g.safetyPreset,
+                                onSelect = { onDraftChange(draft.copy(gemini = g.copy(safetyPreset = it))) }
+                            )
+                            Text(
+                                text = "safetySettings",
+                                style = CodeTextStyle.copy(color = MaterialTheme.colorScheme.outline)
+                            )
+                        }
+                    }
+                }
+
+                SettingsGroup(title = "服务端原生工具") {
+                    item {
+                        SwitchItem(
+                            leadingIconRes = R.drawable.ic_public,
+                            title = "Google 搜索联网",
+                            subtitle = "由 Google 服务端执行检索并返回 grounding",
+                            wireName = "googleSearch",
+                            checked = g.googleSearch,
+                            onCheckedChange = { onDraftChange(draft.copy(gemini = g.copy(googleSearch = it))) }
+                        )
+                    }
+                    item {
+                        SwitchItem(
+                            title = "URL 上下文抓取",
+                            subtitle = "自动解析消息中的网页链接正文",
+                            wireName = "urlContext",
+                            checked = g.urlContext,
+                            onCheckedChange = { onDraftChange(draft.copy(gemini = g.copy(urlContext = it))) }
+                        )
+                    }
+                    item {
+                        SwitchItem(
+                            leadingIconRes = R.drawable.ic_code,
+                            title = "云端代码执行",
+                            subtitle = "允许模型在 Google 沙盒运行代码验算",
+                            wireName = "codeExecution",
+                            checked = g.codeExecution,
+                            onCheckedChange = { onDraftChange(draft.copy(gemini = g.copy(codeExecution = it))) }
+                        )
+                    }
+                }
+            }
+
+            ProviderType.OPENAI_COMPAT -> {
+                SettingsGroup(title = "通用接口") {
+                    item {
+                        Text(
+                            text = "通用 OpenAI 兼容接口无专属路由字段，可前往「生成」标签调整采样参数，或在「高级」标签透传自定义字段与请求头。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                }
+            }
         }
     }
+}
 
-    when (g.thinkingMode) {
-        GeminiThinkingMode.LEVEL -> {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("minimal", "low", "medium", "high").forEach { lvl ->
-                    FilterChip(
-                        selected = g.thinkingLevel == lvl,
-                        onClick = { onDraftChange(draft.copy(gemini = g.copy(thinkingLevel = lvl))) },
-                        label = { Text(lvl) }
+@Composable
+private fun GenerationTabContent(
+    providerType: ProviderType,
+    draft: ApiPolicy,
+    onDraftChange: (ApiPolicy) -> Unit,
+    tempText: String,
+    onTempChange: (String) -> Unit,
+    topPText: String,
+    onTopPChange: (String) -> Unit,
+    topKText: String,
+    onTopKChange: (String) -> Unit,
+    maxTokText: String,
+    onMaxTokChange: (String) -> Unit,
+    seedText: String,
+    onSeedChange: (String) -> Unit,
+    orMaxReasonText: String,
+    onOrMaxReasonChange: (String) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 20.dp)
+    ) {
+        SettingsGroup(title = "采样参数") {
+            item {
+                SliderItem(
+                    title = "Temperature",
+                    value = tempText.toFloatOrNull(),
+                    valueRange = 0f..2f,
+                    step = 0.05f,
+                    onValueChange = { v -> onTempChange(v?.let { "%.2f".format(it) } ?: "") }
+                )
+            }
+            item {
+                SliderItem(
+                    title = "Top P",
+                    value = topPText.toFloatOrNull(),
+                    valueRange = 0f..1f,
+                    step = 0.01f,
+                    onValueChange = { v -> onTopPChange(v?.let { "%.2f".format(it) } ?: "") }
+                )
+            }
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = maxTokText,
+                            onValueChange = onMaxTokChange,
+                            label = { Text("Max Tokens") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = topKText,
+                            onValueChange = onTopKChange,
+                            label = { Text("Top K") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = seedText,
+                        onValueChange = onSeedChange,
+                        label = { Text("Seed (固定随机种子，可选)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
         }
-        GeminiThinkingMode.BUDGET -> {
-            OutlinedTextField(
-                value = budgetText,
-                onValueChange = onBudgetChange,
-                label = { Text("thinkingBudget (Token 数，如 2048 / 8192)") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+
+        if (providerType == ProviderType.OPENROUTER) {
+            val or = draft.openRouter
+            SettingsGroup(title = "推理强度") {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SegmentedChoice(
+                            options = listOf(null to "默认", "low" to "low", "medium" to "medium", "high" to "high"),
+                            selected = or.reasoningEffort,
+                            onSelect = { onDraftChange(draft.copy(openRouter = or.copy(reasoningEffort = it))) }
+                        )
+                        OutlinedTextField(
+                            value = orMaxReasonText,
+                            onValueChange = onOrMaxReasonChange,
+                            label = { Text("思考 Token 上限") },
+                            supportingText = { Text("reasoning.max_tokens，留空为默认") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        } else if (providerType == ProviderType.NANOGPT) {
+            val ng = draft.nanoGpt
+            SettingsGroup(title = "推理强度") {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SegmentedChoice(
+                            options = listOf(null to "默认", "low" to "low", "medium" to "medium", "high" to "high", "max" to "max"),
+                            selected = ng.reasoningEffort,
+                            onSelect = { onDraftChange(draft.copy(nanoGpt = ng.copy(reasoningEffort = it))) }
+                        )
+                        Text(
+                            text = ":reasoning-effort & body",
+                            style = CodeTextStyle.copy(color = MaterialTheme.colorScheme.outline)
+                        )
+                    }
+                }
+            }
         }
-        GeminiThinkingMode.AUTO -> Unit
     }
-
-    if (g.thinkingMode != GeminiThinkingMode.AUTO) {
-        ToggleRow(
-            title = "返回思考摘要 (includeThoughts)",
-            subtitle = "开启后可展开查看模型推理过程",
-            checked = g.includeThoughts,
-            onCheckedChange = { onDraftChange(draft.copy(gemini = g.copy(includeThoughts = it))) }
-        )
-    }
-
-    Text("安全过滤阈值 (safetySettings)", style = MaterialTheme.typography.titleSmall)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        GeminiSafetyPreset.entries.forEach { preset ->
-            FilterChip(
-                selected = g.safetyPreset == preset,
-                onClick = { onDraftChange(draft.copy(gemini = g.copy(safetyPreset = preset))) },
-                label = { Text(preset.label) }
-            )
-        }
-    }
-
-    Text("服务端原生工具（非本地 Agent）", style = MaterialTheme.typography.titleSmall)
-    ToggleRow(
-        title = "Google 搜索联网 (googleSearch)",
-        subtitle = "由 Google 服务端执行检索并返回 grounding",
-        checked = g.googleSearch,
-        onCheckedChange = { onDraftChange(draft.copy(gemini = g.copy(googleSearch = it))) }
-    )
-    ToggleRow(
-        title = "URL 上下文抓取 (urlContext)",
-        subtitle = "自动解析消息中的网页链接正文",
-        checked = g.urlContext,
-        onCheckedChange = { onDraftChange(draft.copy(gemini = g.copy(urlContext = it))) }
-    )
-    ToggleRow(
-        title = "云端代码执行 (codeExecution)",
-        subtitle = "允许模型在 Google 沙盒运行代码验算",
-        checked = g.codeExecution,
-        onCheckedChange = { onDraftChange(draft.copy(gemini = g.copy(codeExecution = it))) }
-    )
 }
 
 @Composable
-private fun ToggleRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+private fun AdvancedTabContent(
+    extraJsonText: String,
+    onExtraJsonChange: (String) -> Unit,
+    jsonValid: Boolean,
+    headersText: String,
+    onHeadersChange: (String) -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 20.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+        SettingsGroup(title = "原始透传 (Escape Hatch)") {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "任意厂商新出的参数都可以直接写在这里，发送前会深度合并（deep-merge）到请求体，不会覆盖正常字段。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = extraJsonText,
+                        onValueChange = onExtraJsonChange,
+                        label = { Text("extra_body (JSON 对象)") },
+                        placeholder = { Text("""{"provider":{"allow_fallbacks":false}}""") },
+                        isError = !jsonValid,
+                        supportingText = {
+                            if (extraJsonText.isBlank()) {
+                                Text("留空表示不额外合并")
+                            } else if (jsonValid) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_check_circle),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text("JSON 格式有效", color = MaterialTheme.colorScheme.primary)
+                                }
+                            } else {
+                                Text("JSON 格式无效，请检查括号与引号")
+                            }
+                        },
+                        textStyle = CodeTextStyle,
+                        minLines = 6,
+                        maxLines = 12,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = headersText,
+                        onValueChange = onHeadersChange,
+                        label = { Text("自定义请求头 (每行 Key: Value)") },
+                        placeholder = { Text("HTTP-Referer: https://example.com") },
+                        textStyle = CodeTextStyle,
+                        minLines = 6,
+                        maxLines = 10,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
-            Switch(checked = checked, onCheckedChange = onCheckedChange)
         }
     }
 }

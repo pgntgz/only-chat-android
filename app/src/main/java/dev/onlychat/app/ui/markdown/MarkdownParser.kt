@@ -119,7 +119,7 @@ object MarkdownParser {
         )
         is OrderedList -> MarkdownBlock.ListBlock(
             ordered = true,
-            startIndex = node.startNumber,
+            startIndex = node.markerStartNumber ?: 1,
             items = collectListItems(node)
         )
         is CmTableBlock -> convertTable(node)
@@ -151,7 +151,7 @@ object MarkdownParser {
                         }
                         is OrderedList -> {
                             collectListItems(itemChild).forEachIndexed { idx, sub ->
-                                spans += InlineSpan.Text("  ${itemChild.startNumber + idx}. ")
+                                spans += InlineSpan.Text("  ${(itemChild.markerStartNumber ?: 1) + idx}. ")
                                 spans += sub
                                 spans += InlineSpan.Text("\n")
                             }
