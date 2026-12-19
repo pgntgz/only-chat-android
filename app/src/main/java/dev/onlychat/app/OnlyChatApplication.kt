@@ -22,6 +22,7 @@ class OnlyChatApplication : Application() {
         super.onCreate()
         appScope.launch {
             repository.seedDefaultsIfNeeded()
+            repository.recoverStaleStreamingVariants()
         }
     }
 }

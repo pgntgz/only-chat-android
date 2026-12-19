@@ -5,12 +5,14 @@ import dev.onlychat.app.data.model.MessageUsage
 import dev.onlychat.app.data.model.PolicyMerger
 import dev.onlychat.app.data.model.ProviderType
 import dev.onlychat.app.data.model.WireTrace
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -73,6 +75,11 @@ class LlmStreamingClient {
         built.headers.forEach { (k, v) -> reqBuilder.header(k, v) }
 
         val call = client.newCall(reqBuilder.build())
+        val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
+            if (cause is CancellationException) {
+                call.cancel()
+            }
+        }
         try {
             val response = call.execute()
             response.use { resp ->
@@ -137,6 +144,8 @@ class LlmStreamingClient {
             emit(StreamEvent.Error(e.message ?: "网络请求失败"))
         } catch (e: Exception) {
             emit(StreamEvent.Error(e.message ?: e.javaClass.simpleName))
+        } finally {
+            cancelHandle.dispose()
         }
     }.flowOn(Dispatchers.IO)
 

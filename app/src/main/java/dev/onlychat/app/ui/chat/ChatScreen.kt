@@ -58,8 +58,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -196,14 +201,63 @@ fun ChatScreen(
         }
     }
 
-    // Track streaming completion/error transitions for haptics
+    // Smart bottom-pinned auto-follow:
+    // - Keeps viewport pinned to the exact bottom while streaming content grows upward.
+    // - Immediately yields if the user manually scrolls up.
+    // - Re-anchors to the bottom when streaming finishes so finalizing Markdown never bounces to top.
+    val isAtBottom by remember {
+        derivedStateOf {
+            !listState.canScrollForward
+        }
+    }
+    var stickToBottom by remember(state.activeConversation?.id) { mutableStateOf(true) }
+
+    val userScrollMonitor = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput) {
+                    // available.y > 0 means dragging finger down = scrolling UP toward older messages
+                    if (available.y > 2f) {
+                        stickToBottom = false
+                    }
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
+    LaunchedEffect(isAtBottom, listState.isScrollInProgress) {
+        if (isAtBottom && !listState.isScrollInProgress) {
+            stickToBottom = true
+        }
+    }
+
+    val scrollToBottomExact: suspend () -> Unit = {
+        val total = listState.layoutInfo.totalItemsCount
+        if (total > 0) {
+            listState.scrollToItem(index = total - 1, scrollOffset = Int.MAX_VALUE / 4)
+        }
+    }
+
+    // Track streaming completion/error transitions for haptics & final bottom anchor
     var wasStreaming by remember { mutableStateOf(false) }
     var hadErrorCount by remember { mutableStateOf(0) }
     val errorCount = remember(state.items) { state.items.count { it is ChatListItem.ErrorBlock } }
 
     LaunchedEffect(state.isStreaming) {
+        if (state.isStreaming && !wasStreaming && stickToBottom && autoScrollStreaming) {
+            withFrameNanos {}
+            scrollToBottomExact()
+        }
         if (wasStreaming && !state.isStreaming) {
             if (errorCount > hadErrorCount) haptics.reject() else haptics.tick()
+            if (stickToBottom && autoScrollStreaming) {
+                // Anchor after final persisted Markdown blocks finish layout so we never bounce to top
+                withFrameNanos {}
+                scrollToBottomExact()
+                withFrameNanos {}
+                scrollToBottomExact()
+            }
         }
         wasStreaming = state.isStreaming
         hadErrorCount = errorCount
@@ -216,18 +270,33 @@ fun ChatScreen(
         }
     }
 
-    // Smart auto-follow only when user is near the bottom and preference is enabled
-    val isNearBottom by remember {
-        derivedStateOf {
-            val total = listState.layoutInfo.totalItemsCount
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            total == 0 || lastVisible >= total - 2
+    // Pin to exact bottom continuously as streaming chunks arrive or wrap to new lines
+    LaunchedEffect(state.streamingSeq, state.items.size, state.isStreaming, autoScrollStreaming) {
+        if (autoScrollStreaming && state.isStreaming && stickToBottom && state.items.isNotEmpty()) {
+            withFrameNanos {}
+            scrollToBottomExact()
         }
     }
-    LaunchedEffect(state.items.size, state.isStreaming, autoScrollStreaming) {
-        if (autoScrollStreaming && state.isStreaming && isNearBottom && state.items.isNotEmpty()) {
-            listState.scrollToItem(state.items.lastIndex)
+
+    // Also react directly to measured height growth of the last visible item (line wrapping / code blocks)
+    LaunchedEffect(autoScrollStreaming, state.isStreaming) {
+        if (!autoScrollStreaming || !state.isStreaming) return@LaunchedEffect
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()
+            Triple(info.totalItemsCount, last?.index ?: -1, last?.size ?: 0)
+        }.collect { (total, _, _) ->
+            if (stickToBottom && total > 0) {
+                scrollToBottomExact()
+            }
         }
+    }
+
+    // When switching conversations, jump cleanly to the bottom of that conversation
+    LaunchedEffect(state.activeConversation?.id) {
+        stickToBottom = true
+        withFrameNanos {}
+        scrollToBottomExact()
     }
 
     val providerType = remember(state.activeProvider?.type) {
@@ -647,11 +716,11 @@ fun ChatScreen(
                     onSend = {
                         val toSend = inputText
                         inputText = ""
+                        stickToBottom = true
                         onSendMessage(toSend)
                         scope.launch {
-                            if (state.items.isNotEmpty()) {
-                                listState.animateScrollToItem(state.items.lastIndex)
-                            }
+                            withFrameNanos {}
+                            scrollToBottomExact()
                         }
                     },
                     onStop = onStopStreaming
@@ -721,7 +790,9 @@ fun ChatScreen(
                 } else {
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .nestedScroll(userScrollMonitor),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -761,11 +832,24 @@ fun ChatScreen(
                             key = { it.stableKey },
                             contentType = { it.contentType }
                         ) { item ->
-                            val itemMod = Modifier.animateItem(
-                                fadeInSpec = Motion.effectsDefault(),
-                                placementSpec = Motion.spatialDefault(),
-                                fadeOutSpec = Motion.effectsFast()
-                            )
+                            val isStreamingItem = state.streamingVariantId != null &&
+                                when (item) {
+                                    is ChatListItem.AssistantHeader -> item.variantId == state.streamingVariantId
+                                    is ChatListItem.ThinkingBlock -> item.variantId == state.streamingVariantId
+                                    is ChatListItem.MarkdownBlockItem -> item.variantId == state.streamingVariantId
+                                    is ChatListItem.AssistantFooter -> item.variantId == state.streamingVariantId
+                                    is ChatListItem.CompactionBlock -> item.variantId == state.streamingVariantId
+                                    else -> false
+                                }
+                            val itemMod = if (isStreamingItem || item is ChatListItem.MarkdownBlockItem) {
+                                Modifier
+                            } else {
+                                Modifier.animateItem(
+                                    fadeInSpec = Motion.effectsDefault(),
+                                    placementSpec = Motion.spatialDefault(),
+                                    fadeOutSpec = Motion.effectsFast()
+                                )
+                            }
                             val isHighlighted = highlightedNodeId != null && item.ownerNodeId == highlightedNodeId
                             when (item) {
                                 is ChatListItem.UserBubble -> UserBubbleView(
@@ -851,7 +935,7 @@ fun ChatScreen(
 
                     // Scroll-to-bottom FAB when user scrolls up
                     AnimatedVisibility(
-                        visible = !isNearBottom,
+                        visible = !isAtBottom,
                         enter = scaleIn(Motion.expressiveFast()) + fadeIn(Motion.effectsFast()),
                         exit = scaleOut(Motion.expressiveFast()) + fadeOut(Motion.effectsFast()),
                         modifier = Modifier
@@ -861,10 +945,9 @@ fun ChatScreen(
                         SmallFloatingActionButton(
                             onClick = {
                                 haptics.tick()
+                                stickToBottom = true
                                 scope.launch {
-                                    if (state.items.isNotEmpty()) {
-                                        listState.animateScrollToItem(state.items.lastIndex)
-                                    }
+                                    scrollToBottomExact()
                                 }
                             },
                             shape = CircleShape,
@@ -928,10 +1011,9 @@ fun ChatScreen(
             scope.launch { listState.animateScrollToItem(0) }
         },
         onJumpBottom = {
+            stickToBottom = true
             scope.launch {
-                if (state.items.isNotEmpty()) {
-                    listState.animateScrollToItem(state.items.lastIndex)
-                }
+                scrollToBottomExact()
             }
         },
         onDismiss = { showTimelinePanel = false }

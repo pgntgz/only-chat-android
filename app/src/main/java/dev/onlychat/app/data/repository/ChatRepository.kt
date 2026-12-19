@@ -349,7 +349,6 @@ class ChatRepository(private val db: OnlyChatDatabase) {
             db.messageDao().insertNode(node)
         } else {
             variantIndex = db.messageDao().getMaxVariantIndex(existingNodeId) + 1
-            db.messageDao().selectVariant(existingNodeId, variantIndex)
             node = MessageNodeEntity(
                 id = existingNodeId,
                 conversationId = conversationId,
@@ -371,6 +370,9 @@ class ChatRepository(private val db: OnlyChatDatabase) {
             createdAt = now
         )
         db.messageDao().insertVariant(variant)
+        if (existingNodeId != null) {
+            db.messageDao().selectVariant(existingNodeId, variantIndex)
+        }
         return node to variant
     }
 
@@ -504,6 +506,10 @@ class ChatRepository(private val db: OnlyChatDatabase) {
 
     suspend fun deleteNodesAfter(conversationId: String, afterIndex: Int) {
         db.messageDao().deleteNodesAfter(conversationId, afterIndex)
+    }
+
+    suspend fun recoverStaleStreamingVariants(): Int {
+        return db.messageDao().recoverStaleStreamingVariants()
     }
 
     fun decodePolicy(raw: String): ApiPolicy {
