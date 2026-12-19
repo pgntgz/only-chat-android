@@ -65,10 +65,61 @@ interface ModelPresetDao {
 }
 
 @Dao
+interface PromptModuleDao {
+    @Query("SELECT * FROM prompt_modules ORDER BY sortOrder ASC, updatedAt DESC")
+    fun observeAll(): Flow<List<PromptModuleEntity>>
+
+    @Query("SELECT * FROM prompt_modules ORDER BY sortOrder ASC, updatedAt DESC")
+    suspend fun getAll(): List<PromptModuleEntity>
+
+    @Query("SELECT * FROM prompt_modules WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): PromptModuleEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(module: PromptModuleEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(modules: List<PromptModuleEntity>)
+
+    @Query("DELETE FROM prompt_modules WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("SELECT COUNT(*) FROM prompt_modules")
+    suspend fun count(): Int
+}
+
+@Dao
+interface AssistantDao {
+    @Query("SELECT * FROM assistants ORDER BY isDefault DESC, sortOrder ASC, updatedAt DESC")
+    fun observeAll(): Flow<List<AssistantEntity>>
+
+    @Query("SELECT * FROM assistants ORDER BY isDefault DESC, sortOrder ASC, updatedAt DESC")
+    suspend fun getAll(): List<AssistantEntity>
+
+    @Query("SELECT * FROM assistants WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): AssistantEntity?
+
+    @Query("SELECT * FROM assistants WHERE sourceApp = :sourceApp AND externalId = :externalId LIMIT 1")
+    suspend fun findByExternalId(sourceApp: String, externalId: String): AssistantEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(assistant: AssistantEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(assistants: List<AssistantEntity>)
+
+    @Query("DELETE FROM assistants WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("SELECT COUNT(*) FROM assistants")
+    suspend fun count(): Int
+}
+
+@Dao
 interface ConversationDao {
     @Query(
         """
-        SELECT id, title, preview, isPinned, updatedAt, activeProviderId, activeModelId
+        SELECT id, title, preview, isPinned, updatedAt, assistantId, activeProviderId, activeModelId
         FROM conversations
         ORDER BY isPinned DESC, updatedAt DESC
         """
@@ -77,7 +128,7 @@ interface ConversationDao {
 
     @Query(
         """
-        SELECT DISTINCT c.id, c.title, c.preview, c.isPinned, c.updatedAt, c.activeProviderId, c.activeModelId
+        SELECT DISTINCT c.id, c.title, c.preview, c.isPinned, c.updatedAt, c.assistantId, c.activeProviderId, c.activeModelId
         FROM conversations c
         LEFT JOIN message_variants v ON v.conversationId = c.id
         LEFT JOIN message_variants_fts fts ON fts.rowid = v.rowid
@@ -115,6 +166,21 @@ interface ConversationDao {
     @Query("UPDATE conversations SET activeProviderId = :providerId, activeModelId = :modelId, updatedAt = :updatedAt WHERE id = :id")
     suspend fun updateActiveModel(id: String, providerId: String?, modelId: String?, updatedAt: Long)
 
+    @Query("UPDATE conversations SET assistantId = :assistantId, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateAssistant(id: String, assistantId: String, updatedAt: Long)
+
+    @Query("UPDATE conversations SET assistantId = :toAssistantId WHERE assistantId = :fromAssistantId")
+    suspend fun reassignAssistant(fromAssistantId: String, toAssistantId: String)
+
+    @Query("SELECT * FROM conversations WHERE sourceApp = :sourceApp AND externalId = :externalId LIMIT 1")
+    suspend fun findByExternalId(sourceApp: String, externalId: String): ConversationEntity?
+
+    @Query("SELECT externalId FROM conversations WHERE sourceApp = :sourceApp AND externalId IS NOT NULL")
+    suspend fun getAllExternalIds(sourceApp: String): List<String>
+
+    @Query("SELECT contentHash FROM conversations WHERE contentHash IS NOT NULL")
+    suspend fun getAllContentHashes(): List<String>
+
     @Query("DELETE FROM conversations WHERE id = :id")
     suspend fun deleteById(id: String)
 }
@@ -139,7 +205,13 @@ interface MessageDao {
     suspend fun insertNode(node: MessageNodeEntity)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertNodes(nodes: List<MessageNodeEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertVariant(variant: MessageVariantEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertVariants(variants: List<MessageVariantEntity>)
 
     @Update
     suspend fun updateVariant(variant: MessageVariantEntity)
@@ -152,6 +224,9 @@ interface MessageDao {
 
     @Query("DELETE FROM message_nodes WHERE id = :nodeId")
     suspend fun deleteNode(nodeId: String)
+
+    @Query("DELETE FROM message_nodes WHERE conversationId = :conversationId")
+    suspend fun deleteAllNodesForConversation(conversationId: String)
 
     @Query("DELETE FROM message_nodes WHERE conversationId = :conversationId AND nodeIndex > :afterIndex")
     suspend fun deleteNodesAfter(conversationId: String, afterIndex: Int)

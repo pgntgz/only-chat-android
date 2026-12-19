@@ -1,5 +1,6 @@
 package dev.onlychat.app.data.repository
 
+import dev.onlychat.app.data.db.AssistantEntity
 import dev.onlychat.app.data.db.ConversationEntity
 import dev.onlychat.app.data.db.ConversationSummary
 import dev.onlychat.app.data.db.MessageNodeEntity
@@ -7,8 +8,10 @@ import dev.onlychat.app.data.db.MessageNodeWithVariants
 import dev.onlychat.app.data.db.MessageVariantEntity
 import dev.onlychat.app.data.db.ModelPresetEntity
 import dev.onlychat.app.data.db.OnlyChatDatabase
+import dev.onlychat.app.data.db.PromptModuleEntity
 import dev.onlychat.app.data.db.ProviderEntity
 import dev.onlychat.app.data.model.ApiPolicy
+import dev.onlychat.app.data.model.DEFAULT_ASSISTANT_ID
 import dev.onlychat.app.data.model.MessagePart
 import dev.onlychat.app.data.model.MessageRole
 import dev.onlychat.app.data.model.ModelSnapshot
@@ -29,6 +32,8 @@ class ChatRepository(private val db: OnlyChatDatabase) {
 
     fun observeProviders(): Flow<List<ProviderEntity>> = db.providerDao().observeAll()
     fun observeModels(): Flow<List<ModelPresetEntity>> = db.modelPresetDao().observeAll()
+    fun observeAssistants(): Flow<List<AssistantEntity>> = db.assistantDao().observeAll()
+    fun observePromptModules(): Flow<List<PromptModuleEntity>> = db.promptModuleDao().observeAll()
     fun observeConversationSummaries(): Flow<List<ConversationSummary>> = db.conversationDao().observeSummaries()
     fun observeConversation(id: String): Flow<ConversationEntity?> = db.conversationDao().observeById(id)
     fun observeMessages(conversationId: String): Flow<List<MessageNodeWithVariants>> =
@@ -37,11 +42,63 @@ class ChatRepository(private val db: OnlyChatDatabase) {
     suspend fun getAllProviders(): List<ProviderEntity> = db.providerDao().getAll()
     suspend fun getProvider(id: String): ProviderEntity? = db.providerDao().getById(id)
     suspend fun getModel(id: String): ModelPresetEntity? = db.modelPresetDao().getById(id)
+    suspend fun getAllAssistants(): List<AssistantEntity> = db.assistantDao().getAll()
+    suspend fun getAssistant(id: String): AssistantEntity? = db.assistantDao().getById(id)
+    suspend fun getAllPromptModules(): List<PromptModuleEntity> = db.promptModuleDao().getAll()
     suspend fun getConversation(id: String): ConversationEntity? = db.conversationDao().getById(id)
     suspend fun getMessages(conversationId: String): List<MessageNodeWithVariants> =
         db.messageDao().getNodesWithVariants(conversationId)
 
     suspend fun seedDefaultsIfNeeded() {
+        val now = System.currentTimeMillis()
+        if (db.assistantDao().count() == 0) {
+            db.assistantDao().upsert(
+                AssistantEntity(
+                    id = DEFAULT_ASSISTANT_ID,
+                    name = "默认助手",
+                    description = "未归类对话的默认角色",
+                    corePrompt = "",
+                    moduleIdsJson = "[]",
+                    isDefault = true,
+                    sortOrder = 0,
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+        }
+        if (db.promptModuleDao().count() == 0) {
+            db.promptModuleDao().upsertAll(
+                listOf(
+                    PromptModuleEntity(
+                        id = "module-zh-cn",
+                        name = "仅用简体中文",
+                        description = "强制模型使用标准简体中文回复",
+                        content = "你只能使用标准简体中文进行回复。除非用户明确要求或涉及专有名词/代码，否则不要混用繁体或英文。",
+                        sortOrder = 0,
+                        createdAt = now,
+                        updatedAt = now
+                    ),
+                    PromptModuleEntity(
+                        id = "module-concise",
+                        name = "简洁直给",
+                        description = "减少客套与废话，直接给结论",
+                        content = "回答保持简洁直接，省略寒暄、重复总结与无意义铺垫，先给核心结论。",
+                        sortOrder = 1,
+                        createdAt = now,
+                        updatedAt = now
+                    ),
+                    PromptModuleEntity(
+                        id = "module-code-lang",
+                        name = "代码块标注语言",
+                        description = "所有代码围栏明确标注语言名",
+                        content = "输出代码时务必在 Markdown 代码块开头标注准确语言名称（如 kotlin、python、json），便于高亮与复制。",
+                        sortOrder = 2,
+                        createdAt = now,
+                        updatedAt = now
+                    )
+                )
+            )
+        }
         if (db.providerDao().count() > 0) return
 
         val openRouterId = "provider-openrouter"
@@ -144,8 +201,24 @@ class ChatRepository(private val db: OnlyChatDatabase) {
     suspend fun upsertModels(models: List<ModelPresetEntity>) = db.modelPresetDao().upsertAll(models)
     suspend fun deleteModel(id: String) = db.modelPresetDao().deleteById(id)
 
+    suspend fun upsertAssistant(assistant: AssistantEntity) = db.assistantDao().upsert(assistant)
+
+    suspend fun deleteAssistantSafely(assistantId: String) {
+        if (assistantId == DEFAULT_ASSISTANT_ID) return
+        db.conversationDao().reassignAssistant(assistantId, DEFAULT_ASSISTANT_ID)
+        db.assistantDao().deleteById(assistantId)
+    }
+
+    suspend fun upsertPromptModule(module: PromptModuleEntity) = db.promptModuleDao().upsert(module)
+    suspend fun deletePromptModule(id: String) = db.promptModuleDao().deleteById(id)
+
+    suspend fun moveConversationToAssistant(conversationId: String, assistantId: String) {
+        db.conversationDao().updateAssistant(conversationId, assistantId, System.currentTimeMillis())
+    }
+
     suspend fun createConversation(
         title: String = "新对话",
+        assistantId: String = DEFAULT_ASSISTANT_ID,
         providerId: String? = null,
         modelId: String? = null,
         systemPrompt: String = ""
@@ -154,6 +227,7 @@ class ChatRepository(private val db: OnlyChatDatabase) {
         val conv = ConversationEntity(
             id = UUID.randomUUID().toString(),
             title = title,
+            assistantId = assistantId,
             systemPrompt = systemPrompt,
             activeProviderId = providerId,
             activeModelId = modelId,
@@ -300,4 +374,11 @@ class ChatRepository(private val db: OnlyChatDatabase) {
     }
 
     fun encodeParts(parts: List<MessagePart>): String = json.encodeToString(parts)
+
+    fun decodeModuleIds(raw: String): List<String> {
+        if (raw.isBlank() || raw == "[]") return emptyList()
+        return runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
+    }
+
+    fun encodeModuleIds(ids: List<String>): String = json.encodeToString(ids)
 }
