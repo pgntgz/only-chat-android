@@ -1,6 +1,8 @@
 package dev.onlychat.app.ui.chat
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +27,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -151,10 +155,6 @@ fun ConversationDrawerContent(
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .clickable {
-                                haptics.tick()
-                                showRolePicker = true
-                            }
                             .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -173,13 +173,6 @@ fun ConversationDrawerContent(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Icon(
-                            painter = painterResource(R.drawable.ic_expand_more),
-                            contentDescription = "切换角色",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
                         )
                     }
                     activeAssistant?.let { a ->
@@ -203,17 +196,25 @@ fun ConversationDrawerContent(
                         haptics.confirm()
                         onNewConversation()
                     },
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    elevation = FloatingActionButtonDefaults.elevation(
+                        defaultElevation = 0.dp,
+                        pressedElevation = 0.dp
+                    ),
+                    shape = RoundedCornerShape(16.dp),
                     icon = {
                         Icon(
                             painter = painterResource(R.drawable.ic_edit_square),
                             contentDescription = null,
-                            modifier = Modifier.size(24.dp)
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
                         )
                     },
                     text = { Text("新对话") },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
                 )
 
                 TextField(
@@ -603,26 +604,60 @@ private fun DrawerConversationRow(
     val haptics = rememberHaptics()
     var menuExpanded by remember { mutableStateOf(false) }
 
+    val rowShape = RoundedCornerShape(14.dp)
     Box(modifier = Modifier.fillMaxWidth()) {
-        NavigationDrawerItem(
-            selected = selected,
-            onClick = onClick,
-            icon = if (summary.isPinned) {
-                {
+        Surface(
+            shape = rowShape,
+            color = if (selected) {
+                MaterialTheme.colorScheme.surfaceContainerHighest
+            } else {
+                Color.Transparent
+            },
+            border = if (selected) {
+                BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            } else null,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(rowShape)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = {
+                        haptics.longPress()
+                        menuExpanded = true
+                    }
+                )
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (selected) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(26.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
+                }
+                if (summary.isPinned) {
                     Icon(
                         painter = painterResource(R.drawable.ic_push_pin_filled),
                         contentDescription = "已置顶",
-                        modifier = Modifier.size(22.dp)
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
-            } else null,
-            label = {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = summary.title,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodyLarge
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     if (summary.preview.isNotBlank()) {
                         Text(
@@ -634,20 +669,8 @@ private fun DrawerConversationRow(
                         )
                     }
                 }
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .combinedClickable(
-                    onClick = onClick,
-                    onLongClick = {
-                        haptics.longPress()
-                        menuExpanded = true
-                    }
-                )
-        )
+            }
+        }
         DropdownMenu(
             expanded = menuExpanded,
             onDismissRequest = { menuExpanded = false }
