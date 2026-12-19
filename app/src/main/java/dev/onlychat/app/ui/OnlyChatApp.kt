@@ -13,8 +13,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import dev.onlychat.app.data.prefs.ThemeMode
+import dev.onlychat.app.ui.assistants.AssistantDetailScreen
+import dev.onlychat.app.ui.assistants.AssistantsScreen
 import dev.onlychat.app.ui.chat.ChatScreen
 import dev.onlychat.app.ui.chat.ChatViewModel
+import dev.onlychat.app.ui.importer.ImportScreen
 import dev.onlychat.app.ui.settings.ProviderDetailScreen
 import dev.onlychat.app.ui.settings.SettingsScreen
 import dev.onlychat.app.ui.theme.Motion
@@ -72,7 +75,49 @@ fun OnlyChatApp(
                 onInspectWire = viewModel::openWireInspector,
                 onCloseWireInspector = viewModel::closeWireInspector,
                 onClearBanner = viewModel::clearBanner,
+                onSelectAssistantFilter = viewModel::selectAssistantFilter,
+                onMoveConversation = viewModel::moveConversationToAssistant,
+                onOpenAssistants = { navController.navigate("assistants") },
                 onOpenSettings = { navController.navigate("settings") }
+            )
+        }
+        composable("assistants") {
+            AssistantsScreen(
+                assistants = uiState.assistants,
+                promptModules = uiState.promptModules,
+                summaries = uiState.summaries,
+                onOpenAssistant = { id -> navController.navigate("assistant/$id") },
+                onAddAssistant = { navController.navigate("assistant/new") },
+                onSaveModule = viewModel::savePromptModule,
+                onDeleteModule = viewModel::deletePromptModule,
+                onBack = { navController.popBackStack() }
+            )
+        }
+        composable("assistant/new") {
+            AssistantDetailScreen(
+                assistant = null,
+                allModules = uiState.promptModules,
+                sortOrderForNew = uiState.assistants.size,
+                onSaveAssistant = viewModel::saveAssistant,
+                onDeleteAssistant = viewModel::deleteAssistant,
+                onSaveNewModule = viewModel::savePromptModule,
+                onBack = { navController.popBackStack() }
+            )
+        }
+        composable(
+            route = "assistant/{assistantId}",
+            arguments = listOf(navArgument("assistantId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val assistantId = backStackEntry.arguments?.getString("assistantId")
+            val assistant = uiState.assistants.find { it.id == assistantId }
+            AssistantDetailScreen(
+                assistant = assistant,
+                allModules = uiState.promptModules,
+                sortOrderForNew = uiState.assistants.size,
+                onSaveAssistant = viewModel::saveAssistant,
+                onDeleteAssistant = viewModel::deleteAssistant,
+                onSaveNewModule = viewModel::savePromptModule,
+                onBack = { navController.popBackStack() }
             )
         }
         composable("settings") {
@@ -89,6 +134,12 @@ fun OnlyChatApp(
                 onHapticsChange = onHapticsChange,
                 onOpenProvider = { id -> navController.navigate("provider/$id") },
                 onAddProvider = { navController.navigate("provider/new") },
+                onOpenImport = { navController.navigate("import") },
+                onBack = { navController.popBackStack() }
+            )
+        }
+        composable("import") {
+            ImportScreen(
                 onBack = { navController.popBackStack() }
             )
         }

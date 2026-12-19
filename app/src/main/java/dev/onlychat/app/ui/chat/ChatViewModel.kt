@@ -9,18 +9,22 @@ import dev.onlychat.app.api.FetchedModel
 import dev.onlychat.app.api.LlmStreamingClient
 import dev.onlychat.app.api.RequestBuilder
 import dev.onlychat.app.api.StreamEvent
+import dev.onlychat.app.data.db.AssistantEntity
 import dev.onlychat.app.data.db.ConversationEntity
 import dev.onlychat.app.data.db.ConversationSummary
 import dev.onlychat.app.data.db.MessageNodeWithVariants
 import dev.onlychat.app.data.db.MessageVariantEntity
 import dev.onlychat.app.data.db.ModelPresetEntity
+import dev.onlychat.app.data.db.PromptModuleEntity
 import dev.onlychat.app.data.db.ProviderEntity
 import dev.onlychat.app.data.model.ApiPolicy
+import dev.onlychat.app.data.model.DEFAULT_ASSISTANT_ID
 import dev.onlychat.app.data.model.MessagePart
 import dev.onlychat.app.data.model.MessageRole
 import dev.onlychat.app.data.model.MessageUsage
 import dev.onlychat.app.data.model.ModelSnapshot
 import dev.onlychat.app.data.model.PolicyMerger
+import dev.onlychat.app.data.model.PromptAssembler
 import dev.onlychat.app.data.model.ProviderType
 import dev.onlychat.app.data.model.VariantStatus
 import dev.onlychat.app.data.model.WireTrace
@@ -129,10 +133,15 @@ data class StreamingSnapshot(
 data class ChatUiState(
     val providers: List<ProviderEntity> = emptyList(),
     val models: List<ModelPresetEntity> = emptyList(),
+    val assistants: List<AssistantEntity> = emptyList(),
+    val promptModules: List<PromptModuleEntity> = emptyList(),
+    val selectedAssistantFilterId: String? = null,
     val summaries: List<ConversationSummary> = emptyList(),
     val searchQuery: String = "",
     val searchResults: List<ConversationSummary> = emptyList(),
     val activeConversation: ConversationEntity? = null,
+    val activeAssistant: AssistantEntity? = null,
+    val effectiveSystemPrompt: String = "",
     val activeProvider: ProviderEntity? = null,
     val activeModel: ModelPresetEntity? = null,
     val effectivePolicy: ApiPolicy = ApiPolicy(),
@@ -150,6 +159,7 @@ class ChatViewModel(
 ) : ViewModel() {
 
     private val activeConvId = MutableStateFlow<String?>(null)
+    private val selectedAssistantFilterId = MutableStateFlow<String?>(null)
     private val streamingOverlay = MutableStateFlow<StreamingSnapshot?>(null)
     private val searchQuery = MutableStateFlow("")
     private val searchResults = MutableStateFlow<List<ConversationSummary>>(emptyList())
@@ -163,6 +173,12 @@ class ChatViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val models: StateFlow<List<ModelPresetEntity>> = repository.observeModels()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val assistants: StateFlow<List<AssistantEntity>> = repository.observeAssistants()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val promptModules: StateFlow<List<PromptModuleEntity>> = repository.observePromptModules()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val summaries: StateFlow<List<ConversationSummary>> = repository.observeConversationSummaries()
@@ -201,24 +217,48 @@ class ChatViewModel(
                 combine(activeNodes, streamingOverlay, searchQuery, searchResults) { n, st, sq, sr ->
                     Tuple4(n, st, sq, sr)
                 },
-                combine(inspectingWireTrace, statusBanner) { w, b -> w to b }
-            ) { left, right, extra ->
+                combine(inspectingWireTrace, statusBanner) { w, b -> w to b },
+                combine(assistants, promptModules, selectedAssistantFilterId) { a, pm, filterId ->
+                    Triple(a, pm, filterId)
+                }
+            ) { left, right, extra, rolePack ->
                 val (provList, modelList, sumList, conv) = left
                 val (nodes, streamSnap, q, sRes) = right
                 val (wire, banner) = extra
+                val (assistantList, moduleList, filterId) = rolePack
+
+                val targetAssistantId = conv?.assistantId ?: filterId ?: DEFAULT_ASSISTANT_ID
+                val resolvedAssistant = assistantList.firstOrNull { it.id == targetAssistantId }
+                    ?: assistantList.firstOrNull { it.isDefault }
+                    ?: assistantList.firstOrNull()
+
+                val moduleMap = moduleList.associateBy { it.id }
+                val effectiveSysPrompt = PromptAssembler.resolveEffectivePrompt(
+                    conversationOverride = conv?.systemPrompt.orEmpty(),
+                    assistant = resolvedAssistant,
+                    moduleMap = moduleMap,
+                    moduleIds = resolvedAssistant?.let { repository.decodeModuleIds(it.moduleIdsJson) }.orEmpty()
+                )
 
                 val resolvedProvider = provList.firstOrNull { it.id == conv?.activeProviderId }
+                    ?: provList.firstOrNull { it.id == resolvedAssistant?.defaultProviderId }
                     ?: provList.firstOrNull { it.enabled && it.apiKey.isNotBlank() }
                     ?: provList.firstOrNull()
 
                 val resolvedModel = modelList.firstOrNull { it.id == conv?.activeModelId }
+                    ?: modelList.firstOrNull { it.id == resolvedAssistant?.defaultModelId }
                     ?: modelList.firstOrNull { it.providerId == resolvedProvider?.id && it.isFavorite }
                     ?: modelList.firstOrNull { it.providerId == resolvedProvider?.id }
 
                 val provPolicy = resolvedProvider?.let { repository.decodePolicy(it.defaultPolicyJson) } ?: ApiPolicy()
                 val modelPolicy = resolvedModel?.let { repository.decodePolicy(it.defaultPolicyJson) } ?: ApiPolicy()
+                val assistantPolicy = resolvedAssistant?.let { repository.decodePolicy(it.defaultPolicyJson) } ?: ApiPolicy()
                 val convPolicy = conv?.let { repository.decodePolicy(it.policyOverrideJson) } ?: ApiPolicy()
-                val effectivePolicy = PolicyMerger.merge(provPolicy, modelPolicy, convPolicy)
+                val effectivePolicy = PolicyMerger.merge(
+                    PolicyMerger.merge(provPolicy, modelPolicy, assistantPolicy),
+                    ApiPolicy(),
+                    convPolicy
+                )
 
                 val flattened = withContext(Dispatchers.Default) {
                     buildFlattenedItems(nodes, streamSnap)
@@ -227,10 +267,15 @@ class ChatViewModel(
                 ChatUiState(
                     providers = provList,
                     models = modelList,
+                    assistants = assistantList,
+                    promptModules = moduleList,
+                    selectedAssistantFilterId = filterId,
                     summaries = sumList,
                     searchQuery = q,
                     searchResults = sRes,
                     activeConversation = conv,
+                    activeAssistant = resolvedAssistant,
+                    effectiveSystemPrompt = effectiveSysPrompt,
                     activeProvider = resolvedProvider,
                     activeModel = resolvedModel,
                     effectivePolicy = effectivePolicy,
@@ -361,14 +406,52 @@ class ChatViewModel(
         }
     }
 
+    fun selectAssistantFilter(assistantId: String?) {
+        selectedAssistantFilterId.value = assistantId
+    }
+
+    fun saveAssistant(assistant: AssistantEntity) {
+        viewModelScope.launch { repository.upsertAssistant(assistant) }
+    }
+
+    fun deleteAssistant(assistantId: String) {
+        viewModelScope.launch {
+            if (selectedAssistantFilterId.value == assistantId) {
+                selectedAssistantFilterId.value = null
+            }
+            repository.deleteAssistantSafely(assistantId)
+        }
+    }
+
+    fun savePromptModule(module: PromptModuleEntity) {
+        viewModelScope.launch { repository.upsertPromptModule(module) }
+    }
+
+    fun deletePromptModule(moduleId: String) {
+        viewModelScope.launch { repository.deletePromptModule(moduleId) }
+    }
+
+    fun moveConversationToAssistant(conversationId: String, assistantId: String) {
+        viewModelScope.launch {
+            repository.moveConversationToAssistant(conversationId, assistantId)
+            val targetName = _uiState.value.assistants.firstOrNull { it.id == assistantId }?.name ?: "默认助手"
+            statusBanner.value = "已移动到「$targetName」"
+        }
+    }
+
     fun newConversation() {
         viewModelScope.launch {
             stopStreaming()
             val s = _uiState.value
+            val targetAssistantId = s.selectedAssistantFilterId
+                ?: s.activeConversation?.assistantId
+                ?: DEFAULT_ASSISTANT_ID
+            val targetAssistant = s.assistants.firstOrNull { it.id == targetAssistantId }
             val conv = repository.createConversation(
                 title = "新对话",
-                providerId = s.activeProvider?.id,
-                modelId = s.activeModel?.id
+                assistantId = targetAssistantId,
+                providerId = targetAssistant?.defaultProviderId ?: s.activeProvider?.id,
+                modelId = targetAssistant?.defaultModelId ?: s.activeModel?.id
             )
             activeConvId.value = conv.id
         }
@@ -520,9 +603,12 @@ class ChatViewModel(
         val current = activeConvId.value?.let { repository.getConversation(it) }
         if (current != null) return current
         val s = _uiState.value
+        val targetAssistantId = s.selectedAssistantFilterId ?: DEFAULT_ASSISTANT_ID
+        val targetAssistant = s.assistants.firstOrNull { it.id == targetAssistantId }
         val created = repository.createConversation(
-            providerId = providerId ?: s.activeProvider?.id,
-            modelId = modelId ?: s.activeModel?.id
+            assistantId = targetAssistantId,
+            providerId = providerId ?: targetAssistant?.defaultProviderId ?: s.activeProvider?.id,
+            modelId = modelId ?: targetAssistant?.defaultModelId ?: s.activeModel?.id
         )
         activeConvId.value = created.id
         return created
@@ -564,12 +650,21 @@ class ChatViewModel(
                 ChatTurn(role = v.role, parts = repository.decodeParts(v.partsJson))
             }
 
+        val assistant = repository.getAssistant(conv.assistantId)
+        val moduleMap = repository.getAllPromptModules().associateBy { it.id }
+        val effectivePrompt = PromptAssembler.resolveEffectivePrompt(
+            conversationOverride = conv.systemPrompt,
+            assistant = assistant,
+            moduleMap = moduleMap,
+            moduleIds = assistant?.let { repository.decodeModuleIds(it.moduleIdsJson) }.orEmpty()
+        )
+
         val built = RequestBuilder.buildRequest(
             providerType = providerType,
             baseUrl = provider.baseUrl,
             apiKey = provider.apiKey,
             baseModelId = model.baseModelId,
-            systemPrompt = conv.systemPrompt,
+            systemPrompt = effectivePrompt,
             turns = turns,
             policy = s.effectivePolicy
         )

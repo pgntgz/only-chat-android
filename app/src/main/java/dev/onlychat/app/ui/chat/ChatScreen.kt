@@ -92,6 +92,9 @@ fun ChatScreen(
     onInspectWire: (String?) -> Unit,
     onCloseWireInspector: () -> Unit,
     onClearBanner: () -> Unit,
+    onSelectAssistantFilter: (String?) -> Unit,
+    onMoveConversation: (String, String) -> Unit,
+    onOpenAssistants: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -190,10 +193,13 @@ fun ChatScreen(
         drawerState = drawerState,
         drawerContent = {
             ConversationDrawerContent(
+                assistants = state.assistants,
+                selectedAssistantFilterId = state.selectedAssistantFilterId,
                 summaries = visibleSummaries,
                 searchQuery = state.searchQuery,
                 searchResults = visibleSearchResults,
                 activeConversationId = state.activeConversation?.id,
+                onSelectAssistantFilter = onSelectAssistantFilter,
                 onSearchQueryChange = onSearchQueryChange,
                 onNewConversation = {
                     onNewConversation()
@@ -204,7 +210,12 @@ fun ChatScreen(
                     scope.launch { drawerState.close() }
                 },
                 onTogglePin = onTogglePin,
+                onMoveConversation = onMoveConversation,
                 onRequestDelete = handleRequestDelete,
+                onOpenAssistants = {
+                    scope.launch { drawerState.close() }
+                    onOpenAssistants()
+                },
                 onOpenSettings = {
                     scope.launch { drawerState.close() }
                     onOpenSettings()
@@ -537,6 +548,7 @@ fun ChatScreen(
     if (showSystemPromptDialog) {
         SystemPromptDialog(
             initialPrompt = state.activeConversation?.systemPrompt.orEmpty(),
+            assistantName = state.activeAssistant?.name,
             onSave = onSaveSystemPrompt,
             onDismiss = { showSystemPromptDialog = false }
         )
