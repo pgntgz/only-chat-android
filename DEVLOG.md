@@ -6,10 +6,10 @@
 
 ## 0. 上下文压缩快速交接卡片 (Handoff Checkpoint)
 
-* **当前版本**：`v0.2.0` (`versionCode = 2`)，Git Tag `v0.2.0`
+* **当前版本**：`v0.3.0` (`versionCode = 3`)，Git Tag `v0.3.0`
 * **稳定 APK 输出目录**：`releases/`（已列入 `.gitignore`）
-  * **Release（自用测流畅度推荐）**：`releases/OnlyChat-v0.2.0-release.apk`（启用 R8 混淆压缩与 Baseline Profile，包名 `dev.onlychat.app`，使用 debug key 签名便于自用）
-  * **Debug**：`releases/OnlyChat-v0.2.0-debug.apk`（包名 `dev.onlychat.app.debug`，可与 Release 并存但数据互相独立）
+  * **Release（自用测流畅度推荐）**：`releases/OnlyChat-v0.3.0-release.apk`（`3.7 MB`，启用 R8 混淆压缩与 Baseline Profile，包名 `dev.onlychat.app`，使用 debug key 签名便于自用）
+  * **Debug**：`releases/OnlyChat-v0.3.0-debug.apk`（`32 MB`，包名 `dev.onlychat.app.debug`，可与 Release 并存但数据互相独立）
 * **后续版本发布规范**：每次可测里程碑递增 `app/build.gradle.kts` 中的 `versionCode` / `versionName`，执行 `exportDebugApk` 与 `exportReleaseApk` 导出到 `releases/`，更新本 `DEVLOG.md` 并提交 Git Commit + Tag。
 * **工具链**：AGP `8.10.1`、`compileSdk = 36`（已安装 `platforms;android-36`）、`minSdk = 29`、`targetSdk = 35`、Compose BOM `2025.10.00`、`material3 = 1.4.0`、`profileinstaller = 1.4.1`。
 * **本机已验证构建命令**（Gradle 需要本机 native 库/Maven 访问，需 `BypassSandbox: true`）：
@@ -22,14 +22,17 @@
   3. **UI 规范**：严格遵循 Material Design 3（参考 sing-box for Android 的清爽风格）+ 统一 Material Symbols Rounded 矢量图标；参数面板必须用直白中文解释每个参数的含义并标注实际线上传输名（如 `便宜优先 (:floor)`），绝不阉割 API 能力。
   4. **拒绝臃肿**：不做本地 Agent、不做 MCP、不做终端沙盒。
 * **代码模块地图 (`app/src/main/java/dev/onlychat/app/`)**：
-  * `data/model/`：`ApiPolicy.kt`（三大服务商策略 + 四层合并 + `extra_body` 深度合并）、`MessageModels.kt`（`MessagePart` + `metadataJson`、`ModelSnapshot`、`MessageUsage`、`WireTrace`）
-  * `data/db/`：`Entities.kt`、`Daos.kt`、`OnlyChatDatabase.kt`（Room + 多版本节点 `MessageNode`/`MessageVariant` + `MessageVariantFtsEntity` FTS4）
+  * `data/model/`：`ApiPolicy.kt`（三大服务商策略 + 四层合并 + `extra_body` 深度合并）、`MessageModels.kt`（`MessagePart` + `metadataJson`、`ModelSnapshot`、`MessageUsage`、`WireTrace`）、`PromptAssembler.kt`（角色核心提示词 + 模块组合与会话覆写解析）
+  * `data/db/`：`Entities.kt`、`Daos.kt`、`OnlyChatDatabase.kt`（Room v2 + `MIGRATION_1_2` + `PromptModuleEntity` + `AssistantEntity` + 多版本节点 `MessageNode`/`MessageVariant` + `MessageVariantFtsEntity` FTS4）
+  * `data/importer/`：`ImportModels.kt`、`StreamingJsonReader.kt`（零依赖流式 JSON 读取器）、`CherryStudioImporter.kt`（`.zip`/`.json` 流式导入 + 临时 SQLite 块索引）、`RikkaHubImporter.kt`（`.zip`/`.db` 只读游标分页导入 + 全变体与元数据保真）
   * `data/prefs/`：`UiPrefs.kt`（主题模式、动态取色、纯黑背景、触感反馈偏好）
-  * `data/repository/`：`ChatRepository.kt`（默认服务商预置与 CRUD）
+  * `data/repository/`：`ChatRepository.kt`（默认服务商/助手/提示词模块预置与 CRUD）
   * `api/`：`RequestBuilder.kt`（OpenRouter / NanoGPT / Gemini 原生 REST 请求构造）、`LlmStreamingClient.kt`（OkHttp SSE 流式 + `/models` 拉取）
+  * `ui/assistants/`：`AssistantsScreen.kt`（`角色 / 提示词模块` 双标签页管理）、`AssistantDetailScreen.kt`（角色编辑、模块挂载排序、实时合成预览）
+  * `ui/importer/`：`ImportScreen.kt`（文件选择、Dry-Run 预扫描、冲突策略选择与实时导入进度）
   * `ui/common/`：`Haptics.kt`（统一触感反馈工具）、`SettingsGroup.kt`（连接式分组卡片、`SwitchItem`、`ChoiceItem`、`SegmentedChoice`、`SliderItem`）
   * `ui/markdown/`：`MarkdownBlock.kt`、`MarkdownParser.kt`（CommonMark GFM + 流式未闭合代码块检测）、`CodeHighlighter.kt`（后台词法高亮 + LRU 缓存）、`MarkdownBlockViews.kt`
-  * `ui/chat/`：`ChatViewModel.kt`（块级扁平化 + 55ms 节流 + 多版本切换/重生成）、`ChatScreen.kt`、`ChatComponents.kt`、`Composer.kt`、`ConversationDrawer.kt`、`ModelPickerSheet.kt`、`SystemPromptDialog.kt`
+  * `ui/chat/`：`ChatViewModel.kt`（块级扁平化 + 55ms 节流 + 多版本切换/重生成 + 角色筛选与模块合成）、`ChatScreen.kt`、`ChatComponents.kt`、`Composer.kt`、`ConversationDrawer.kt`（角色筛选条 + 分组列表 + 长按移动/置顶/删除）、`ModelPickerSheet.kt`、`SystemPromptDialog.kt`
   * `ui/policy/`：`PolicyBottomSheet.kt`（三标签页 `路由 / 生成 / 高级` + 固定头部 ID 预览 + 底部操作栏）
   * `ui/inspector/`：`WireInspectorSheet.kt`（`请求 / 响应 / 请求头` 三标签页检视器）
   * `ui/settings/`：`SettingsScreen.kt`（`LargeTopAppBar` + 分组外观/服务商/数据/关于）、`ProviderDetailScreen.kt`（全屏服务商编辑页）
@@ -197,3 +200,24 @@
   * Grep 规范检查通过（`ui/` 下无 15–17dp / 30dp / 34dp 残余尺寸，`performHapticFeedback` 接入完整，29 处 `rememberHaptics` 调用）。
   * `testDebugUnitTest assembleDebug assembleRelease exportDebugApk exportReleaseApk --no-daemon` 全部通过（`BUILD SUCCESSFUL`，R8 minify 与 `lintVitalRelease` 均通过）。
 * **下一步**：等待用户安装 **Release 包**进行真机流畅度、动画手感、震动强度、策略面板结构与新图标反馈，随后推进 **Phase 2（Cherry Studio + RikkaHub 大文件流式导入器）**。
+
+### 2026-12-19 — Session #6：v0.3.0 角色/提示词模块化体系 + Phase 2 历史记录流式导入器
+* **完成内容**：
+  1. **Room 数据库 v1 → v2 迁移与数据模型**：
+     * 新增 `PromptModuleEntity`（可复用提示词模块）与 `AssistantEntity`（角色，支持核心提示词 + 有序 `moduleIdsJson` 组合），`ConversationEntity` / `ConversationSummary` 新增 `assistantId`（默认归入 `assistant-default`），并保留 `systemPrompt` 作为单会话临时覆写。
+     * 实现无损迁移 `MIGRATION_1_2` 并导出 `app/schemas/dev.onlychat.app.data.db.OnlyChatDatabase/2.json`。
+     * 新增 `PromptAssembler.kt`（核心提示词 + 有序模块拼接，单会话覆写优先）与 3 个开箱即用的示例模块（`仅用简体中文`、`简洁直给`、`代码块标注语言`）。
+  2. **角色与提示词模块化 UI**：
+     * 抽屉顶部新增角色筛选 `FilterChip` 横向栏（带计数徽标），「新对话」按钮文案随所选角色动态变化；对话长按菜单新增「移动到其他角色」；底部新增「角色与提示词模块」入口。
+     * 新增 `AssistantsScreen`（`角色 / 提示词模块` 双标签页 + `HorizontalPager` + 新建/编辑模块弹窗）与 `AssistantDetailScreen`（基本信息、核心提示词、已挂载模块上移/下移/移除、未挂载模块一键点击添加、当场新建并自动挂载、最终合成提示词实时预览、删除角色安全迁移历史对话回默认助手）。
+     * `SystemPromptDialog` 顶部新增角色继承说明，点击「恢复继承」即可清空单会话覆写。
+  3. **Phase 2 历史记录流式导入器 (`data/importer/` + `ui/importer/`)**：
+     * 编写零依赖纯 Kotlin `StreamingJsonReader.kt`，避免 50MB+ JSON 解析 OOM。
+     * `CherryStudioImporter`：支持 `.zip`/`.json` 流式解包；使用临时 SQLite `BlockStore` 索引 `message_blocks`；解析双层编码的 `persist:cherry-studio` 映射角色与标题；孤立 Topic 自动归入「Cherry Studio（未分类）」；支持 `SKIP / OVERWRITE / IMPORT_AS_COPY` 冲突策略与 Dry-Run 预扫描；结束时在 `finally` 清理临时文件。
+     * `RikkaHubImporter`：支持 `.zip`/`.db` 只读 SQLite 游标分页导入；解析 `settings.json` 角色；**完整保留全部多版本变体（1..34）与 `select_index`**；无损保留 `thoughtSignature` / `openrouter_reasoning_details` 至 `metadataJson` 以及 `isContextCheckpoint`、`modelSnapshot`、`usage`；支持 Dry-Run 预扫描与冲突策略；结束时清理临时文件。
+     * 新增 `ImportScreen` 并正式启用设置页「导入历史记录」入口（文件选择、自动识别格式、预扫描统计、冲突策略、实时进度与导入汇总）。
+  4. **隐私合规与测试验证**：
+     * 全程严格只读 Schema / 键名，**未读取任何真实备份聊天正文**。
+     * 新增合成数据单元测试：`PromptAssemblerTest`、`CherryStudioImporterTest`、`RikkaHubImporterTest`。
+     * 执行 `testDebugUnitTest assembleDebug assembleRelease exportDebugApk exportReleaseApk --no-daemon`，全部通过（`BUILD SUCCESSFUL in 1m 33s`），导出 `releases/OnlyChat-v0.3.0-debug.apk`（`32 MB`）与 `releases/OnlyChat-v0.3.0-release.apk`（`3.7 MB`）。
+* **下一步**：用户在真机使用 `v0.3.0` Release 包实际导入两份历史备份并开始日常自用；根据真实体验继续打磨细节、导入性能或 FTS 中文分词检索。
