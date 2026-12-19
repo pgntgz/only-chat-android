@@ -33,9 +33,12 @@ fun OnlyChatApp(
 
     val themeMode by uiPrefs.themeMode.collectAsStateWithLifecycle()
     val dynamicColor by uiPrefs.dynamicColor.collectAsStateWithLifecycle()
+    val colorPreset by uiPrefs.colorPreset.collectAsStateWithLifecycle()
     val pureBlack by uiPrefs.pureBlack.collectAsStateWithLifecycle()
     val hapticsEnabled by uiPrefs.haptics.collectAsStateWithLifecycle()
     val fontScale by uiPrefs.fontScale.collectAsStateWithLifecycle()
+    val customFontFile by uiPrefs.customFontFile.collectAsStateWithLifecycle()
+    val customFontLabel by uiPrefs.customFontLabel.collectAsStateWithLifecycle()
     val enterToSend by uiPrefs.enterToSend.collectAsStateWithLifecycle()
     val autoScrollStreaming by uiPrefs.autoScrollStreaming.collectAsStateWithLifecycle()
     val showUsageBar by uiPrefs.showUsageBar.collectAsStateWithLifecycle()
@@ -146,9 +149,12 @@ fun OnlyChatApp(
                 assistants = uiState.assistants,
                 themeMode = themeMode,
                 dynamicColor = dynamicColor,
+                colorPreset = colorPreset,
                 pureBlack = pureBlack,
                 hapticsEnabled = hapticsEnabled,
                 fontScale = fontScale,
+                customFontFile = customFontFile,
+                customFontLabel = customFontLabel,
                 enterToSend = enterToSend,
                 autoScrollStreaming = autoScrollStreaming,
                 showUsageBar = showUsageBar,
@@ -157,6 +163,9 @@ fun OnlyChatApp(
                 compactPrompt = compactPrompt,
                 onThemeModeChange = uiPrefs::setThemeMode,
                 onDynamicColorChange = uiPrefs::setDynamicColor,
+                onColorPresetChange = uiPrefs::setColorPreset,
+                onCustomFontChange = uiPrefs::setCustomFont,
+                onClearCustomFont = uiPrefs::clearCustomFont,
                 onPureBlackChange = uiPrefs::setPureBlack,
                 onHapticsChange = uiPrefs::setHaptics,
                 onFontScaleChange = uiPrefs::setFontScale,

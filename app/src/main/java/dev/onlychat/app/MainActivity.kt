@@ -9,10 +9,14 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Density
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.onlychat.app.data.prefs.FontManager
 import dev.onlychat.app.ui.OnlyChatApp
 import dev.onlychat.app.ui.chat.ChatViewModel
 import dev.onlychat.app.ui.common.LocalHapticsEnabled
@@ -26,10 +30,16 @@ class MainActivity : ComponentActivity() {
         val app = application as OnlyChatApplication
         setContent {
             val themeMode by app.uiPrefs.themeMode.collectAsStateWithLifecycle()
-            val dynamicColor by app.uiPrefs.dynamicColor.collectAsStateWithLifecycle()
+            val colorPreset by app.uiPrefs.colorPreset.collectAsStateWithLifecycle()
             val pureBlack by app.uiPrefs.pureBlack.collectAsStateWithLifecycle()
             val hapticsEnabled by app.uiPrefs.haptics.collectAsStateWithLifecycle()
             val fontScale by app.uiPrefs.fontScale.collectAsStateWithLifecycle()
+            val customFontFile by app.uiPrefs.customFontFile.collectAsStateWithLifecycle()
+            val context = LocalContext.current
+            val appFontFamily = remember(customFontFile) {
+                if (customFontFile.isBlank()) FontFamily.Default
+                else FontManager.loadFontFamily(context, customFontFile)
+            }
             val darkTheme = resolveDarkTheme(themeMode)
             val baseDensity = LocalDensity.current
 
@@ -58,8 +68,9 @@ class MainActivity : ComponentActivity() {
             ) {
                 OnlyChatTheme(
                     themeMode = themeMode,
-                    dynamicColor = dynamicColor,
-                    pureBlack = pureBlack
+                    colorPreset = colorPreset,
+                    pureBlack = pureBlack,
+                    fontFamily = appFontFamily
                 ) {
                     val vm: ChatViewModel = viewModel(
                         factory = ChatViewModel.Factory(app.repository, app.llmClient, app.uiPrefs)

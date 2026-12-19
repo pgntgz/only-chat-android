@@ -346,21 +346,26 @@ class ChatViewModel(
             } else if (v.role == MessageRole.USER) {
                 turn++
                 val nextAssistantNode = nodes.getOrNull(i + 1)
-                val nextAssistantModel = nextAssistantNode?.let { next ->
+                val nextAssistantVariant = nextAssistantNode?.let { next ->
                     val nv = next.variants.sortedBy { it.variantIndex }
                         .getOrNull(next.node.selectedVariantIndex)
-                    if (nv != null && nv.role == MessageRole.ASSISTANT && !nv.isContextCheckpoint) {
-                        nv.modelSnapshotJson?.let {
-                            runCatching { repository.json.decodeFromString<ModelSnapshot>(it).effectiveModelId }.getOrNull()
-                        }
-                    } else null
+                    if (nv != null && nv.role == MessageRole.ASSISTANT && !nv.isContextCheckpoint) nv else null
                 }
+                val nextAssistantModel = nextAssistantVariant?.modelSnapshotJson?.let {
+                    runCatching { repository.json.decodeFromString<ModelSnapshot>(it).effectiveModelId }.getOrNull()
+                }
+                val nextAssistantPreview = nextAssistantVariant?.plainText
+                    ?.replace(Regex("\\s+"), " ")
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() }
+                    ?.take(110)
                 entries += TimelineEntry(
                     nodeId = nw.node.id,
                     turnNumber = turn,
                     isCompaction = false,
                     isBookmarked = nw.node.isBookmarked || (nextAssistantNode?.node?.isBookmarked == true),
-                    preview = v.plainText.replace('\n', ' ').ifBlank { "(空消息)" }.take(100),
+                    preview = v.plainText.replace(Regex("\\s+"), " ").trim().ifBlank { "(空消息)" }.take(110),
+                    assistantPreview = nextAssistantPreview,
                     assistantModel = nextAssistantModel,
                     timestamp = v.createdAt
                 )

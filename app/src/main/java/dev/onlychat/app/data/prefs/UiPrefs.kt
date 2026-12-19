@@ -11,6 +11,21 @@ enum class ThemeMode(val label: String) {
     DARK("深色")
 }
 
+enum class AppColorPreset(
+    val label: String,
+    val description: String,
+    val swatchPrimary: Long,
+    val swatchSurfaceDark: Long,
+    val swatchSurfaceLight: Long
+) {
+    DYNAMIC("动态取色", "跟随系统壁纸", 0xFF5250C4, 0xFF141418, 0xFFF7F7FA),
+    INDIGO("静谧靛蓝", "柔和低饱和日常色", 0xFF6B6CE6, 0xFF13131A, 0xFFF6F6FB),
+    WARM_PAPER("暖纸阅读", "舒适米纸 / 暖灰夜读", 0xFFB87948, 0xFF1A1612, 0xFFF8F3EC),
+    SLATE_INK("深邃墨蓝", "克制编辑感，适合代码", 0xFF5B87B0, 0xFF11161C, 0xFFF2F5F8),
+    SAGE("苔绿护眼", "低对比柔和青灰绿", 0xFF5C8D73, 0xFF121815, 0xFFF2F6F3),
+    DUSK_ROSE("暮光雾紫", "沉静灰粉与晚霞紫", 0xFF9E6B8A, 0xFF191317, 0xFFF8F2F5)
+}
+
 data class CompactPromptPreset(
     val id: String,
     val name: String,
@@ -68,6 +83,21 @@ class UiPrefs(context: Context) {
     private val _dynamicColor = MutableStateFlow(prefs.getBoolean(KEY_DYNAMIC_COLOR, true))
     val dynamicColor: StateFlow<Boolean> = _dynamicColor.asStateFlow()
 
+    private val _colorPreset = MutableStateFlow(
+        runCatching {
+            val saved = prefs.getString(KEY_COLOR_PRESET, null)
+            if (saved != null) AppColorPreset.valueOf(saved)
+            else if (prefs.getBoolean(KEY_DYNAMIC_COLOR, true)) AppColorPreset.DYNAMIC else AppColorPreset.INDIGO
+        }.getOrDefault(AppColorPreset.DYNAMIC)
+    )
+    val colorPreset: StateFlow<AppColorPreset> = _colorPreset.asStateFlow()
+
+    private val _customFontFile = MutableStateFlow(prefs.getString(KEY_CUSTOM_FONT_FILE, "").orEmpty())
+    val customFontFile: StateFlow<String> = _customFontFile.asStateFlow()
+
+    private val _customFontLabel = MutableStateFlow(prefs.getString(KEY_CUSTOM_FONT_LABEL, "").orEmpty())
+    val customFontLabel: StateFlow<String> = _customFontLabel.asStateFlow()
+
     private val _pureBlack = MutableStateFlow(prefs.getBoolean(KEY_PURE_BLACK, false))
     val pureBlack: StateFlow<Boolean> = _pureBlack.asStateFlow()
 
@@ -106,7 +136,42 @@ class UiPrefs(context: Context) {
 
     fun setDynamicColor(enabled: Boolean) {
         _dynamicColor.value = enabled
-        prefs.edit().putBoolean(KEY_DYNAMIC_COLOR, enabled).apply()
+        val nextPreset = if (enabled) AppColorPreset.DYNAMIC else {
+            if (_colorPreset.value == AppColorPreset.DYNAMIC) AppColorPreset.INDIGO else _colorPreset.value
+        }
+        _colorPreset.value = nextPreset
+        prefs.edit()
+            .putBoolean(KEY_DYNAMIC_COLOR, enabled)
+            .putString(KEY_COLOR_PRESET, nextPreset.name)
+            .apply()
+    }
+
+    fun setColorPreset(preset: AppColorPreset) {
+        _colorPreset.value = preset
+        val isDynamic = preset == AppColorPreset.DYNAMIC
+        _dynamicColor.value = isDynamic
+        prefs.edit()
+            .putString(KEY_COLOR_PRESET, preset.name)
+            .putBoolean(KEY_DYNAMIC_COLOR, isDynamic)
+            .apply()
+    }
+
+    fun setCustomFont(fileName: String, label: String) {
+        _customFontFile.value = fileName
+        _customFontLabel.value = label
+        prefs.edit()
+            .putString(KEY_CUSTOM_FONT_FILE, fileName)
+            .putString(KEY_CUSTOM_FONT_LABEL, label)
+            .apply()
+    }
+
+    fun clearCustomFont() {
+        _customFontFile.value = ""
+        _customFontLabel.value = ""
+        prefs.edit()
+            .remove(KEY_CUSTOM_FONT_FILE)
+            .remove(KEY_CUSTOM_FONT_LABEL)
+            .apply()
     }
 
     fun setPureBlack(enabled: Boolean) {
@@ -160,6 +225,9 @@ class UiPrefs(context: Context) {
     private companion object {
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_DYNAMIC_COLOR = "dynamic_color"
+        const val KEY_COLOR_PRESET = "color_preset"
+        const val KEY_CUSTOM_FONT_FILE = "custom_font_file"
+        const val KEY_CUSTOM_FONT_LABEL = "custom_font_label"
         const val KEY_PURE_BLACK = "pure_black"
         const val KEY_HAPTICS = "haptics"
         const val KEY_FONT_SCALE = "font_scale"

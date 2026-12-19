@@ -800,13 +800,13 @@ fun AssistantFooterView(
                 )
             }
 
-            // Right side: concise upload / cache / download token metrics by default (no emoji!)
+            // Right side: concise upload / cache / download token metrics + direct Wire Inspector button
+            Spacer(Modifier.weight(1f))
             if (showUsageBar) {
                 val up = item.promptTokens
                 val down = item.completionTokens
                 val cached = item.cachedTokens ?: 0
                 if (up != null || down != null) {
-                    Spacer(Modifier.weight(1f))
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
@@ -816,7 +816,7 @@ fun AssistantFooterView(
                             }
                             .padding(horizontal = 4.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         if (up != null) {
                             Text(
@@ -828,7 +828,7 @@ fun AssistantFooterView(
                         if (cached > 0) {
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                                color = MaterialTheme.colorScheme.surfaceContainerHighest
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -838,13 +838,13 @@ fun AssistantFooterView(
                                     Icon(
                                         painter = painterResource(R.drawable.ic_layers),
                                         contentDescription = "缓存命中",
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(11.dp)
                                     )
                                     Text(
                                         text = formatCompactCount(cached),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        color = MaterialTheme.colorScheme.primary
                                     )
                                 }
                             }
@@ -857,6 +857,22 @@ fun AssistantFooterView(
                             )
                         }
                     }
+                }
+            }
+            if (!item.wireTraceJson.isNullOrBlank()) {
+                IconButton(
+                    onClick = {
+                        haptics.tick()
+                        onInspectWire()
+                    },
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_data_object),
+                        contentDescription = "查看请求详情 (Wire Inspector)",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(17.dp)
+                    )
                 }
             }
         }

@@ -32,19 +32,21 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -234,6 +236,7 @@ enum class ThinkingSliderLevel(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatComposer(
     inputText: String,
@@ -402,208 +405,74 @@ fun ChatComposer(
                         }
                     }
 
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                        modifier = Modifier.padding(horizontal = 14.dp)
-                    )
-
-                    // Bottom toolbar: Left = Model picker + clean secondary menu, Right = Thinking slider trigger
+                    // Unified bottom toolbar (no hard divider splitting the composer)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
-                            .padding(horizontal = 10.dp),
+                            .height(46.dp)
+                            .padding(start = 10.dp, end = 10.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Left: Model selector pill (brand logo + concise model name)
-                        val shortModelName = remember(modelName) {
-                            if (modelName.contains('/')) modelName.substringAfter('/') else modelName
-                        }
+                        // Left: Compact provider logo-only model switcher (full model name is in TopAppBar)
                         Surface(
                             onClick = {
                                 haptics.tick()
                                 onOpenModelPicker()
                             },
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.58f),
-                            modifier = Modifier
-                                .height(34.dp)
-                                .widthIn(max = 204.dp)
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.62f),
+                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)),
+                            modifier = Modifier.size(34.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
+                            Box(contentAlignment = Alignment.Center) {
                                 BrandBadge(
                                     modelId = modelId,
                                     providerType = providerType,
                                     providerName = providerName,
-                                    size = 17.dp
-                                )
-                                Text(
-                                    text = shortModelName,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_expand_more),
-                                    contentDescription = "切换模型",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
+                                    size = 19.dp
                                 )
                             }
                         }
 
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(8.dp))
 
-                        // Secondary tools menu (clean, subtle icon button with indicator dot)
+                        // Secondary tools trigger (opens modern MD3 ModalBottomSheet)
                         val anyQuickActive = webSearchActive || routingActive
-                        Box {
-                            Surface(
-                                onClick = {
-                                    haptics.tick()
-                                    showQuickMenu = true
-                                },
-                                shape = CircleShape,
-                                color = if (anyQuickActive) {
-                                    MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f)
-                                } else {
-                                    Color.Transparent
-                                },
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    BadgedBox(
-                                        badge = {
-                                            if (anyQuickActive) {
-                                                Badge(
-                                                    containerColor = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(6.dp)
-                                                )
-                                            }
+                        Surface(
+                            onClick = {
+                                haptics.tick()
+                                showQuickMenu = true
+                            },
+                            shape = CircleShape,
+                            color = if (anyQuickActive) {
+                                MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.78f)
+                            } else {
+                                Color.Transparent
+                            },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                BadgedBox(
+                                    badge = {
+                                        if (anyQuickActive) {
+                                            Badge(
+                                                containerColor = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(6.dp)
+                                            )
                                         }
-                                    ) {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_more_horiz),
-                                            contentDescription = "快捷选项",
-                                            tint = if (anyQuickActive) {
-                                                MaterialTheme.colorScheme.onSurface
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                            modifier = Modifier.size(20.dp)
-                                        )
                                     }
-                                }
-                            }
-
-                            DropdownMenu(
-                                expanded = showQuickMenu,
-                                onDismissRequest = { showQuickMenu = false }
-                            ) {
-                                DropdownMenuItem(
-                                    leadingIcon = {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_public),
-                                            contentDescription = null,
-                                            tint = if (webSearchActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    },
-                                    text = {
-                                        Column {
-                                            Text("联网搜索")
-                                            Text(
-                                                text = if (webSearchActive) "已开启" else "已关闭",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    },
-                                    trailingIcon = {
-                                        if (webSearchActive) {
-                                            Icon(
-                                                painter = painterResource(R.drawable.ic_check),
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    },
-                                    onClick = {
-                                        showQuickMenu = false
-                                        haptics.toggle(!webSearchActive)
-                                        onToggleWebSearch()
-                                    }
-                                )
-
-                                if (routingLabel != null && onCycleRouting != null) {
-                                    DropdownMenuItem(
-                                        leadingIcon = {
-                                            Icon(
-                                                painter = painterResource(R.drawable.ic_route),
-                                                contentDescription = null,
-                                                tint = if (routingActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(20.dp)
-                                            )
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_more_horiz),
+                                        contentDescription = "快捷选项",
+                                        tint = if (anyQuickActive) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
                                         },
-                                        text = {
-                                            Column {
-                                                Text("路由偏好")
-                                                Text(
-                                                    text = routingLabel,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        },
-                                        onClick = {
-                                            showQuickMenu = false
-                                            haptics.tick()
-                                            onCycleRouting()
-                                        }
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
-
-                                if (canCompact) {
-                                    DropdownMenuItem(
-                                        leadingIcon = {
-                                            Icon(
-                                                painter = painterResource(R.drawable.ic_compress),
-                                                contentDescription = null,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        },
-                                        text = { Text("压缩上下文") },
-                                        onClick = {
-                                            showQuickMenu = false
-                                            haptics.tick()
-                                            onOpenCompact()
-                                        }
-                                    )
-                                }
-
-                                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-                                DropdownMenuItem(
-                                    leadingIcon = {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_tune),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    },
-                                    text = { Text("完整 API 策略与参数") },
-                                    onClick = {
-                                        showQuickMenu = false
-                                        haptics.tick()
-                                        onOpenPolicy()
-                                    }
-                                )
                             }
                         }
 
@@ -618,10 +487,13 @@ fun ChatComposer(
                             },
                             shape = RoundedCornerShape(16.dp),
                             color = when {
-                                showThinkingSlider -> MaterialTheme.colorScheme.primaryContainer
-                                thinkingActive -> MaterialTheme.colorScheme.secondaryContainer
+                                showThinkingSlider -> MaterialTheme.colorScheme.surfaceContainerHighest
+                                thinkingActive -> MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f)
                                 else -> Color.Transparent
                             },
+                            border = if (showThinkingSlider || thinkingActive) {
+                                BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = if (showThinkingSlider) 0.55f else 0.35f))
+                            } else null,
                             modifier = Modifier.height(34.dp)
                         ) {
                             Row(
@@ -630,8 +502,7 @@ fun ChatComposer(
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 val fg = when {
-                                    showThinkingSlider -> MaterialTheme.colorScheme.onPrimaryContainer
-                                    thinkingActive -> MaterialTheme.colorScheme.onSecondaryContainer
+                                    showThinkingSlider || thinkingActive -> MaterialTheme.colorScheme.primary
                                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                                 }
                                 Icon(
@@ -650,6 +521,213 @@ fun ChatComposer(
                                     maxLines = 1
                                 )
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showQuickMenu) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showQuickMenu = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "快捷工具",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+
+                // Web Search Toggle Row
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    onClick = {
+                        haptics.toggle(!webSearchActive)
+                        onToggleWebSearch()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (webSearchActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            else MaterialTheme.colorScheme.surfaceContainerHighest,
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_public),
+                                    contentDescription = null,
+                                    tint = if (webSearchActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "联网搜索",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (webSearchActive) "已启用实时网络检索" else "仅使用模型自身知识",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = webSearchActive,
+                            onCheckedChange = {
+                                haptics.toggle(it)
+                                onToggleWebSearch()
+                            }
+                        )
+                    }
+                }
+
+                // Routing Preference Row
+                if (routingLabel != null && onCycleRouting != null) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        onClick = {
+                            haptics.tick()
+                            onCycleRouting()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (routingActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_route),
+                                        contentDescription = null,
+                                        tint = if (routingActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "路由偏好",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "轻点切换 · 当前：$routingLabel",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHighest
+                            ) {
+                                Text(
+                                    text = routingLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (routingActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Action Row: Compact Context & Full API Policy
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (canCompact) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            onClick = {
+                                showQuickMenu = false
+                                haptics.tick()
+                                onOpenCompact()
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_compress),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "压缩上下文",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        onClick = {
+                            showQuickMenu = false
+                            haptics.tick()
+                            onOpenPolicy()
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_tune),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "API 策略",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1
+                            )
                         }
                     }
                 }
