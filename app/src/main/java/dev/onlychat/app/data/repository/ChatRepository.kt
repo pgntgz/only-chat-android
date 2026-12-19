@@ -216,11 +216,8 @@ class ChatRepository(private val db: OnlyChatDatabase) {
     suspend fun searchConversations(rawQuery: String): List<ConversationSummary> {
         val cleaned = rawQuery.trim()
         if (cleaned.isEmpty()) return emptyList()
-        val ftsQuery = cleaned.replace("\"", "").split(Regex("\\s+"))
-            .filter { it.isNotEmpty() }
-            .joinToString(" ") { "\"$it\"*" }
         return runCatching {
-            db.conversationDao().searchSummaries(cleaned, ftsQuery.ifEmpty { "\"$cleaned\"*" })
+            db.conversationDao().searchSummaries(cleaned)
         }.getOrDefault(emptyList())
     }
 
@@ -229,6 +226,7 @@ class ChatRepository(private val db: OnlyChatDatabase) {
 
     suspend fun upsertModel(model: ModelPresetEntity) = db.modelPresetDao().upsert(model)
     suspend fun upsertModels(models: List<ModelPresetEntity>) = db.modelPresetDao().upsertAll(models)
+    suspend fun setModelFavorite(id: String, favorite: Boolean) = db.modelPresetDao().setFavorite(id, favorite)
     suspend fun deleteModel(id: String) = db.modelPresetDao().deleteById(id)
 
     suspend fun upsertAssistant(assistant: AssistantEntity) = db.assistantDao().upsert(assistant)

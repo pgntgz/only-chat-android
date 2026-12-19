@@ -191,6 +191,7 @@ class ChatViewModel(
     private val streamingOverlay = MutableStateFlow<StreamingSnapshot?>(null)
     private val searchQuery = MutableStateFlow("")
     private val searchResults = MutableStateFlow<List<ConversationSummary>>(emptyList())
+    private var searchJob: Job? = null
     private val inspectingWireTrace = MutableStateFlow<WireTrace?>(null)
     private val statusBanner = MutableStateFlow<String?>(null)
 
@@ -586,11 +587,47 @@ class ChatViewModel(
 
     fun onSearchQueryChange(query: String) {
         searchQuery.value = query
+        searchJob?.cancel()
+        if (query.isBlank()) {
+            searchResults.value = emptyList()
+            return
+        }
+        searchJob = viewModelScope.launch {
+            val res = repository.searchConversations(query)
+            if (searchQuery.value == query) {
+                searchResults.value = res
+            }
+        }
+    }
+
+    fun renameConversation(id: String, newTitle: String) {
+        val cleaned = newTitle.trim()
+        if (cleaned.isEmpty()) return
         viewModelScope.launch {
-            searchResults.value = if (query.isBlank()) {
-                emptyList()
+            repository.updateConversationTitle(id, cleaned)
+        }
+    }
+
+    fun regenerateConversationTitle(conversationId: String) {
+        viewModelScope.launch {
+            val nodes = repository.getMessages(conversationId)
+            val userText = nodes.firstNotNullOfOrNull { nw ->
+                nw.variants.firstOrNull { it.role == MessageRole.USER && it.plainText.isNotBlank() }?.plainText
+            }.orEmpty()
+            val assistantText = nodes.firstNotNullOfOrNull { nw ->
+                nw.variants.firstOrNull { it.role == MessageRole.ASSISTANT && it.plainText.isNotBlank() }?.plainText
+            }.orEmpty()
+            if (userText.isBlank() && assistantText.isBlank()) {
+                statusBanner.value = "对话内容为空，无法生成标题"
+                return@launch
+            }
+            statusBanner.value = "正在生成标题…"
+            val generated = generateTitleForContent(userText, assistantText)
+            if (!generated.isNullOrBlank()) {
+                repository.updateConversationTitle(conversationId, generated)
+                statusBanner.value = "已更新标题：$generated"
             } else {
-                repository.searchConversations(query)
+                statusBanner.value = "生成标题失败，请检查辅助模型或 API Key"
             }
         }
     }
@@ -746,6 +783,10 @@ class ChatViewModel(
 
     fun saveModel(model: ModelPresetEntity) {
         viewModelScope.launch { repository.upsertModel(model) }
+    }
+
+    fun toggleModelFavorite(modelId: String, favorite: Boolean) {
+        viewModelScope.launch { repository.setModelFavorite(modelId, favorite) }
     }
 
     fun deleteModel(id: String) {
@@ -1080,60 +1121,66 @@ class ChatViewModel(
         viewModelScope.launch {
             val conv = repository.getConversation(conversationId) ?: return@launch
             if (conv.title.isNotBlank() && conv.title != "新对话") return@launch
-
-            val s = _uiState.value
-            val auxId = uiPrefs.auxModelId.value
-            val model = (if (auxId.isNotBlank()) s.models.firstOrNull { it.id == auxId } else null)
-                ?: s.activeModel
-                ?: return@launch
-            val provider = s.providers.firstOrNull { it.id == model.providerId }
-                ?: s.activeProvider
-                ?: return@launch
-            if (provider.apiKey.isBlank()) return@launch
-
-            val providerType = runCatching { ProviderType.valueOf(provider.type) }
-                .getOrDefault(ProviderType.OPENAI_COMPAT)
-
-            val prompt = buildString {
-                append("请为以下对话生成一个简短、准确、自然的中文标题（不超过12个字），只输出标题本身，不要引号、书名号或句号。\n\n")
-                append("用户：").append(userText.take(400)).append('\n')
-                append("助手：").append(assistantText.take(400))
-            }
-
-            val reqPolicy = ApiPolicy(
-                maxTokens = 64,
-                temperature = 0.3,
-                autoMinThinking = true
-            )
-            val built = RequestBuilder.buildRequest(
-                providerType = providerType,
-                baseUrl = provider.baseUrl,
-                apiKey = provider.apiKey,
-                baseModelId = model.baseModelId,
-                systemPrompt = "",
-                turns = listOf(ChatTurn(role = MessageRole.USER, parts = listOf(MessagePart.Text(prompt)))),
-                policy = reqPolicy
-            )
-
-            val buf = StringBuilder()
-            runCatching {
-                llmClient.stream(providerType, built).collect { ev ->
-                    if (ev is StreamEvent.TextDelta) buf.append(ev.text)
-                }
-            }
-
-            val cleaned = buf.toString()
-                .lineSequence()
-                .map { it.trim() }
-                .firstOrNull { it.isNotBlank() }
-                ?.trim('"', '“', '”', '《', '》', '「', '」', '`', '.', '。', '：', ':')
-                ?.take(24)
-                ?.trim()
-
+            val cleaned = generateTitleForContent(userText, assistantText)
             if (!cleaned.isNullOrBlank()) {
                 repository.updateConversationTitle(conversationId, cleaned)
             }
         }
+    }
+
+    private suspend fun generateTitleForContent(
+        userText: String,
+        assistantText: String
+    ): String? {
+        val s = _uiState.value
+        val auxId = uiPrefs.auxModelId.value
+        val model = (if (auxId.isNotBlank()) s.models.firstOrNull { it.id == auxId } else null)
+            ?: s.activeModel
+            ?: return null
+        val provider = s.providers.firstOrNull { it.id == model.providerId }
+            ?: s.activeProvider
+            ?: return null
+        if (provider.apiKey.isBlank()) return null
+
+        val providerType = runCatching { ProviderType.valueOf(provider.type) }
+            .getOrDefault(ProviderType.OPENAI_COMPAT)
+
+        val prompt = buildString {
+            append("请为以下对话生成一个简短、准确、自然的中文标题（不超过12个字），只输出标题本身，不要引号、书名号或句号。\n\n")
+            append("用户：").append(userText.take(400)).append('\n')
+            append("助手：").append(assistantText.take(400))
+        }
+
+        val reqPolicy = ApiPolicy(
+            maxTokens = 64,
+            temperature = 0.3,
+            autoMinThinking = true
+        )
+        val built = RequestBuilder.buildRequest(
+            providerType = providerType,
+            baseUrl = provider.baseUrl,
+            apiKey = provider.apiKey,
+            baseModelId = model.baseModelId,
+            systemPrompt = "",
+            turns = listOf(ChatTurn(role = MessageRole.USER, parts = listOf(MessagePart.Text(prompt)))),
+            policy = reqPolicy
+        )
+
+        val buf = StringBuilder()
+        runCatching {
+            llmClient.stream(providerType, built).collect { ev ->
+                if (ev is StreamEvent.TextDelta) buf.append(ev.text)
+            }
+        }
+
+        return buf.toString()
+            .lineSequence()
+            .map { it.trim() }
+            .firstOrNull { it.isNotBlank() }
+            ?.trim('"', '“', '”', '《', '》', '「', '」', '`', '.', '。', '：', ':')
+            ?.take(24)
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
     }
 
     private suspend fun runContextCompaction(

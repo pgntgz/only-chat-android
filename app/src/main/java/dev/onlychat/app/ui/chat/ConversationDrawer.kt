@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import dev.onlychat.app.R
 import dev.onlychat.app.data.db.AssistantEntity
 import dev.onlychat.app.data.db.ConversationSummary
+import dev.onlychat.app.ui.common.RoleAvatar
 import dev.onlychat.app.ui.common.rememberHaptics
 import java.util.Calendar
 
@@ -112,6 +113,8 @@ fun ConversationDrawerContent(
     onNewConversation: () -> Unit,
     onSelectConversation: (String) -> Unit,
     onTogglePin: (String, Boolean) -> Unit,
+    onRenameConversation: (String, String) -> Unit,
+    onRegenerateTitle: (String) -> Unit,
     onMoveConversation: (String, String) -> Unit,
     onRequestDelete: (ConversationSummary) -> Unit,
     onOpenAssistants: () -> Unit,
@@ -121,6 +124,7 @@ fun ConversationDrawerContent(
 ) {
     val haptics = rememberHaptics()
     var movingSummary by remember { mutableStateOf<ConversationSummary?>(null) }
+    var renamingSummary by remember { mutableStateOf<ConversationSummary?>(null) }
     var showRolePicker by remember { mutableStateOf(false) }
 
     val activeAssistant = remember(assistants, selectedAssistantId) {
@@ -129,10 +133,10 @@ fun ConversationDrawerContent(
     }
     val effectiveAssistantId = activeAssistant?.id ?: selectedAssistantId
 
-    // Primary list ONLY shows conversations belonging to the active assistant
-    val baseList = if (searchQuery.isBlank()) summaries else searchResults
-    val listToShow = remember(baseList, effectiveAssistantId) {
-        baseList.filter { it.assistantId == effectiveAssistantId }
+    // Primary list ONLY shows conversations belonging to the active assistant.
+    // Never leak SearchScreen's global searchQuery into the drawer list.
+    val listToShow = remember(summaries, effectiveAssistantId) {
+        summaries.filter { it.assistantId == effectiveAssistantId }
     }
     val convCountByAssistant = remember(summaries) {
         summaries.groupingBy { it.assistantId }.eachCount()
@@ -172,15 +176,11 @@ fun ConversationDrawerContent(
                             .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_person),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .padding(start = 4.dp)
-                                .size(24.dp)
+                        RoleAvatar(
+                            name = activeAssistant?.name ?: "默认助手",
+                            size = 28.dp
                         )
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(10.dp))
                         Text(
                             text = activeAssistant?.name ?: "默认助手",
                             style = MaterialTheme.typography.titleLarge,
@@ -281,7 +281,7 @@ fun ConversationDrawerContent(
                 if (grouped.isEmpty()) {
                     item {
                         Text(
-                            text = if (searchQuery.isBlank()) "该角色下暂无对话" else "没有匹配的记录",
+                            text = "该角色下暂无对话",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp)
@@ -303,6 +303,8 @@ fun ConversationDrawerContent(
                             selected = activeConversationId == summary.id,
                             onClick = { onSelectConversation(summary.id) },
                             onTogglePin = { onTogglePin(summary.id, summary.isPinned) },
+                            onRename = { renamingSummary = summary },
+                            onRegenerateTitle = { onRegenerateTitle(summary.id) },
                             onMove = { movingSummary = summary },
                             onDelete = { onRequestDelete(summary) }
                         )
@@ -375,22 +377,6 @@ fun ConversationDrawerContent(
                         selected = false,
                         onClick = {
                             haptics.tick()
-                            onOpenHome()
-                        },
-                        icon = {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_app_glyph),
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        },
-                        label = { Text("首页") },
-                        modifier = Modifier.weight(1f)
-                    )
-                    NavigationDrawerItem(
-                        selected = false,
-                        onClick = {
-                            haptics.tick()
                             onOpenSettings()
                         },
                         icon = {
@@ -401,6 +387,22 @@ fun ConversationDrawerContent(
                             )
                         },
                         label = { Text("设置") },
+                        modifier = Modifier.weight(1f)
+                    )
+                    NavigationDrawerItem(
+                        selected = false,
+                        onClick = {
+                            haptics.tick()
+                            onOpenHome()
+                        },
+                        icon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_app_glyph),
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        label = { Text("首页") },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -427,6 +429,40 @@ fun ConversationDrawerContent(
                 onOpenAssistants()
             },
             onDismiss = { showRolePicker = false }
+        )
+    }
+
+    renamingSummary?.let { summary ->
+        var draftTitle by remember(summary.id) { mutableStateOf(summary.title) }
+        AlertDialog(
+            onDismissRequest = { renamingSummary = null },
+            title = { Text("重命名对话") },
+            text = {
+                TextField(
+                    value = draftTitle,
+                    onValueChange = { draftTitle = it },
+                    placeholder = { Text("输入对话标题…") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { renamingSummary = null }) {
+                    Text("取消")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = draftTitle.isNotBlank(),
+                    onClick = {
+                        haptics.confirm()
+                        onRenameConversation(summary.id, draftTitle)
+                        renamingSummary = null
+                    }
+                ) {
+                    Text("保存")
+                }
+            }
         )
     }
 
@@ -586,14 +622,12 @@ private fun RolePickerSheet(
                     ) {
                         ListItem(
                             leadingContent = {
-                                Icon(
-                                    painter = painterResource(
-                                        if (selected) R.drawable.ic_check_circle_filled else R.drawable.ic_person
-                                    ),
-                                    contentDescription = null,
-                                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(22.dp)
-                                )
+                                Box(contentAlignment = Alignment.Center) {
+                                    RoleAvatar(
+                                        name = assistant.name,
+                                        size = 36.dp
+                                    )
+                                }
                             },
                             headlineContent = {
                                 Text(
@@ -643,6 +677,8 @@ private fun DrawerConversationRow(
     selected: Boolean,
     onClick: () -> Unit,
     onTogglePin: () -> Unit,
+    onRename: () -> Unit,
+    onRegenerateTitle: () -> Unit,
     onMove: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -735,6 +771,36 @@ private fun DrawerConversationRow(
                     menuExpanded = false
                     haptics.tick()
                     onTogglePin()
+                }
+            )
+            DropdownMenuItem(
+                leadingIcon = {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_edit),
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp)
+                    )
+                },
+                text = { Text("重命名标题") },
+                onClick = {
+                    menuExpanded = false
+                    haptics.tick()
+                    onRename()
+                }
+            )
+            DropdownMenuItem(
+                leadingIcon = {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_auto_awesome),
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp)
+                    )
+                },
+                text = { Text("重新生成标题") },
+                onClick = {
+                    menuExpanded = false
+                    haptics.tick()
+                    onRegenerateTitle()
                 }
             )
             DropdownMenuItem(

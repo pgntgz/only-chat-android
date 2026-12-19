@@ -48,7 +48,9 @@ import androidx.compose.ui.unit.dp
 import dev.onlychat.app.R
 import dev.onlychat.app.data.db.AssistantEntity
 import dev.onlychat.app.data.db.ConversationSummary
+import dev.onlychat.app.ui.common.RoleAvatar
 import dev.onlychat.app.ui.common.rememberHaptics
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -69,6 +71,8 @@ fun SearchScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
     var searchAllRoles by remember { mutableStateOf(true) }
+    // Keep input state local & synchronous so IME cursor never jumps to index 0
+    var localQuery by remember { mutableStateOf(searchQuery) }
     val dateFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
 
     val assistantNameById = remember(assistants) {
@@ -80,8 +84,26 @@ fun SearchScreen(
         runCatching { focusRequester.requestFocus() }
     }
 
-    val displayItems = remember(allSummaries, searchResults, searchQuery, searchAllRoles, selectedAssistantId) {
-        val base = if (searchQuery.isBlank()) allSummaries else searchResults
+    LaunchedEffect(localQuery) {
+        if (localQuery.isBlank()) {
+            onSearchQueryChange("")
+        } else {
+            delay(180)
+            onSearchQueryChange(localQuery)
+        }
+    }
+
+    val displayItems = remember(allSummaries, searchResults, localQuery, searchQuery, searchAllRoles, selectedAssistantId) {
+        val base = if (localQuery.isBlank()) {
+            allSummaries
+        } else if (searchQuery == localQuery) {
+            searchResults
+        } else {
+            allSummaries.filter {
+                val q = localQuery.trim().lowercase()
+                it.title.lowercase().contains(q) || it.preview.lowercase().contains(q)
+            }
+        }
         if (searchAllRoles) base else base.filter { it.assistantId == selectedAssistantId }
     }
 
@@ -118,8 +140,8 @@ fun SearchScreen(
                 }
 
                 TextField(
-                    value = searchQuery,
-                    onValueChange = onSearchQueryChange,
+                    value = localQuery,
+                    onValueChange = { localQuery = it },
                     placeholder = {
                         Text(
                             text = "搜索对话标题或正文…",
@@ -135,11 +157,11 @@ fun SearchScreen(
                         )
                     },
                     trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
+                        if (localQuery.isNotEmpty()) {
                             IconButton(
                                 onClick = {
                                     haptics.tick()
-                                    onSearchQueryChange("")
+                                    localQuery = ""
                                 }
                             ) {
                                 Icon(
@@ -232,7 +254,7 @@ fun SearchScreen(
                                     modifier = Modifier.size(36.dp)
                                 )
                                 Text(
-                                    text = if (searchQuery.isBlank()) "暂无对话记录" else "没有找到匹配「$searchQuery」的对话",
+                                    text = if (localQuery.isBlank()) "暂无对话记录" else "没有找到匹配「$localQuery」的对话",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -298,18 +320,13 @@ fun SearchScreen(
                             if (!roleName.isNullOrBlank()) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_person),
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
-                                        modifier = Modifier.size(13.dp)
-                                    )
+                                    RoleAvatar(name = roleName, size = 16.dp)
                                     Text(
                                         text = roleName,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )

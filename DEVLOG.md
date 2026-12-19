@@ -6,10 +6,10 @@
 
 ## 0. 上下文压缩快速交接卡片 (Handoff Checkpoint)
 
-* **当前版本**：`v0.9.0` (`versionCode = 9`)，Git Tag `v0.9.0`
+* **当前版本**：`v0.10.0` (`versionCode = 10`)，Git Tag `v0.10.0`
 * **稳定 APK 输出目录**：`releases/`（已列入 `.gitignore`）
-  * **Release（推荐日常使用）**：`releases/OnlyChat-v0.9.0-release.apk`（`4.0 MB`，启用 R8 混淆压缩与 Baseline Profile，包名 `dev.onlychat.app`，debug key 签名便于自用）
-  * **Debug**：`releases/OnlyChat-v0.9.0-debug.apk`（`33 MB`，包名 `dev.onlychat.app.debug`，可与 Release 并存但数据互相独立）
+  * **Release（推荐日常使用）**：`releases/OnlyChat-v0.10.0-release.apk`（`4.0 MB`，启用 R8 混淆压缩与 Baseline Profile，包名 `dev.onlychat.app`，debug key 签名便于自用）
+  * **Debug**：`releases/OnlyChat-v0.10.0-debug.apk`（`33 MB`，包名 `dev.onlychat.app.debug`，可与 Release 并存但数据互相独立）
 * **后续版本发布规范**：每次可测里程碑递增 `app/build.gradle.kts` 中的 `versionCode` / `versionName`，执行 `exportDebugApk` 与 `exportReleaseApk` 导出到 `releases/`，更新本 `DEVLOG.md` 并提交 Git Commit + Tag。
 * **工具链**：AGP `8.10.1`、`compileSdk = 36`（已安装 `platforms;android-36`）、`minSdk = 29`、`targetSdk = 35`、Compose BOM `2025.10.00`、`material3 = 1.4.0`、`profileinstaller = 1.4.1`。
 * **本机已验证构建命令**（Gradle 需要本机 native 库/Maven 访问，需 `BypassSandbox: true`）：
@@ -364,3 +364,28 @@
   * 通过 ADB 覆盖安装 `releases/OnlyChat-v0.9.0-debug.apk` 到 `00152151L001330`（`dev.onlychat.app.debug`），未触碰正式包 `dev.onlychat.app`。
   * 真机截图复核确认：`HomeScreen`（极简新 Logo + 问候 + 继续上次 + 快捷入口）、`SearchScreen`（1841 条全库搜索与筛选）、`ConversationDrawer`（搜索胶囊 + `首页/设置` 并排）、以及**抽屉展开时按系统返回键正确收起抽屉并停留在 `ChatScreen`** 全部正常。
 * **下一步**：请用户体验 `v0.9.0` 的首页、独立搜索页、极简新图标、全链路返回键手感与自动生成标题效果。
+
+### 2026-12-19 — Session #13：v0.10.0 根治 AIS 模型级联删除与中文搜索失效、模型收藏、滚动标语、首字头像、长按重命名/重新生成标题、思考参数说明与自定义输入
+* **完成内容**：
+  1. **根治 AIS（及所有服务商）拉取/保存时清空已有模型的重大 Bug (`Daos.kt`)**：
+     * 根因：`@Insert(onConflict = OnConflictStrategy.REPLACE)` 在 SQLite 底层等价于 `DELETE + INSERT`，由于 `model_presets`（以及 `message_nodes` / `message_variants`）设置了 `ForeignKey.CASCADE`，每次调用 `providerDao().upsert()`（包括拉取远程模型前自动保存服务商）都会触发级联删除，将该服务商下已有模型全部抹除。
+     * 修复：全面将父子表 DAO 的写入注解升级为 Room `@Upsert`（生成 `INSERT ... ON CONFLICT DO UPDATE`），彻底杜绝级联误删。
+  2. **修复中文搜索失效、输入框光标跳回开头与抽屉搜索泄漏 (`Daos.kt`, `ChatRepository.kt`, `ChatViewModel.kt`, `SearchScreen.kt`, `ConversationDrawer.kt`)**：
+     * 搜索查询：弃用默认 `simple` 分词器无法匹配中文子串的 FTS4 `MATCH`，改为基于 `title / preview LIKE` + `EXISTS (SELECT 1 FROM message_variants ... LIKE)` 短路匹配的查询，兼顾中文准确率与大库性能；同时支持并发取消旧搜索任务。
+     * 光标跳动：`SearchScreen` 改用本地同步 `mutableStateOf` 维护输入状态，配合 `180ms` 防抖触发后端查询，避免每次击键经由大 `combine()` Flow 异步回传导致光标跳到开头。
+     * 搜索状态泄漏：`ConversationDrawer` 不再受 `SearchScreen` 全局 `searchQuery` 过滤影响，避免内页搜索后外层抽屉误显示“没有匹配的记录”。
+  3. **新增模型收藏 (`ModelPresetDao`, `ChatRepository`, `ChatViewModel`, `ModelPickerSheet.kt`, `ProviderDetailScreen.kt`, `SettingsScreen.kt`)**：
+     * 新增星标矢量图标 `ic_star.xml` / `ic_star_filled.xml`；在模型选择器与服务商详情页支持一键收藏/取消收藏。
+     * `ModelPickerSheet` 顶部置顶展示「已收藏」分组；设置页辅助快速模型选择弹窗同步标注收藏星标。
+  4. **交互细节与视觉打磨 (`HomeScreen.kt`, `ConversationDrawer.kt`, `RoleAvatar.kt`, `ChatScreen.kt`, `Composer.kt`)**：
+     * 抽屉底部「设置」与「首页」对调位置（设置居左、首页居右）。
+     * `HomeScreen` 标语改为类似 crDroid 的时段问候与简洁趣话轮播动画（每 4.5s 自动切换，点击可立即切换）。
+     * 长按对话菜单新增「重命名标题」与「重新生成标题」。
+     * 新增 YouTube / Google 通讯录风格的 `RoleAvatar`（取角色名首字 + 确定性柔和配色圆形头像），应用于首页、抽屉顶部与角色切换面板。
+     * 移除 `ChatScreen` 右上角策略图标与 `Composer` 快捷按钮上的多余 `BadgedBox` 小红点，改用克制的图标着色反馈。
+     * `Composer` 的 `ThinkingSliderPanel` 新增 `(i)` 参数说明与自定义弹窗：逐项展示当前服务商中文思考档位对应的实际线上传输参数，并支持用户手动填入自定义 `effort` 字符串或 Gemini `thinkingBudget` 整数直接生效。
+* **验证结果**：
+  * `versionCode = 10` / `versionName = "0.10.0"`；执行 `testDebugUnitTest assembleDebug assembleRelease exportDebugApk exportReleaseApk --no-daemon` 一次通过（`BUILD SUCCESSFUL in 1m 36s`）。
+  * 导出 `releases/OnlyChat-v0.10.0-debug.apk`（`33M`）与 `releases/OnlyChat-v0.10.0-release.apk`（`4.0M`），并覆盖安装 Debug 包至 `dev.onlychat.app.debug`（`Success`），未触碰正式包 `dev.onlychat.app`。
+  * 真机截图复核 `HomeScreen`（`v0100_home.png`）：新首字头像、时段滚动标语与极简 Logo 均清晰协调。
+* **下一步**：请用户体验 `v0.10.0` 全部修复与新功能（重点验证 AIS 添加/拉取模型保留、中文搜索与光标稳定、模型收藏、长按重新生成/重命名标题、思考参数说明与自定义输入）。

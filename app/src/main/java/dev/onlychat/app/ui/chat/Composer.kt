@@ -30,8 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -40,10 +39,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -67,6 +68,7 @@ import dev.onlychat.app.data.model.ProviderType
 import dev.onlychat.app.data.model.ThinkingCapabilityRegistry
 import dev.onlychat.app.ui.common.BrandBadge
 import dev.onlychat.app.ui.common.rememberHaptics
+import dev.onlychat.app.ui.theme.CodeTextStyle
 import dev.onlychat.app.ui.theme.Motion
 import dev.onlychat.app.ui.theme.pressScale
 import kotlin.math.roundToInt
@@ -249,6 +251,7 @@ fun ChatComposer(
     providerName: String?,
     thinkingLevel: ThinkingSliderLevel,
     onSelectThinkingLevel: (ThinkingSliderLevel) -> Unit,
+    onApplyCustomThinking: (String) -> Unit,
     webSearchActive: Boolean,
     onToggleWebSearch: () -> Unit,
     routingLabel: String?,
@@ -290,6 +293,7 @@ fun ChatComposer(
                     providerType = providerType,
                     modelId = modelId,
                     onSelectLevel = onSelectThinkingLevel,
+                    onApplyCustomThinking = onApplyCustomThinking,
                     onClose = { showThinkingSlider = false }
                 )
             }
@@ -452,27 +456,16 @@ fun ChatComposer(
                             modifier = Modifier.size(34.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                BadgedBox(
-                                    badge = {
-                                        if (anyQuickActive) {
-                                            Badge(
-                                                containerColor = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(6.dp)
-                                            )
-                                        }
-                                    }
-                                ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_more_horiz),
-                                        contentDescription = "快捷选项",
-                                        tint = if (anyQuickActive) {
-                                            MaterialTheme.colorScheme.onSurface
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_more_horiz),
+                                    contentDescription = "快捷选项",
+                                    tint = if (anyQuickActive) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
 
@@ -742,11 +735,13 @@ private fun ThinkingSliderPanel(
     providerType: ProviderType,
     modelId: String?,
     onSelectLevel: (ThinkingSliderLevel) -> Unit,
+    onApplyCustomThinking: (String) -> Unit,
     onClose: () -> Unit
 ) {
     val haptics = rememberHaptics()
     val levels = ThinkingSliderLevel.entries
     val currentIndex = levels.indexOf(level).coerceAtLeast(0)
+    var showParamInfoDialog by remember { mutableStateOf(false) }
 
     Surface(
         shape = RoundedCornerShape(22.dp),
@@ -777,6 +772,20 @@ private fun ThinkingSliderPanel(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
+                IconButton(
+                    onClick = {
+                        haptics.tick()
+                        showParamInfoDialog = true
+                    },
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_info),
+                        contentDescription = "查看参数映射与自定义",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
                 IconButton(
                     onClick = {
                         haptics.tick()
@@ -851,5 +860,112 @@ private fun ThinkingSliderPanel(
                 }
             }
         }
+    }
+
+    if (showParamInfoDialog) {
+        var customParam by remember { mutableStateOf("") }
+        val mappings = remember(providerType) {
+            when (providerType) {
+                ProviderType.GOOGLE_AI_STUDIO -> listOf(
+                    "默认" to "省略 thinkingConfig（交给模型）",
+                    "自动最低" to "按模型自动选择最低档并降级",
+                    "关闭" to "thinkingBudget: 0",
+                    "极低" to "thinkingLevel: \"minimal\"",
+                    "低" to "thinkingLevel: \"low\"",
+                    "中" to "thinkingLevel: \"medium\"",
+                    "高" to "thinkingLevel: \"high\"",
+                    "极高" to "thinkingLevel: \"xhigh\""
+                )
+                ProviderType.NANOGPT -> listOf(
+                    "默认" to "省略 reasoning_effort",
+                    "自动最低" to "none → low → 省略",
+                    "关闭" to "reasoning_effort: \"none\"",
+                    "极低 / 低" to "reasoning_effort: \"low\"",
+                    "中" to "reasoning_effort: \"medium\"",
+                    "高" to "reasoning_effort: \"high\"",
+                    "极高" to "reasoning_effort: \"xhigh\""
+                )
+                ProviderType.OPENROUTER,
+                ProviderType.OPENAI_COMPAT -> listOf(
+                    "默认" to "省略 reasoning.effort",
+                    "自动最低" to "none → minimal → low → 省略",
+                    "关闭" to "reasoning.effort: \"none\"",
+                    "极低" to "reasoning.effort: \"minimal\"",
+                    "低" to "reasoning.effort: \"low\"",
+                    "中" to "reasoning.effort: \"medium\"",
+                    "高" to "reasoning.effort: \"high\"",
+                    "极高" to "reasoning.effort: \"xhigh\""
+                )
+            }
+        }
+        val inputHint = if (providerType == ProviderType.GOOGLE_AI_STUDIO) {
+            "例如 2048（budget）或 low / high"
+        } else {
+            "例如 max / ultra / xhigh / medium"
+        }
+
+        AlertDialog(
+            onDismissRequest = { showParamInfoDialog = false },
+            title = { Text("思考参数说明 · ${providerType.label}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "当前每个中文档位实际发送的接口参数：",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        mappings.forEach { (label, wire) ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = wire,
+                                    style = CodeTextStyle,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
+                    OutlinedTextField(
+                        value = customParam,
+                        onValueChange = { customParam = it },
+                        label = { Text("自定义参数值") },
+                        placeholder = { Text(inputHint) },
+                        singleLine = true,
+                        textStyle = CodeTextStyle,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showParamInfoDialog = false }) {
+                    Text("关闭")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = customParam.isNotBlank(),
+                    onClick = {
+                        haptics.confirm()
+                        onApplyCustomThinking(customParam.trim())
+                        showParamInfoDialog = false
+                    }
+                ) {
+                    Text("应用自定义")
+                }
+            }
+        )
     }
 }

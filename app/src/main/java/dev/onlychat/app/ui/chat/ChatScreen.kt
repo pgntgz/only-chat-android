@@ -28,8 +28,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -79,6 +77,7 @@ import dev.onlychat.app.data.db.ConversationSummary
 import dev.onlychat.app.data.db.ModelPresetEntity
 import dev.onlychat.app.data.db.ProviderEntity
 import dev.onlychat.app.data.model.ApiPolicy
+import dev.onlychat.app.data.model.GeminiThinkingMode
 import dev.onlychat.app.data.model.NanoGptRoutingSuffix
 import dev.onlychat.app.data.model.OpenRouterSuffix
 import dev.onlychat.app.data.model.ProviderType
@@ -105,6 +104,8 @@ fun ChatScreen(
     onNewConversation: () -> Unit,
     onDeleteConversation: (String) -> Unit,
     onTogglePin: (String, Boolean) -> Unit,
+    onRenameConversation: (String, String) -> Unit,
+    onRegenerateTitle: (String) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onSendMessage: (String) -> Unit,
     onStopStreaming: () -> Unit,
@@ -124,6 +125,7 @@ fun ChatScreen(
     ) -> Unit,
     onEditCompaction: (variantId: String, newText: String) -> Unit,
     onSelectModel: (ProviderEntity, ModelPresetEntity) -> Unit,
+    onToggleModelFavorite: (String, Boolean) -> Unit,
     onSavePolicy: (ApiPolicy) -> Unit,
     onSaveSystemPrompt: (String) -> Unit,
     onInspectWire: (String?) -> Unit,
@@ -317,6 +319,8 @@ fun ChatScreen(
                     scope.launch { drawerState.close() }
                 },
                 onTogglePin = onTogglePin,
+                onRenameConversation = onRenameConversation,
+                onRegenerateTitle = onRegenerateTitle,
                 onMoveConversation = onMoveConversation,
                 onRequestDelete = handleRequestDelete,
                 onOpenAssistants = {
@@ -412,19 +416,16 @@ fun ChatScreen(
                                 showPolicySheet = true
                             }
                         ) {
-                            BadgedBox(
-                                badge = {
-                                    if (policyChips.isNotEmpty()) {
-                                        Badge()
-                                    }
-                                }
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_tune),
-                                    contentDescription = "请求策略",
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
+                            Icon(
+                                painter = painterResource(R.drawable.ic_tune),
+                                contentDescription = "请求策略",
+                                tint = if (policyChips.isNotEmpty()) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(24.dp)
+                            )
                         }
                         Box {
                             IconButton(onClick = { showOverflowMenu = true }) {
@@ -567,6 +568,41 @@ fun ChatScreen(
                     thinkingLevel = thinkingLevel,
                     onSelectThinkingLevel = { nextLevel ->
                         onSavePolicy(ThinkingSliderLevel.applyToPolicy(p, nextLevel, providerType))
+                    },
+                    onApplyCustomThinking = { raw ->
+                        val v = raw.trim()
+                        val updated = when (providerType) {
+                            ProviderType.GOOGLE_AI_STUDIO -> {
+                                val budget = v.toIntOrNull()
+                                if (budget != null) {
+                                    p.copy(
+                                        autoMinThinking = false,
+                                        gemini = p.gemini.copy(
+                                            thinkingMode = GeminiThinkingMode.BUDGET,
+                                            thinkingBudget = budget
+                                        )
+                                    )
+                                } else {
+                                    p.copy(
+                                        autoMinThinking = false,
+                                        gemini = p.gemini.copy(
+                                            thinkingMode = GeminiThinkingMode.LEVEL,
+                                            thinkingLevel = v.lowercase()
+                                        )
+                                    )
+                                }
+                            }
+                            ProviderType.NANOGPT -> p.copy(
+                                autoMinThinking = false,
+                                nanoGpt = p.nanoGpt.copy(reasoningEffort = v)
+                            )
+                            ProviderType.OPENROUTER,
+                            ProviderType.OPENAI_COMPAT -> p.copy(
+                                autoMinThinking = false,
+                                openRouter = p.openRouter.copy(reasoningEffort = v)
+                            )
+                        }
+                        onSavePolicy(updated)
                     },
                     webSearchActive = webActive,
                     onToggleWebSearch = {
@@ -859,6 +895,7 @@ fun ChatScreen(
             activeProvider = state.activeProvider,
             activeModel = state.activeModel,
             onSelectModel = onSelectModel,
+            onToggleFavorite = onToggleModelFavorite,
             onManageProviders = onOpenSettings,
             onDismiss = { showModelPicker = false }
         )
