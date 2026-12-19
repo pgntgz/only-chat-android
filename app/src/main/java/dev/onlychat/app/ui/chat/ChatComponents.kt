@@ -16,8 +16,10 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -248,13 +251,18 @@ fun EmptyChatState(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun UserBubbleView(
     text: String,
+    isBookmarked: Boolean = false,
     highlighted: Boolean = false,
+    onLongClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val haptics = rememberHaptics()
     val maxWidth = (LocalConfiguration.current.screenWidthDp * 0.85f).dp
+    val bubbleShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 6.dp, bottomStart = 20.dp)
     val bubbleColor = if (highlighted) {
         MaterialTheme.colorScheme.tertiaryContainer
     } else {
@@ -269,34 +277,64 @@ fun UserBubbleView(
         modifier = modifier
             .fillMaxWidth()
             .padding(top = 10.dp, bottom = 4.dp),
-        horizontalArrangement = Arrangement.End
+        horizontalArrangement = Arrangement.End,
+        verticalAlignment = Alignment.Bottom
     ) {
+        if (isBookmarked) {
+            Icon(
+                painter = painterResource(R.drawable.ic_bookmark_filled),
+                contentDescription = "已收藏",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .padding(end = 6.dp, bottom = 6.dp)
+                    .size(16.dp)
+            )
+        }
         Surface(
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 6.dp, bottomStart = 20.dp),
+            shape = bubbleShape,
             color = bubbleColor,
-            modifier = Modifier.widthIn(max = maxWidth)
-        ) {
-            SelectionContainer {
-                Text(
-                    text = text,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = textColor,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+            modifier = Modifier
+                .widthIn(max = maxWidth)
+                .clip(bubbleShape)
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = {
+                        haptics.confirm()
+                        onLongClick()
+                    }
                 )
-            }
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyLarge,
+                color = textColor,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+            )
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AssistantHeaderView(
     modelLabel: String,
     isStreaming: Boolean,
+    isBookmarked: Boolean = false,
+    onLongClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val haptics = rememberHaptics()
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .combinedClickable(
+                onClick = {},
+                onLongClick = {
+                    haptics.confirm()
+                    onLongClick()
+                }
+            )
             .padding(top = 10.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -313,6 +351,14 @@ fun AssistantHeaderView(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false)
         )
+        if (isBookmarked) {
+            Icon(
+                painter = painterResource(R.drawable.ic_bookmark_filled),
+                contentDescription = "已收藏",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(15.dp)
+            )
+        }
         if (isStreaming) {
             TypingDots()
         }
@@ -586,6 +632,7 @@ private fun formatCompactCount(n: Int): String {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AssistantFooterView(
     item: ChatListItem.AssistantFooter,
@@ -594,6 +641,8 @@ fun AssistantFooterView(
     showDetailedMetrics: Boolean,
     onRegenerate: () -> Unit,
     onSwitchVariant: (Int) -> Unit,
+    onToggleBookmark: () -> Unit,
+    onOpenActions: () -> Unit,
     onInspectWire: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -713,24 +762,38 @@ fun AssistantFooterView(
                     modifier = Modifier.size(18.dp)
                 )
             }
-            if (!item.wireTraceJson.isNullOrBlank()) {
-                IconButton(
-                    onClick = {
-                        haptics.tick()
-                        onInspectWire()
-                    },
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_info),
-                        contentDescription = "查看实际请求",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+            IconButton(
+                onClick = {
+                    haptics.toggle(!item.isBookmarked)
+                    onToggleBookmark()
+                },
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    painter = painterResource(
+                        if (item.isBookmarked) R.drawable.ic_bookmark_filled else R.drawable.ic_bookmark
+                    ),
+                    contentDescription = if (item.isBookmarked) "取消收藏" else "收藏",
+                    tint = if (item.isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            IconButton(
+                onClick = {
+                    haptics.tick()
+                    onOpenActions()
+                },
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_more_horiz),
+                    contentDescription = "更多操作",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
             }
 
-            // Right side: concise upload / cache / download token metrics by default
+            // Right side: concise upload / cache / download token metrics by default (no emoji!)
             if (showUsageBar) {
                 val up = item.promptTokens
                 val down = item.completionTokens
@@ -739,6 +802,7 @@ fun AssistantFooterView(
                     Spacer(Modifier.weight(1f))
                     Row(
                         modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
                             .clickable(enabled = !item.wireTraceJson.isNullOrBlank()) {
                                 haptics.tick()
                                 onInspectWire()
@@ -757,14 +821,25 @@ fun AssistantFooterView(
                         if (cached > 0) {
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
                             ) {
-                                Text(
-                                    text = "⚡${formatCompactCount(cached)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                )
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_layers),
+                                        contentDescription = "缓存命中",
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Text(
+                                        text = formatCompactCount(cached),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
                             }
                         }
                         if (down != null) {

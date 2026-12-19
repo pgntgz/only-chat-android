@@ -288,7 +288,7 @@ fun SettingsScreen(
                         SwitchItem(
                             leadingIconRes = R.drawable.ic_data_usage,
                             title = "显示用量与缓存栏",
-                            subtitle = "默认仅展示精简的上传 ↑ / 缓存 ⚡ / 下载 ↓ Token 数",
+                            subtitle = "默认仅展示精简的上传 ↑ / 缓存 / 下载 ↓ Token 数",
                             checked = showUsageBar,
                             onCheckedChange = onShowUsageBarChange
                         )

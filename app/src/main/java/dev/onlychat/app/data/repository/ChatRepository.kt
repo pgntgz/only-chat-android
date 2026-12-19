@@ -413,6 +413,74 @@ class ChatRepository(private val db: OnlyChatDatabase) {
         )
     }
 
+    suspend fun updateVariantText(variantId: String, newText: String): MessageVariantEntity? {
+        val existing = db.messageDao().getVariantById(variantId) ?: return null
+        val oldParts = decodeParts(existing.partsJson)
+        val preserved = oldParts.filterNot { it is MessagePart.Text }
+        val updatedParts = preserved + MessagePart.Text(newText)
+        val updated = existing.copy(
+            partsJson = encodeParts(updatedParts),
+            plainText = newText,
+            finishedAt = System.currentTimeMillis()
+        )
+        db.messageDao().updateVariant(updated)
+        return updated
+    }
+
+    suspend fun setNodeBookmarked(nodeId: String, bookmarked: Boolean) {
+        db.messageDao().setBookmarked(nodeId, bookmarked)
+    }
+
+    suspend fun getNode(nodeId: String): MessageNodeEntity? = db.messageDao().getNodeById(nodeId)
+
+    suspend fun branchConversationFromNode(
+        sourceConversationId: String,
+        targetNodeId: String
+    ): ConversationEntity? {
+        val source = db.conversationDao().getById(sourceConversationId) ?: return null
+        val allNodes = db.messageDao().getNodesWithVariants(sourceConversationId)
+            .sortedBy { it.node.nodeIndex }
+        val cutoffPos = allNodes.indexOfFirst { it.node.id == targetNodeId }
+        if (cutoffPos < 0) return null
+        val slice = allNodes.subList(0, cutoffPos + 1)
+
+        val now = System.currentTimeMillis()
+        val newConvId = UUID.randomUUID().toString()
+        val branchTitle = "${source.title.removeSuffix(" (分支)").take(20)} (分支)"
+        val newConv = source.copy(
+            id = newConvId,
+            title = branchTitle,
+            isPinned = false,
+            sourceApp = null,
+            externalId = null,
+            contentHash = null,
+            createdAt = now,
+            updatedAt = now
+        )
+        db.conversationDao().upsert(newConv)
+
+        val newNodes = mutableListOf<MessageNodeEntity>()
+        val newVariants = mutableListOf<MessageVariantEntity>()
+        slice.forEachIndexed { idx, nw ->
+            val newNodeId = UUID.randomUUID().toString()
+            newNodes += nw.node.copy(
+                id = newNodeId,
+                conversationId = newConvId,
+                nodeIndex = idx
+            )
+            nw.variants.sortedBy { it.variantIndex }.forEach { v ->
+                newVariants += v.copy(
+                    id = UUID.randomUUID().toString(),
+                    nodeId = newNodeId,
+                    conversationId = newConvId
+                )
+            }
+        }
+        db.messageDao().insertNodes(newNodes)
+        db.messageDao().insertVariants(newVariants)
+        return newConv
+    }
+
     suspend fun updateVariant(variant: MessageVariantEntity, updatePreview: Boolean = false) {
         db.messageDao().updateVariant(variant)
         if (updatePreview && variant.plainText.isNotBlank()) {

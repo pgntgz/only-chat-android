@@ -29,6 +29,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -47,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
@@ -247,6 +252,7 @@ fun ChatComposer(
     onCycleRouting: (() -> Unit)?,
     canCompact: Boolean,
     onOpenModelPicker: () -> Unit,
+    onOpenPolicy: () -> Unit,
     onOpenCompact: () -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
@@ -255,6 +261,7 @@ fun ChatComposer(
     val haptics = rememberHaptics()
     val sendInteraction = remember { MutableInteractionSource() }
     var showThinkingSlider by remember { mutableStateOf(false) }
+    var showQuickMenu by remember { mutableStateOf(false) }
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -398,25 +405,25 @@ fun ChatComposer(
                         modifier = Modifier.padding(horizontal = 14.dp)
                     )
 
-                    // Bottom toolbar: Left = Model picker + utility icons, Right = Thinking slider trigger
+                    // Bottom toolbar: Left = Model picker + clean secondary menu, Right = Thinking slider trigger
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(46.dp)
+                            .height(48.dp)
                             .padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         // Left: Model selector pill (brand logo + short model name)
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f),
+                            onClick = {
+                                haptics.tick()
+                                onOpenModelPicker()
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f),
                             modifier = Modifier
                                 .height(34.dp)
-                                .widthIn(max = 172.dp)
-                                .clickable {
-                                    haptics.tick()
-                                    onOpenModelPicker()
-                                }
+                                .widthIn(max = 186.dp)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp),
@@ -446,45 +453,150 @@ fun ChatComposer(
                             }
                         }
 
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.width(6.dp))
 
-                        // Compact icon-only toggles on left side
-                        ComposerIconToggle(
-                            iconRes = R.drawable.ic_public,
-                            contentDescription = "联网搜索",
-                            active = webSearchActive,
-                            onClick = {
-                                haptics.toggle(!webSearchActive)
-                                onToggleWebSearch()
-                            }
-                        )
-
-                        if (routingLabel != null && onCycleRouting != null) {
-                            ComposerIconToggle(
-                                iconRes = when {
-                                    routingLabel.contains("便宜") || routingLabel.contains("floor") -> R.drawable.ic_savings
-                                    routingLabel.contains("极速") || routingLabel.contains("快") -> R.drawable.ic_bolt
-                                    else -> R.drawable.ic_route
+                        // Secondary tools menu (clean, labelled options instead of cryptic icons)
+                        val anyQuickActive = webSearchActive || routingActive
+                        Box {
+                            Surface(
+                                onClick = {
+                                    haptics.tick()
+                                    showQuickMenu = true
                                 },
-                                contentDescription = routingLabel,
-                                active = routingActive,
-                                onClick = {
-                                    haptics.tick()
-                                    onCycleRouting()
+                                shape = CircleShape,
+                                color = if (anyQuickActive) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else {
+                                    Color.Transparent
+                                },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    BadgedBox(
+                                        badge = {
+                                            if (anyQuickActive) {
+                                                Badge(modifier = Modifier.size(6.dp))
+                                            }
+                                        }
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_more_horiz),
+                                            contentDescription = "快捷选项",
+                                            tint = if (anyQuickActive) {
+                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                 }
-                            )
-                        }
+                            }
 
-                        if (canCompact) {
-                            ComposerIconToggle(
-                                iconRes = R.drawable.ic_compress,
-                                contentDescription = "压缩上下文",
-                                active = false,
-                                onClick = {
-                                    haptics.tick()
-                                    onOpenCompact()
+                            DropdownMenu(
+                                expanded = showQuickMenu,
+                                onDismissRequest = { showQuickMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_public),
+                                            contentDescription = null,
+                                            tint = if (webSearchActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    },
+                                    text = {
+                                        Column {
+                                            Text("联网搜索")
+                                            Text(
+                                                text = if (webSearchActive) "已开启" else "已关闭",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    trailingIcon = {
+                                        if (webSearchActive) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_check),
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        showQuickMenu = false
+                                        haptics.toggle(!webSearchActive)
+                                        onToggleWebSearch()
+                                    }
+                                )
+
+                                if (routingLabel != null && onCycleRouting != null) {
+                                    DropdownMenuItem(
+                                        leadingIcon = {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_route),
+                                                contentDescription = null,
+                                                tint = if (routingActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        },
+                                        text = {
+                                            Column {
+                                                Text("路由偏好")
+                                                Text(
+                                                    text = routingLabel,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            showQuickMenu = false
+                                            haptics.tick()
+                                            onCycleRouting()
+                                        }
+                                    )
                                 }
-                            )
+
+                                if (canCompact) {
+                                    DropdownMenuItem(
+                                        leadingIcon = {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_compress),
+                                                contentDescription = null,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        },
+                                        text = { Text("压缩上下文") },
+                                        onClick = {
+                                            showQuickMenu = false
+                                            haptics.tick()
+                                            onOpenCompact()
+                                        }
+                                    )
+                                }
+
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_tune),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    },
+                                    text = { Text("完整 API 策略与参数") },
+                                    onClick = {
+                                        showQuickMenu = false
+                                        haptics.tick()
+                                        onOpenPolicy()
+                                    }
+                                )
+                            }
                         }
 
                         Spacer(Modifier.weight(1f))
@@ -492,18 +604,17 @@ fun ChatComposer(
                         // Right: Thinking depth selector (opens slider panel)
                         val thinkingActive = thinkingLevel != ThinkingSliderLevel.DEFAULT
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            onClick = {
+                                haptics.tick()
+                                showThinkingSlider = !showThinkingSlider
+                            },
+                            shape = RoundedCornerShape(16.dp),
                             color = when {
                                 showThinkingSlider -> MaterialTheme.colorScheme.primaryContainer
                                 thinkingActive -> MaterialTheme.colorScheme.secondaryContainer
                                 else -> Color.Transparent
                             },
-                            modifier = Modifier
-                                .height(34.dp)
-                                .clickable {
-                                    haptics.tick()
-                                    showThinkingSlider = !showThinkingSlider
-                                }
+                            modifier = Modifier.height(34.dp)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp),
@@ -535,31 +646,6 @@ fun ChatComposer(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun ComposerIconToggle(
-    iconRes: Int,
-    contentDescription: String,
-    active: Boolean,
-    onClick: () -> Unit
-) {
-    Surface(
-        shape = CircleShape,
-        color = if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
-        modifier = Modifier
-            .size(34.dp)
-            .clickable(onClick = onClick)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                painter = painterResource(iconRes),
-                contentDescription = contentDescription,
-                tint = if (active) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(19.dp)
-            )
         }
     }
 }
@@ -668,10 +754,13 @@ private fun ThinkingSliderPanel(
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.clickable {
-                            haptics.tick()
-                            onSelectLevel(tick)
-                        }
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                haptics.tick()
+                                onSelectLevel(tick)
+                            }
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
                     )
                 }
             }

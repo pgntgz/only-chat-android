@@ -7,6 +7,6 @@
     <!-- Geometric hexagon with inner N (NanoGPT style) -->
     <path
         android:fillColor="@android:color/black"
-        android:pathData="M12,2l8.5,5v10L12,22l-8.5,-5V7L12,2zM8.5,16V8h2.2l2.8,4.6V8h2v8h-2.2l-2.8,-4.6V16h-2z"
+        android:pathData="M 12 2 l 8.5 5 v 10 L 12 22 l -8.5 -5 V 7 L 12 2 z M 8.5 16 V 8 h 2.2 l 2.8 4.6 V 8 h 2 v 8 h -2.2 l -2.8 -4.6 V 16 h -2 z"
         android:fillType="evenOdd" />
 </vector>

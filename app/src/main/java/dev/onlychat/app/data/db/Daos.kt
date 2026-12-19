@@ -219,6 +219,12 @@ interface MessageDao {
     @Query("UPDATE message_nodes SET selectedVariantIndex = :selectedIndex WHERE id = :nodeId")
     suspend fun selectVariant(nodeId: String, selectedIndex: Int)
 
+    @Query("UPDATE message_nodes SET isBookmarked = :bookmarked WHERE id = :nodeId")
+    suspend fun setBookmarked(nodeId: String, bookmarked: Boolean)
+
+    @Query("SELECT * FROM message_nodes WHERE id = :id LIMIT 1")
+    suspend fun getNodeById(id: String): MessageNodeEntity?
+
     @Query("SELECT * FROM message_variants WHERE id = :id LIMIT 1")
     suspend fun getVariantById(id: String): MessageVariantEntity?
 

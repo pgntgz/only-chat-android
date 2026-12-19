@@ -58,7 +58,8 @@ sealed interface ChatListItem {
     data class UserBubble(
         val nodeId: String,
         val variantId: String,
-        val text: String
+        val text: String,
+        val isBookmarked: Boolean = false
     ) : ChatListItem {
         override val stableKey = "u:$variantId"
         override val contentType = "user_bubble"
@@ -82,7 +83,8 @@ sealed interface ChatListItem {
         val nodeId: String,
         val variantId: String,
         val modelLabel: String,
-        val isStreaming: Boolean
+        val isStreaming: Boolean,
+        val isBookmarked: Boolean = false
     ) : ChatListItem {
         override val stableKey = "ah:$variantId"
         override val contentType = "assistant_header"
@@ -132,6 +134,7 @@ sealed interface ChatListItem {
         val variantIndex: Int,
         val variantCount: Int,
         val status: String,
+        val isBookmarked: Boolean = false,
         val promptTokens: Int?,
         val completionTokens: Int?,
         val cachedTokens: Int?,
@@ -335,13 +338,15 @@ class ChatViewModel(
                     nodeId = nw.node.id,
                     turnNumber = turn,
                     isCompaction = true,
+                    isBookmarked = nw.node.isBookmarked,
                     preview = v.plainText.replace('\n', ' ').take(80),
                     assistantModel = null,
                     timestamp = v.createdAt
                 )
             } else if (v.role == MessageRole.USER) {
                 turn++
-                val nextAssistantModel = nodes.getOrNull(i + 1)?.let { next ->
+                val nextAssistantNode = nodes.getOrNull(i + 1)
+                val nextAssistantModel = nextAssistantNode?.let { next ->
                     val nv = next.variants.sortedBy { it.variantIndex }
                         .getOrNull(next.node.selectedVariantIndex)
                     if (nv != null && nv.role == MessageRole.ASSISTANT && !nv.isContextCheckpoint) {
@@ -354,6 +359,7 @@ class ChatViewModel(
                     nodeId = nw.node.id,
                     turnNumber = turn,
                     isCompaction = false,
+                    isBookmarked = nw.node.isBookmarked || (nextAssistantNode?.node?.isBookmarked == true),
                     preview = v.plainText.replace('\n', ' ').ifBlank { "(空消息)" }.take(100),
                     assistantModel = nextAssistantModel,
                     timestamp = v.createdAt
@@ -400,7 +406,8 @@ class ChatViewModel(
                 items += ChatListItem.UserBubble(
                     nodeId = nw.node.id,
                     variantId = v.id,
-                    text = v.plainText
+                    text = v.plainText,
+                    isBookmarked = nw.node.isBookmarked
                 )
                 continue
             }
@@ -413,7 +420,8 @@ class ChatViewModel(
                 nodeId = nw.node.id,
                 variantId = v.id,
                 modelLabel = snapshot?.effectiveModelId ?: "Assistant",
-                isStreaming = isThisStreaming
+                isStreaming = isThisStreaming,
+                isBookmarked = nw.node.isBookmarked
             )
 
             val parts = repository.decodeParts(v.partsJson)
@@ -471,6 +479,7 @@ class ChatViewModel(
                 variantIndex = selectedIdx,
                 variantCount = sorted.size,
                 status = if (isThisStreaming) VariantStatus.STREAMING else v.status,
+                isBookmarked = nw.node.isBookmarked,
                 promptTokens = usage?.promptTokens,
                 completionTokens = usage?.completionTokens,
                 cachedTokens = usage?.cachedTokens,
@@ -635,6 +644,42 @@ class ChatViewModel(
         }
     }
 
+    fun editMessageText(variantId: String, newText: String) {
+        viewModelScope.launch {
+            repository.updateVariantText(variantId, newText)
+            statusBanner.value = "已保存消息修改"
+        }
+    }
+
+    fun editUserMessageAndResend(nodeId: String, variantId: String, newText: String) {
+        if (activeStreamJob?.isActive == true) return
+        val convId = activeConvId.value ?: return
+        viewModelScope.launch {
+            val node = repository.getNode(nodeId) ?: return@launch
+            repository.updateVariantText(variantId, newText)
+            repository.deleteNodesAfter(convId, node.nodeIndex)
+            generateAssistantReply(convId, existingNodeId = null)
+        }
+    }
+
+    fun toggleBookmark(nodeId: String, currentBookmarked: Boolean) {
+        viewModelScope.launch {
+            repository.setNodeBookmarked(nodeId, !currentBookmarked)
+        }
+    }
+
+    fun branchFromNode(nodeId: String) {
+        if (activeStreamJob?.isActive == true) return
+        val convId = activeConvId.value ?: return
+        viewModelScope.launch {
+            val newConv = repository.branchConversationFromNode(convId, nodeId)
+            if (newConv != null) {
+                activeConvId.value = newConv.id
+                statusBanner.value = "已创建分支「${newConv.title}」"
+            }
+        }
+    }
+
     fun editCompaction(variantId: String, newText: String) {
         viewModelScope.launch {
             repository.updateCompactionText(variantId, newText)
@@ -642,14 +687,25 @@ class ChatViewModel(
         }
     }
 
-    fun compactContext(customPrompt: String, saveAsDefault: Boolean) {
+    fun compactContext(
+        customPrompt: String,
+        saveAsDefault: Boolean,
+        verbosity: CompactionVerbosity,
+        providerId: String?,
+        modelId: String?
+    ) {
         if (activeStreamJob?.isActive == true) return
         val convId = activeConvId.value ?: return
         if (saveAsDefault && customPrompt.isNotBlank()) {
             uiPrefs.setCompactPrompt(customPrompt)
         }
+        val fullInstruction = buildString {
+            append(customPrompt.trim())
+            append("\n\n")
+            append(verbosity.instruction)
+        }
         viewModelScope.launch {
-            runContextCompaction(convId, customPrompt)
+            runContextCompaction(convId, fullInstruction, providerId, modelId)
         }
     }
 
@@ -998,16 +1054,25 @@ class ChatViewModel(
         }
     }
 
-    private suspend fun runContextCompaction(conversationId: String, compactInstruction: String) {
+    private suspend fun runContextCompaction(
+        conversationId: String,
+        compactInstruction: String,
+        overrideProviderId: String? = null,
+        overrideModelId: String? = null
+    ) {
         val s = _uiState.value
-        val provider = s.activeProvider ?: run {
-            statusBanner.value = "请先配置服务商"
-            return
-        }
-        val model = s.activeModel ?: run {
-            statusBanner.value = "请先选择模型"
-            return
-        }
+        val model = overrideModelId?.let { id -> s.models.firstOrNull { it.id == id } }
+            ?: s.activeModel
+            ?: run {
+                statusBanner.value = "请先选择模型"
+                return
+            }
+        val provider = s.providers.firstOrNull { it.id == (overrideProviderId ?: model.providerId) }
+            ?: s.activeProvider
+            ?: run {
+                statusBanner.value = "请先配置服务商"
+                return
+            }
         val providerType = runCatching { ProviderType.valueOf(provider.type) }
             .getOrDefault(ProviderType.OPENAI_COMPAT)
         if (provider.apiKey.isBlank()) {

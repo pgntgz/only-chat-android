@@ -1,11 +1,13 @@
 package dev.onlychat.app.ui.chat
 
+import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,7 +59,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.onlychat.app.R
@@ -95,8 +102,18 @@ fun ChatScreen(
     onStopStreaming: () -> Unit,
     onRegenerateNode: (String) -> Unit,
     onSwitchVariant: (String, Int) -> Unit,
+    onEditMessage: (variantId: String, newText: String) -> Unit,
+    onEditUserAndResend: (nodeId: String, variantId: String, newText: String) -> Unit,
+    onToggleBookmark: (nodeId: String, currentBookmarked: Boolean) -> Unit,
+    onBranchFromNode: (nodeId: String) -> Unit,
     onDeleteNode: (String) -> Unit,
-    onCompactContext: (prompt: String, saveAsDefault: Boolean) -> Unit,
+    onCompactContext: (
+        prompt: String,
+        saveAsDefault: Boolean,
+        verbosity: CompactionVerbosity,
+        providerId: String?,
+        modelId: String?
+    ) -> Unit,
     onEditCompaction: (variantId: String, newText: String) -> Unit,
     onSelectModel: (ProviderEntity, ModelPresetEntity) -> Unit,
     onSavePolicy: (ApiPolicy) -> Unit,
@@ -116,17 +133,30 @@ fun ChatScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val haptics = rememberHaptics()
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
 
     var inputText by rememberSaveable { mutableStateOf("") }
     var showPolicySheet by remember { mutableStateOf(false) }
     var showModelPicker by remember { mutableStateOf(false) }
     var showSystemPromptDialog by remember { mutableStateOf(false) }
-    var showTimelineSheet by remember { mutableStateOf(false) }
+    var showTimelinePanel by remember { mutableStateOf(false) }
     var showCompactionSheet by remember { mutableStateOf(false) }
     var editingCompaction by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var actionTarget by remember { mutableStateOf<MessageActionTarget?>(null) }
+    var editingTarget by remember { mutableStateOf<MessageActionTarget?>(null) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var pendingDeleteIds by remember { mutableStateOf(setOf<String>()) }
     var highlightedNodeId by remember { mutableStateOf<String?>(null) }
+
+    val shareText: (String) -> Unit = { content ->
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            action = Intent.ACTION_SEND
+            putExtra(Intent.EXTRA_TEXT, content)
+            type = "text/plain"
+        }
+        context.startActivity(Intent.createChooser(sendIntent, "分享消息"))
+    }
 
     // Clear highlight pulse after 1.3s
     LaunchedEffect(highlightedNodeId) {
@@ -337,20 +367,6 @@ fun ChatScreen(
                         }
                     },
                     actions = {
-                        if (state.timelineEntries.isNotEmpty()) {
-                            IconButton(
-                                onClick = {
-                                    haptics.tick()
-                                    showTimelineSheet = true
-                                }
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_toc),
-                                    contentDescription = "对话时间轴",
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                        }
                         IconButton(
                             onClick = {
                                 haptics.tick()
@@ -383,6 +399,23 @@ fun ChatScreen(
                                 expanded = showOverflowMenu,
                                 onDismissRequest = { showOverflowMenu = false }
                             ) {
+                                if (state.timelineEntries.isNotEmpty()) {
+                                    DropdownMenuItem(
+                                        leadingIcon = {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_toc),
+                                                contentDescription = null,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        },
+                                        text = { Text("对话时间轴") },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            haptics.tick()
+                                            showTimelinePanel = true
+                                        }
+                                    )
+                                }
                                 DropdownMenuItem(
                                     leadingIcon = {
                                         Icon(
@@ -534,6 +567,7 @@ fun ChatScreen(
                     } else null,
                     canCompact = state.activeContextTurnCount > 0 && !state.isStreaming,
                     onOpenModelPicker = { showModelPicker = true },
+                    onOpenPolicy = { showPolicySheet = true },
                     onOpenCompact = { showCompactionSheet = true },
                     onSend = {
                         val toSend = inputText
@@ -549,10 +583,29 @@ fun ChatScreen(
                 )
             }
         ) { innerPadding ->
+            var leftSwipeAccum by remember { mutableFloatStateOf(0f) }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .pointerInput(state.timelineEntries.isNotEmpty()) {
+                        if (state.timelineEntries.isEmpty()) return@pointerInput
+                        detectHorizontalDragGestures(
+                            onDragStart = { leftSwipeAccum = 0f },
+                            onHorizontalDrag = { _, dragAmount ->
+                                if (dragAmount < 0f) {
+                                    leftSwipeAccum += -dragAmount
+                                }
+                            },
+                            onDragEnd = {
+                                if (leftSwipeAccum > 120f && !showTimelinePanel) {
+                                    haptics.tick()
+                                    showTimelinePanel = true
+                                }
+                                leftSwipeAccum = 0f
+                            }
+                        )
+                    }
             ) {
                 if (state.items.isEmpty()) {
                     EmptyChatState(
@@ -619,7 +672,17 @@ fun ChatScreen(
                             when (item) {
                                 is ChatListItem.UserBubble -> UserBubbleView(
                                     text = item.text,
+                                    isBookmarked = item.isBookmarked,
                                     highlighted = isHighlighted,
+                                    onLongClick = {
+                                        actionTarget = MessageActionTarget(
+                                            nodeId = item.nodeId,
+                                            variantId = item.variantId,
+                                            isUser = true,
+                                            text = item.text,
+                                            isBookmarked = item.isBookmarked
+                                        )
+                                    },
                                     modifier = itemMod
                                 )
                                 is ChatListItem.CompactionBlock -> CompactionCardView(
@@ -633,6 +696,19 @@ fun ChatScreen(
                                 is ChatListItem.AssistantHeader -> AssistantHeaderView(
                                     modelLabel = item.modelLabel,
                                     isStreaming = item.isStreaming,
+                                    isBookmarked = item.isBookmarked,
+                                    onLongClick = {
+                                        val footer = state.items.filterIsInstance<ChatListItem.AssistantFooter>()
+                                            .firstOrNull { it.nodeId == item.nodeId }
+                                        actionTarget = MessageActionTarget(
+                                            nodeId = item.nodeId,
+                                            variantId = item.variantId,
+                                            isUser = false,
+                                            text = footer?.plainText.orEmpty(),
+                                            isBookmarked = item.isBookmarked,
+                                            wireTraceJson = footer?.wireTraceJson
+                                        )
+                                    },
                                     modifier = itemMod
                                 )
                                 is ChatListItem.ThinkingBlock -> ThinkingCardView(
@@ -657,6 +733,17 @@ fun ChatScreen(
                                     showDetailedMetrics = showDetailedMetrics,
                                     onRegenerate = { onRegenerateNode(item.nodeId) },
                                     onSwitchVariant = { idx -> onSwitchVariant(item.nodeId, idx) },
+                                    onToggleBookmark = { onToggleBookmark(item.nodeId, item.isBookmarked) },
+                                    onOpenActions = {
+                                        actionTarget = MessageActionTarget(
+                                            nodeId = item.nodeId,
+                                            variantId = item.variantId,
+                                            isUser = false,
+                                            text = item.plainText,
+                                            isBookmarked = item.isBookmarked,
+                                            wireTraceJson = item.wireTraceJson
+                                        )
+                                    },
                                     onInspectWire = { onInspectWire(item.wireTraceJson) },
                                     modifier = itemMod
                                 )
@@ -729,21 +816,48 @@ fun ChatScreen(
         )
     }
 
-    if (showTimelineSheet) {
-        TimelineSheet(
-            entries = state.timelineEntries,
-            onJumpToNode = jumpToNode,
-            onJumpTop = {
-                scope.launch { listState.animateScrollToItem(0) }
-            },
-            onJumpBottom = {
-                scope.launch {
-                    if (state.items.isNotEmpty()) {
-                        listState.animateScrollToItem(state.items.lastIndex)
-                    }
+    RightTimelineOverlay(
+        visible = showTimelinePanel,
+        entries = state.timelineEntries,
+        onJumpToNode = jumpToNode,
+        onJumpTop = {
+            scope.launch { listState.animateScrollToItem(0) }
+        },
+        onJumpBottom = {
+            scope.launch {
+                if (state.items.isNotEmpty()) {
+                    listState.animateScrollToItem(state.items.lastIndex)
                 }
-            },
-            onDismiss = { showTimelineSheet = false }
+            }
+        },
+        onDismiss = { showTimelinePanel = false }
+    )
+
+    actionTarget?.let { target ->
+        MessageActionsSheet(
+            target = target,
+            isAnyStreaming = state.isStreaming,
+            onEdit = { editingTarget = target },
+            onRegenerate = if (!target.isUser) ({ onRegenerateNode(target.nodeId) }) else null,
+            onBranch = { onBranchFromNode(target.nodeId) },
+            onToggleBookmark = { onToggleBookmark(target.nodeId, target.isBookmarked) },
+            onCopy = { clipboard.setText(AnnotatedString(target.text)) },
+            onShare = { shareText(target.text) },
+            onInspectWire = if (!target.wireTraceJson.isNullOrBlank()) {
+                { onInspectWire(target.wireTraceJson) }
+            } else null,
+            onDelete = { onDeleteNode(target.nodeId) },
+            onDismiss = { actionTarget = null }
+        )
+    }
+
+    editingTarget?.let { target ->
+        EditMessageDialog(
+            target = target,
+            isAnyStreaming = state.isStreaming,
+            onSaveOnly = { updated -> onEditMessage(target.variantId, updated) },
+            onSaveAndResend = { updated -> onEditUserAndResend(target.nodeId, target.variantId, updated) },
+            onDismiss = { editingTarget = null }
         )
     }
 
@@ -751,7 +865,10 @@ fun ChatScreen(
         CompactionSheet(
             defaultPrompt = defaultCompactPrompt,
             activeTurnsCount = state.activeContextTurnCount,
-            modelName = state.activeModel?.displayName ?: "当前模型",
+            providers = state.providers,
+            models = state.models,
+            initialProvider = state.activeProvider,
+            initialModel = state.activeModel,
             onStartCompact = onCompactContext,
             onDismiss = { showCompactionSheet = false }
         )
