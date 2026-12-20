@@ -132,20 +132,30 @@ interface ConversationDao {
 
     @Query(
         """
-        SELECT c.id, c.title, c.preview, c.isPinned, c.updatedAt, c.assistantId, c.activeProviderId, c.activeModelId
+        SELECT c.id, c.title, c.preview, c.isPinned, c.updatedAt, c.assistantId, c.activeProviderId, c.activeModelId,
+               (
+                   SELECT v.plainText
+                   FROM message_variants v
+                   WHERE v.conversationId = c.id
+                     AND v.plainText LIKE :pattern ESCAPE '\'
+                   LIMIT 1
+               ) AS matchedText
         FROM conversations c
-        WHERE c.title LIKE '%' || :query || '%'
-           OR c.preview LIKE '%' || :query || '%'
-           OR EXISTS (
-               SELECT 1 FROM message_variants v
-               WHERE v.conversationId = c.id
-                 AND v.plainText LIKE '%' || :query || '%'
-           )
+        WHERE (:assistantId IS NULL OR c.assistantId = :assistantId)
+          AND (
+              c.title LIKE :pattern ESCAPE '\'
+              OR c.preview LIKE :pattern ESCAPE '\'
+              OR c.id IN (
+                  SELECT DISTINCT v2.conversationId
+                  FROM message_variants v2
+                  WHERE v2.plainText LIKE :pattern ESCAPE '\'
+              )
+          )
         ORDER BY c.isPinned DESC, c.updatedAt DESC
-        LIMIT 120
+        LIMIT 150
         """
     )
-    suspend fun searchSummaries(query: String): List<ConversationSummary>
+    suspend fun searchConversationsV2(pattern: String, assistantId: String?): List<SearchMatchRow>
 
     @Query("SELECT * FROM conversations WHERE id = :id LIMIT 1")
     fun observeById(id: String): Flow<ConversationEntity?>

@@ -16,6 +16,7 @@ import dev.onlychat.app.data.model.OpenRouterSuffix
 import dev.onlychat.app.data.model.PolicyMerger
 import dev.onlychat.app.data.model.ProviderType
 import dev.onlychat.app.data.model.ThinkingCapabilityRegistry
+import dev.onlychat.app.data.prefs.AttachmentStorage
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -183,11 +184,63 @@ object RequestBuilder {
                     })
                 }
                 for (turn in turns) {
-                    val text = turn.parts.filterIsInstance<MessagePart.Text>().joinToString("") { it.text }
-                    if (text.isEmpty() && turn.role != MessageRole.USER) continue
+                    val baseText = turn.parts.filterIsInstance<MessagePart.Text>().joinToString("") { it.text }
+                    val attachments = turn.parts.filterIsInstance<MessagePart.Attachment>()
+                    if (baseText.isEmpty() && attachments.isEmpty() && turn.role != MessageRole.USER) continue
                     add(buildJsonObject {
                         put("role", turn.role)
-                        put("content", text)
+                        if (attachments.isEmpty()) {
+                            put("content", baseText)
+                        } else {
+                            val textWithFiles = buildString {
+                                if (baseText.isNotBlank()) append(baseText)
+                                for (att in attachments) {
+                                    if (AttachmentStorage.isTextAttachment(att)) {
+                                        val content = AttachmentStorage.readTextContent(att.uriPath).orEmpty()
+                                        if (isNotEmpty()) append("\n\n")
+                                        append("【附件：").append(att.displayName).append("】\n```\n")
+                                        append(content)
+                                        append("\n```")
+                                    } else if (!att.isImage && att.mimeType != "application/pdf") {
+                                        if (isNotEmpty()) append("\n\n")
+                                        append("[已附加文件：").append(att.displayName)
+                                        append(" (").append(att.mimeType).append(")]")
+                                    }
+                                }
+                            }
+                            val binaryParts = attachments.filter { it.isImage || it.mimeType == "application/pdf" }
+                            if (binaryParts.isEmpty()) {
+                                put("content", textWithFiles)
+                            } else {
+                                put("content", buildJsonArray {
+                                    if (textWithFiles.isNotBlank()) {
+                                        add(buildJsonObject {
+                                            put("type", "text")
+                                            put("text", textWithFiles)
+                                        })
+                                    }
+                                    for (att in binaryParts) {
+                                        val b64 = AttachmentStorage.readBase64(att.uriPath) ?: continue
+                                        if (att.isImage) {
+                                            add(buildJsonObject {
+                                                put("type", "image_url")
+                                                put("image_url", buildJsonObject {
+                                                    put("url", "data:${att.mimeType};base64,$b64")
+                                                })
+                                            })
+                                        } else {
+                                            add(buildJsonObject {
+                                                put("type", "file")
+                                                put("file", buildJsonObject {
+                                                    put("filename", att.displayName)
+                                                    put("file_data", "data:${att.mimeType};base64,$b64")
+                                                })
+                                            })
+                                        }
+                                    }
+                                })
+                            }
+                        }
                         if (providerType == ProviderType.OPENROUTER) {
                             val reasoningPart = turn.parts.filterIsInstance<MessagePart.Reasoning>().firstOrNull()
                             val meta = reasoningPart?.metadataJson?.let { PolicyMerger.parseJsonObjectOrNull(it) }
@@ -350,6 +403,28 @@ object RequestBuilder {
                                                 put("thoughtSignature", sig)
                                                 lastSignature = null
                                             }
+                                        })
+                                    }
+                                }
+                                is MessagePart.Attachment -> {
+                                    if (part.isImage || part.mimeType == "application/pdf") {
+                                        val b64 = AttachmentStorage.readBase64(part.uriPath)
+                                        if (b64 != null) {
+                                            add(buildJsonObject {
+                                                put("inlineData", buildJsonObject {
+                                                    put("mimeType", part.mimeType)
+                                                    put("data", b64)
+                                                })
+                                            })
+                                        }
+                                    } else if (AttachmentStorage.isTextAttachment(part)) {
+                                        val content = AttachmentStorage.readTextContent(part.uriPath).orEmpty()
+                                        add(buildJsonObject {
+                                            put("text", "【附件：${part.displayName}】\n$content")
+                                        })
+                                    } else {
+                                        add(buildJsonObject {
+                                            put("text", "[已附加文件：${part.displayName} (${part.mimeType})]")
                                         })
                                     }
                                 }

@@ -19,7 +19,7 @@ import dev.onlychat.app.data.model.DEFAULT_ASSISTANT_ID
         MessageVariantEntity::class,
         MessageVariantFtsEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = true
 )
 abstract class OnlyChatDatabase : RoomDatabase() {
@@ -109,6 +109,14 @@ abstract class OnlyChatDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_message_variants_conversationId` ON `message_variants` (`conversationId`)"
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: OnlyChatDatabase? = null
 
@@ -119,7 +127,7 @@ abstract class OnlyChatDatabase : RoomDatabase() {
                     OnlyChatDatabase::class.java,
                     "onlychat.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

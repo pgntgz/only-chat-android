@@ -28,6 +28,17 @@ sealed interface MessagePart {
         val message: String,
         override val metadataJson: String? = null
     ) : MessagePart
+
+    @Serializable
+    @SerialName("attachment")
+    data class Attachment(
+        val uriPath: String,
+        val displayName: String,
+        val mimeType: String,
+        val sizeBytes: Long = 0L,
+        val isImage: Boolean = false,
+        override val metadataJson: String? = null
+    ) : MessagePart
 }
 
 @Serializable

@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -24,6 +23,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -43,11 +43,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.onlychat.app.R
 import dev.onlychat.app.data.db.AssistantEntity
 import dev.onlychat.app.data.db.ConversationSummary
+import dev.onlychat.app.ui.chat.SearchUiResult
 import dev.onlychat.app.ui.common.RoleAvatar
 import dev.onlychat.app.ui.common.rememberHaptics
 import kotlinx.coroutines.delay
@@ -61,8 +66,10 @@ fun SearchScreen(
     selectedAssistantId: String,
     allSummaries: List<ConversationSummary>,
     searchQuery: String,
-    searchResults: List<ConversationSummary>,
-    onSearchQueryChange: (String) -> Unit,
+    searchUiResults: List<SearchUiResult>,
+    isSearching: Boolean,
+    searchError: String?,
+    onSearch: (query: String, assistantId: String?) -> Unit,
     onSelectConversation: (String) -> Unit,
     onBack: () -> Unit
 ) {
@@ -71,41 +78,57 @@ fun SearchScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
     var searchAllRoles by remember { mutableStateOf(true) }
-    // Keep input state local & synchronous so IME cursor never jumps to index 0
     var localQuery by remember { mutableStateOf(searchQuery) }
     val dateFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
 
-    val assistantById = remember(assistants) {
-        assistants.associateBy { it.id }
-    }
+    val assistantById = remember(assistants) { assistants.associateBy { it.id } }
     val activeRoleName = assistantById[selectedAssistantId]?.name ?: "当前角色"
+    val targetAssistantFilter = if (searchAllRoles) null else selectedAssistantId
 
     LaunchedEffect(Unit) {
         runCatching { focusRequester.requestFocus() }
     }
 
-    LaunchedEffect(localQuery) {
-        if (localQuery.isBlank()) {
-            onSearchQueryChange("")
+    LaunchedEffect(localQuery, targetAssistantFilter) {
+        val trimmed = localQuery.trim()
+        if (trimmed.isEmpty()) {
+            onSearch("", targetAssistantFilter)
         } else {
             delay(180)
-            onSearchQueryChange(localQuery)
+            onSearch(trimmed, targetAssistantFilter)
         }
     }
 
-    val displayItems = remember(allSummaries, searchResults, localQuery, searchQuery, searchAllRoles, selectedAssistantId) {
-        val base = if (localQuery.isBlank()) {
+    val trimmedQuery = localQuery.trim()
+    val querySynced = searchQuery == trimmedQuery
+
+    val instantFallbackItems = remember(allSummaries, trimmedQuery, searchAllRoles, selectedAssistantId) {
+        if (trimmedQuery.isEmpty()) {
             allSummaries
-        } else if (searchQuery == localQuery) {
-            searchResults
+                .let { list -> if (searchAllRoles) list else list.filter { it.assistantId == selectedAssistantId } }
+                .map { SearchUiResult(it, snippet = null) }
         } else {
-            allSummaries.filter {
-                val q = localQuery.trim().lowercase()
-                it.title.lowercase().contains(q) || it.preview.lowercase().contains(q)
-            }
+            val q = trimmedQuery.lowercase()
+            allSummaries
+                .filter { (searchAllRoles || it.assistantId == selectedAssistantId) }
+                .filter { it.title.lowercase().contains(q) || it.preview.lowercase().contains(q) }
+                .take(80)
+                .map { SearchUiResult(it, snippet = null) }
         }
-        if (searchAllRoles) base else base.filter { it.assistantId == selectedAssistantId }
     }
+
+    val showLoading = trimmedQuery.isNotEmpty() && (isSearching || !querySynced)
+    val displayItems = if (trimmedQuery.isEmpty()) {
+        instantFallbackItems
+    } else if (querySynced && !isSearching) {
+        searchUiResults
+    } else {
+        // Show instant title/preview hits while deep body search executes (never flash "0 条")
+        instantFallbackItems
+    }
+
+    val highlightBg = MaterialTheme.colorScheme.primaryContainer
+    val highlightFg = MaterialTheme.colorScheme.onPrimaryContainer
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -118,7 +141,6 @@ fun SearchScreen(
                 .navigationBarsPadding()
                 .imePadding()
         ) {
-            // Clean full-width search bar header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -187,7 +209,6 @@ fun SearchScreen(
                 )
             }
 
-            // Scope chips
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -219,14 +240,39 @@ fun SearchScreen(
                 )
                 Spacer(Modifier.weight(1f))
                 Text(
-                    text = "${displayItems.size} 条",
+                    text = if (showLoading) "搜索中…" else "${displayItems.size} 条",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            Spacer(Modifier.height(6.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f))
+            Spacer(Modifier.height(4.dp))
+            if (showLoading) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                )
+            } else {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f))
+            }
+
+            if (!searchError.isNullOrBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = "搜索出错：$searchError",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
 
             LazyColumn(
                 modifier = Modifier
@@ -235,7 +281,7 @@ fun SearchScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (displayItems.isEmpty()) {
+                if (displayItems.isEmpty() && !showLoading) {
                     item(key = "empty") {
                         Box(
                             modifier = Modifier
@@ -254,7 +300,7 @@ fun SearchScreen(
                                     modifier = Modifier.size(36.dp)
                                 )
                                 Text(
-                                    text = if (localQuery.isBlank()) "暂无对话记录" else "没有找到匹配「$localQuery」的对话",
+                                    text = if (trimmedQuery.isEmpty()) "暂无对话记录" else "没有找到匹配「$trimmedQuery」的对话",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -264,14 +310,23 @@ fun SearchScreen(
                 }
                 items(
                     items = displayItems,
-                    key = { it.id },
+                    key = { it.summary.id },
                     contentType = { "result" }
-                ) { summary ->
+                ) { item ->
+                    val summary = item.summary
                     val role = assistantById[summary.assistantId]
                     val roleName = role?.name
                     val timeText = remember(summary.updatedAt) {
                         if (summary.updatedAt > 0L) dateFmt.format(Date(summary.updatedAt)) else "更早"
                     }
+                    val titleAnnotated = remember(summary.title, trimmedQuery, highlightBg, highlightFg) {
+                        highlightText(summary.title.ifBlank { "新对话" }, trimmedQuery, highlightBg, highlightFg)
+                    }
+                    val snippetRaw = item.snippet?.takeIf { it.isNotBlank() } ?: summary.preview
+                    val snippetAnnotated = remember(snippetRaw, trimmedQuery, highlightBg, highlightFg) {
+                        highlightText(snippetRaw, trimmedQuery, highlightBg, highlightFg)
+                    }
+
                     Surface(
                         onClick = {
                             haptics.tick()
@@ -296,7 +351,7 @@ fun SearchScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
-                                    text = summary.title.ifBlank { "新对话" },
+                                    text = titleAnnotated,
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
@@ -309,9 +364,9 @@ fun SearchScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
                                 )
                             }
-                            if (summary.preview.isNotBlank()) {
+                            if (snippetRaw.isNotBlank()) {
                                 Text(
-                                    text = summary.preview,
+                                    text = snippetAnnotated,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 2,
@@ -341,6 +396,34 @@ fun SearchScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+private fun highlightText(
+    text: String,
+    query: String,
+    bg: Color,
+    fg: Color
+): AnnotatedString {
+    if (query.isBlank() || text.isBlank()) return AnnotatedString(text)
+    val lowerText = text.lowercase()
+    val lowerQuery = query.lowercase()
+    var idx = lowerText.indexOf(lowerQuery)
+    if (idx < 0) return AnnotatedString(text)
+    return buildAnnotatedString {
+        append(text)
+        while (idx >= 0) {
+            addStyle(
+                style = SpanStyle(
+                    background = bg,
+                    color = fg,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                start = idx,
+                end = (idx + lowerQuery.length).coerceAtMost(text.length)
+            )
+            idx = lowerText.indexOf(lowerQuery, idx + lowerQuery.length)
         }
     }
 }

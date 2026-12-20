@@ -114,8 +114,10 @@ fun OnlyChatApp(
                 selectedAssistantId = uiState.selectedAssistantFilterId,
                 allSummaries = uiState.summaries,
                 searchQuery = uiState.searchQuery,
-                searchResults = uiState.searchResults,
-                onSearchQueryChange = viewModel::onSearchQueryChange,
+                searchUiResults = uiState.searchUiResults,
+                isSearching = uiState.isSearching,
+                searchError = uiState.searchError,
+                onSearch = viewModel::onSearch,
                 onSelectConversation = { id ->
                     viewModel.selectConversation(id)
                     navController.navigate("chat") {

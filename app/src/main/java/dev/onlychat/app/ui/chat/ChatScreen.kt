@@ -2,6 +2,8 @@ package dev.onlychat.app.ui.chat
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -83,9 +85,11 @@ import dev.onlychat.app.data.db.ModelPresetEntity
 import dev.onlychat.app.data.db.ProviderEntity
 import dev.onlychat.app.data.model.ApiPolicy
 import dev.onlychat.app.data.model.GeminiThinkingMode
+import dev.onlychat.app.data.model.MessagePart
 import dev.onlychat.app.data.model.NanoGptRoutingSuffix
 import dev.onlychat.app.data.model.OpenRouterSuffix
 import dev.onlychat.app.data.model.ProviderType
+import dev.onlychat.app.data.prefs.AttachmentStorage
 import dev.onlychat.app.ui.common.BrandBadge
 import dev.onlychat.app.ui.common.rememberHaptics
 import dev.onlychat.app.ui.inspector.WireInspectorSheet
@@ -112,7 +116,7 @@ fun ChatScreen(
     onRenameConversation: (String, String) -> Unit,
     onRegenerateTitle: (String) -> Unit,
     onSearchQueryChange: (String) -> Unit,
-    onSendMessage: (String) -> Unit,
+    onSendMessage: (String, List<MessagePart.Attachment>) -> Unit,
     onStopStreaming: () -> Unit,
     onRegenerateNode: (String) -> Unit,
     onSwitchVariant: (String, Int) -> Unit,
@@ -156,7 +160,37 @@ fun ChatScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
 
     var inputText by rememberSaveable { mutableStateOf("") }
+    var pendingAttachments by remember { mutableStateOf<List<MessagePart.Attachment>>(emptyList()) }
     var showPolicySheet by remember { mutableStateOf(false) }
+
+    val importPickedUris: (List<android.net.Uri>) -> Unit = { uris ->
+        if (uris.isNotEmpty()) {
+            scope.launch {
+                val added = mutableListOf<MessagePart.Attachment>()
+                var failed = 0
+                for (uri in uris) {
+                    AttachmentStorage.importFromUri(context, uri)
+                        .onSuccess { added += it }
+                        .onFailure { failed++ }
+                }
+                if (added.isNotEmpty()) {
+                    pendingAttachments = pendingAttachments + added
+                    haptics.confirm()
+                }
+                if (failed > 0) {
+                    snackbarHostState.showSnackbar("有 $failed 个附件导入失败")
+                }
+            }
+        }
+    }
+
+    val imagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> importPickedUris(uris) }
+
+    val filePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> importPickedUris(uris) }
     var showModelPicker by remember { mutableStateOf(false) }
     var showSystemPromptDialog by remember { mutableStateOf(false) }
     var showTimelinePanel by remember { mutableStateOf(false) }
@@ -704,14 +738,23 @@ fun ChatScreen(
                         }
                     } else null,
                     canCompact = state.activeContextTurnCount > 0 && !state.isStreaming,
+                    pendingAttachments = pendingAttachments,
+                    onPickImages = { imagePickerLauncher.launch(arrayOf("image/*")) },
+                    onPickFiles = { filePickerLauncher.launch(arrayOf("*/*")) },
+                    onRemoveAttachment = { target ->
+                        pendingAttachments = pendingAttachments.filterNot { it.uriPath == target.uriPath }
+                        AttachmentStorage.deleteFile(target.uriPath)
+                    },
                     onOpenModelPicker = { showModelPicker = true },
                     onOpenPolicy = { showPolicySheet = true },
                     onOpenCompact = { showCompactionSheet = true },
                     onSend = {
                         val toSend = inputText
+                        val toAttach = pendingAttachments
                         inputText = ""
+                        pendingAttachments = emptyList()
                         stickToBottom = true
-                        onSendMessage(toSend)
+                        onSendMessage(toSend, toAttach)
                         scope.launch {
                             withFrameNanos {}
                             scrollToBottomExact()
@@ -841,6 +884,7 @@ fun ChatScreen(
                             when (item) {
                                 is ChatListItem.UserBubble -> UserBubbleView(
                                     text = item.text,
+                                    attachments = item.attachments,
                                     isBookmarked = item.isBookmarked,
                                     highlighted = isHighlighted,
                                     onLongClick = {
