@@ -270,15 +270,8 @@ fun ChatScreen(
         }
     }
 
-    // Pin to exact bottom continuously as streaming chunks arrive or wrap to new lines
-    LaunchedEffect(state.streamingSeq, state.items.size, state.isStreaming, autoScrollStreaming) {
-        if (autoScrollStreaming && state.isStreaming && stickToBottom && state.items.isNotEmpty()) {
-            withFrameNanos {}
-            scrollToBottomExact()
-        }
-    }
-
-    // Also react directly to measured height growth of the last visible item (line wrapping / code blocks)
+    // Single unified bottom-pinning collector: reacts to streaming sequence ticks,
+    // new items, and measured height growth of the last visible item (line wrapping / code blocks).
     LaunchedEffect(autoScrollStreaming, state.isStreaming) {
         if (!autoScrollStreaming || !state.isStreaming) return@LaunchedEffect
         snapshotFlow {
@@ -287,6 +280,7 @@ fun ChatScreen(
             Triple(info.totalItemsCount, last?.index ?: -1, last?.size ?: 0)
         }.collect { (total, _, _) ->
             if (stickToBottom && total > 0) {
+                withFrameNanos {}
                 scrollToBottomExact()
             }
         }
@@ -832,23 +826,16 @@ fun ChatScreen(
                             key = { it.stableKey },
                             contentType = { it.contentType }
                         ) { item ->
-                            val isStreamingItem = state.streamingVariantId != null &&
-                                when (item) {
-                                    is ChatListItem.AssistantHeader -> item.variantId == state.streamingVariantId
-                                    is ChatListItem.ThinkingBlock -> item.variantId == state.streamingVariantId
-                                    is ChatListItem.MarkdownBlockItem -> item.variantId == state.streamingVariantId
-                                    is ChatListItem.AssistantFooter -> item.variantId == state.streamingVariantId
-                                    is ChatListItem.CompactionBlock -> item.variantId == state.streamingVariantId
-                                    else -> false
-                                }
-                            val itemMod = if (isStreamingItem || item is ChatListItem.MarkdownBlockItem) {
-                                Modifier
-                            } else {
-                                Modifier.animateItem(
+                            // Only animate top-level user/compaction bubbles; skip animateItem on assistant
+                            // parts so variant switches, regenerations, and streaming completion never overlap.
+                            val itemMod = when (item) {
+                                is ChatListItem.UserBubble,
+                                is ChatListItem.CompactionBlock -> Modifier.animateItem(
                                     fadeInSpec = Motion.effectsDefault(),
                                     placementSpec = Motion.spatialDefault(),
                                     fadeOutSpec = Motion.effectsFast()
                                 )
+                                else -> Modifier
                             }
                             val isHighlighted = highlightedNodeId != null && item.ownerNodeId == highlightedNodeId
                             when (item) {

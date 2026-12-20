@@ -529,7 +529,7 @@ fun CompactionCardView(
     modifier: Modifier = Modifier
 ) {
     val haptics = rememberHaptics()
-    var expanded by rememberSaveable(text.hashCode()) { mutableStateOf(isStreaming) }
+    var expanded by rememberSaveable { mutableStateOf(isStreaming) }
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = Motion.spatialDefault(),
@@ -807,7 +807,6 @@ fun AssistantFooterView(
             }
 
             // Right side: concise upload / cache / download token metrics + direct Wire Inspector button
-            Spacer(Modifier.weight(1f))
             if (showUsageBar) {
                 val up = item.promptTokens
                 val down = item.completionTokens
@@ -815,6 +814,7 @@ fun AssistantFooterView(
                 if (up != null || down != null) {
                     Row(
                         modifier = Modifier
+                            .weight(1f)
                             .clip(RoundedCornerShape(8.dp))
                             .clickable(enabled = !item.wireTraceJson.isNullOrBlank()) {
                                 haptics.tick()
@@ -822,13 +822,15 @@ fun AssistantFooterView(
                             }
                             .padding(horizontal = 4.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.End)
                     ) {
                         if (up != null) {
                             Text(
                                 text = "↑${formatCompactCount(up)}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         if (cached > 0) {
@@ -850,7 +852,8 @@ fun AssistantFooterView(
                                     Text(
                                         text = formatCompactCount(cached),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1
                                     )
                                 }
                             }
@@ -859,11 +862,17 @@ fun AssistantFooterView(
                             Text(
                                 text = "↓${formatCompactCount(down)}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
+                } else {
+                    Spacer(Modifier.weight(1f))
                 }
+            } else {
+                Spacer(Modifier.weight(1f))
             }
             if (!item.wireTraceJson.isNullOrBlank()) {
                 IconButton(

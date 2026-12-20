@@ -20,6 +20,7 @@ import dev.onlychat.app.data.db.PromptModuleEntity
 import dev.onlychat.app.data.db.ProviderEntity
 import dev.onlychat.app.data.model.ApiPolicy
 import dev.onlychat.app.data.model.DEFAULT_ASSISTANT_ID
+import dev.onlychat.app.data.model.GeminiThinkingMode
 import dev.onlychat.app.data.model.MessagePart
 import dev.onlychat.app.data.model.MessageRole
 import dev.onlychat.app.data.model.MessageUsage
@@ -31,6 +32,7 @@ import dev.onlychat.app.data.model.ProviderType
 import dev.onlychat.app.data.model.ThinkingCapabilityRegistry
 import dev.onlychat.app.data.model.VariantStatus
 import dev.onlychat.app.data.model.WireTrace
+import dev.onlychat.app.data.prefs.AuxThinkingMode
 import dev.onlychat.app.data.prefs.UiPrefs
 import dev.onlychat.app.data.repository.ChatRepository
 import dev.onlychat.app.ui.markdown.MarkdownBlock
@@ -802,11 +804,17 @@ class ChatViewModel(
         if (trimmed.isEmpty() || activeStreamJob?.isActive == true) return
         viewModelScope.launch {
             val conv = ensureActiveConversation()
-            if (conv.title == "新对话") {
-                repository.updateConversationTitle(conv.id, trimmed.replace('\n', ' ').take(24))
+            val isFirstTitle = conv.title == "新对话"
+            val initialSnippet = trimmed.replace('\n', ' ').take(24)
+            if (isFirstTitle) {
+                repository.updateConversationTitle(conv.id, initialSnippet)
             }
             repository.appendUserMessage(conv.id, trimmed)
-            generateAssistantReply(conv.id, existingNodeId = null)
+            generateAssistantReply(
+                conversationId = conv.id,
+                existingNodeId = null,
+                autoTitlePlaceholder = if (isFirstTitle) initialSnippet else null
+            )
         }
     }
 
@@ -1015,22 +1023,63 @@ class ChatViewModel(
             }
         }
 
-        val limit = uiPrefs.contextTurnLimit.value
-        if (applyTurnLimit && limit > 0) {
-            val maxMessages = limit * 2
-            if (turns.size > maxMessages) {
-                val hasCheckpointHead = lastCheckpointPos >= 0 && turns.isNotEmpty()
-                return if (hasCheckpointHead) {
-                    listOf(turns.first()) + turns.takeLast((maxMessages - 1).coerceAtLeast(1))
+        var result = turns.toList()
+        val hasCheckpointHead = lastCheckpointPos >= 0 && result.isNotEmpty()
+
+        val turnLimit = uiPrefs.contextTurnLimit.value
+        if (applyTurnLimit && turnLimit > 0) {
+            val maxMessages = turnLimit * 2
+            if (result.size > maxMessages) {
+                result = if (hasCheckpointHead) {
+                    listOf(result.first()) + result.takeLast((maxMessages - 1).coerceAtLeast(1))
                 } else {
-                    turns.takeLast(maxMessages)
+                    result.takeLast(maxMessages)
                 }
             }
         }
-        return turns
+
+        val tokenLimit = uiPrefs.contextTokenLimit.value
+        if (applyTurnLimit && tokenLimit > 0 && result.size > 1) {
+            val kept = ArrayDeque<ChatTurn>()
+            var used = 0
+            val head = if (hasCheckpointHead) result.first() else null
+            val headTokens = head?.let(::estimateTurnTokens) ?: 0
+            if (head != null) used += headTokens
+
+            val startIdx = if (head != null) 1 else 0
+            for (idx in result.lastIndex downTo startIdx) {
+                val t = result[idx]
+                val est = estimateTurnTokens(t)
+                if (kept.isNotEmpty() && used + est > tokenLimit) break
+                kept.addFirst(t)
+                used += est
+            }
+            result = if (head != null) listOf(head) + kept else kept.toList()
+        }
+        return result
     }
 
-    private suspend fun generateAssistantReply(conversationId: String, existingNodeId: String?) {
+    private fun estimateTurnTokens(turn: ChatTurn): Int {
+        var cjk = 0
+        var ascii = 0
+        for (part in turn.parts) {
+            val text = when (part) {
+                is MessagePart.Text -> part.text
+                is MessagePart.Reasoning -> part.text
+                else -> ""
+            }
+            for (ch in text) {
+                if (ch.code > 127) cjk++ else ascii++
+            }
+        }
+        return (cjk * 1.5f + ascii * 0.3f).toInt() + 6
+    }
+
+    private suspend fun generateAssistantReply(
+        conversationId: String,
+        existingNodeId: String?,
+        autoTitlePlaceholder: String? = null
+    ) {
         val s = _uiState.value
         val provider = s.activeProvider ?: run {
             statusBanner.value = "请先在设置中添加并配置服务商"
@@ -1271,7 +1320,8 @@ class ChatViewModel(
                     maybeAutoGenerateTitle(
                         conversationId = conversationId,
                         userText = userPromptSnippet,
-                        assistantText = textBuf.toString()
+                        assistantText = textBuf.toString(),
+                        placeholderTitle = autoTitlePlaceholder
                     )
                 }
             }
@@ -1282,12 +1332,16 @@ class ChatViewModel(
     private fun maybeAutoGenerateTitle(
         conversationId: String,
         userText: String,
-        assistantText: String
+        assistantText: String,
+        placeholderTitle: String? = null
     ) {
         if (!uiPrefs.autoTitleEnabled.value) return
         viewModelScope.launch {
             val conv = repository.getConversation(conversationId) ?: return@launch
-            if (conv.title.isNotBlank() && conv.title != "新对话") return@launch
+            val canReplace = conv.title.isBlank() ||
+                conv.title == "新对话" ||
+                (placeholderTitle != null && conv.title == placeholderTitle)
+            if (!canReplace) return@launch
             val cleaned = generateTitleForContent(userText, assistantText).getOrNull()
             if (!cleaned.isNullOrBlank()) {
                 repository.updateConversationTitle(conversationId, cleaned)
@@ -1295,9 +1349,9 @@ class ChatViewModel(
         }
     }
 
-    private suspend fun generateTitleForContent(
-        userText: String,
-        assistantText: String
+    private suspend fun runAuxPrompt(
+        prompt: String,
+        maxTokens: Int = 1024
     ): Result<String> {
         val s = _uiState.value
         val auxId = uiPrefs.auxModelId.value
@@ -1315,18 +1369,70 @@ class ChatViewModel(
         val providerType = runCatching { ProviderType.valueOf(provider.type) }
             .getOrDefault(ProviderType.OPENAI_COMPAT)
 
-        val prompt = buildString {
-            append("请为以下对话生成一个简短、准确、自然的中文标题（不超过12个字），只输出标题本身，不要引号、书名号或句号。\n\n")
-            append("用户：").append(userText.take(400)).append('\n')
-            append("助手：").append(assistantText.take(400))
+        val baseMergedPolicy = PolicyMerger.merge(
+            repository.decodePolicy(provider.defaultPolicyJson),
+            repository.decodePolicy(model.defaultPolicyJson)
+        )
+        val mode = uiPrefs.auxThinkingMode.value
+        val reqPolicy: ApiPolicy
+        val specs: List<MinThinkingSpec>
+        when (mode) {
+            AuxThinkingMode.AUTO_MIN -> {
+                reqPolicy = baseMergedPolicy.copy(
+                    maxTokens = maxTokens,
+                    temperature = 0.3,
+                    autoMinThinking = true
+                )
+                specs = ThinkingCapabilityRegistry.fallbackChain(providerType, model.baseModelId)
+            }
+            AuxThinkingMode.OFF -> {
+                val offSpec = when (providerType) {
+                    ProviderType.GOOGLE_AI_STUDIO -> MinThinkingSpec.GeminiBudget(0)
+                    ProviderType.NANOGPT -> MinThinkingSpec.NanoGptEffort("none")
+                    ProviderType.OPENROUTER,
+                    ProviderType.OPENAI_COMPAT -> MinThinkingSpec.OpenRouterEffort("none")
+                }
+                reqPolicy = baseMergedPolicy.copy(
+                    maxTokens = maxTokens,
+                    temperature = 0.3,
+                    autoMinThinking = true
+                )
+                specs = listOf(offSpec, MinThinkingSpec.Omit)
+            }
+            AuxThinkingMode.LOW -> {
+                val lowSpec = when (providerType) {
+                    ProviderType.GOOGLE_AI_STUDIO -> MinThinkingSpec.GeminiLevel("low")
+                    ProviderType.NANOGPT -> MinThinkingSpec.NanoGptEffort("low")
+                    ProviderType.OPENROUTER,
+                    ProviderType.OPENAI_COMPAT -> MinThinkingSpec.OpenRouterEffort("low")
+                }
+                reqPolicy = baseMergedPolicy.copy(
+                    maxTokens = maxTokens,
+                    temperature = 0.3,
+                    autoMinThinking = true
+                )
+                specs = listOf(lowSpec, MinThinkingSpec.Omit)
+            }
+            AuxThinkingMode.OMIT -> {
+                reqPolicy = baseMergedPolicy.copy(
+                    maxTokens = maxTokens,
+                    temperature = 0.3,
+                    autoMinThinking = false,
+                    gemini = baseMergedPolicy.gemini.copy(
+                        thinkingMode = GeminiThinkingMode.AUTO
+                    ),
+                    openRouter = baseMergedPolicy.openRouter.copy(
+                        reasoningEffort = null,
+                        reasoningMaxTokens = null
+                    ),
+                    nanoGpt = baseMergedPolicy.nanoGpt.copy(
+                        reasoningEffort = null
+                    )
+                )
+                specs = listOf(MinThinkingSpec.Omit)
+            }
         }
 
-        val reqPolicy = ApiPolicy(
-            maxTokens = 256,
-            temperature = 0.3,
-            autoMinThinking = true
-        )
-        val specs = ThinkingCapabilityRegistry.fallbackChain(providerType, model.baseModelId)
         val buf = StringBuilder()
         var lastError: String? = null
         var lastCode: Int? = null
@@ -1361,7 +1467,10 @@ class ChatViewModel(
             if (lastError != null && hasNext && ThinkingCapabilityRegistry.isThinkingParamError(lastCode, lastError)) {
                 continue
             }
-            if (lastError == null) {
+            if (lastError == null && buf.isBlank() && hasNext) {
+                continue
+            }
+            if (lastError == null && buf.isNotBlank() && mode == AuxThinkingMode.AUTO_MIN) {
                 ThinkingCapabilityRegistry.recordWorkingSpec(providerType, model.baseModelId, spec)
             }
             break
@@ -1369,20 +1478,60 @@ class ChatViewModel(
         if (!lastError.isNullOrBlank()) {
             return Result.failure(IllegalStateException(lastError))
         }
-
-        val cleaned = buf.toString()
-            .lineSequence()
-            .map { it.trim() }
-            .firstOrNull { it.isNotBlank() }
-            ?.trim('"', '“', '”', '《', '》', '「', '」', '`', '.', '。', '：', ':')
-            ?.take(24)
-            ?.trim()
-            ?.takeIf { it.isNotBlank() }
-
-        return if (cleaned != null) {
-            Result.success(cleaned)
+        val text = buf.toString().trim()
+        return if (text.isNotEmpty()) {
+            Result.success(text)
         } else {
-            Result.failure(IllegalStateException("模型未返回标题文本（可能思考耗尽输出上限）"))
+            Result.failure(IllegalStateException("模型未返回文本（可尝试切换辅助模型思考档位为「默认不传」或「低思考」）"))
+        }
+    }
+
+    suspend fun testAuxModel(): Result<String> {
+        return runAuxPrompt("请只回复：OK", maxTokens = 256).map { reply ->
+            reply.lineSequence().firstOrNull { it.isNotBlank() }?.take(32) ?: "OK"
+        }
+    }
+
+    suspend fun generateAssistantDescription(name: String, corePrompt: String): Result<String> {
+        val snippet = corePrompt.trim().take(2000)
+        if (snippet.isBlank()) {
+            return Result.failure(IllegalStateException("请先填写核心提示词或挂载提示词模块"))
+        }
+        val prompt = buildString {
+            append("请根据以下角色名称和提示词，用一句话概括这个角色的定位与风格（不超过28个字，不要引号或多余解释）：\n\n")
+            if (name.isNotBlank()) append("角色名：").append(name.trim()).append('\n')
+            append("提示词：\n").append(snippet)
+        }
+        return runAuxPrompt(prompt, maxTokens = 512).mapCatching { raw ->
+            raw.lineSequence()
+                .map { it.trim() }
+                .firstOrNull { it.isNotBlank() }
+                ?.trim('"', '“', '”', '「', '」', '`', '.', '。')
+                ?.take(48)
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: error("未能解析简介文本")
+        }
+    }
+
+    private suspend fun generateTitleForContent(
+        userText: String,
+        assistantText: String
+    ): Result<String> {
+        val prompt = buildString {
+            append("请为以下对话生成一个简短、准确、自然的中文标题（不超过12个字），只输出标题本身，不要引号、书名号或句号。\n\n")
+            append("用户：").append(userText.take(400)).append('\n')
+            append("助手：").append(assistantText.take(400))
+        }
+        return runAuxPrompt(prompt, maxTokens = 1024).mapCatching { raw ->
+            raw.lineSequence()
+                .map { it.trim() }
+                .firstOrNull { it.isNotBlank() }
+                ?.trim('"', '“', '”', '《', '》', '「', '」', '`', '.', '。', '：', ':')
+                ?.take(24)
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: error("模型未返回标题文本（可能思考耗尽输出上限）")
         }
     }
 

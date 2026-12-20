@@ -1,7 +1,22 @@
 package dev.onlychat.app.ui.assistants
 
+import android.content.ClipData
+import android.content.ClipDescription
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -25,19 +40,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import android.content.ClipData
-import android.content.ClipDescription
-import androidx.compose.ui.draganddrop.DragAndDropEvent
-import androidx.compose.ui.draganddrop.DragAndDropTarget
-import androidx.compose.ui.draganddrop.DragAndDropTransferData
-import androidx.compose.ui.draganddrop.mimeTypes
-import androidx.compose.ui.draganddrop.toAndroidDragEvent
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.launch
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,34 +50,56 @@ import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.DragAndDropTransferData
+import androidx.compose.ui.draganddrop.mimeTypes
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.onlychat.app.R
 import dev.onlychat.app.data.db.AssistantEntity
+import dev.onlychat.app.data.db.ModelPresetEntity
 import dev.onlychat.app.data.db.PromptModuleEntity
+import dev.onlychat.app.data.db.ProviderEntity
+import dev.onlychat.app.data.model.ApiPolicy
 import dev.onlychat.app.data.model.DEFAULT_ASSISTANT_ID
 import dev.onlychat.app.data.model.PromptAssembler
+import dev.onlychat.app.data.model.ProviderType
+import dev.onlychat.app.ui.chat.ModelPickerSheet
+import dev.onlychat.app.ui.common.BrandBadge
 import dev.onlychat.app.ui.common.RoleAvatar
 import dev.onlychat.app.ui.common.RoleAvatarStorage
 import dev.onlychat.app.ui.common.SettingsGroup
 import dev.onlychat.app.ui.common.rememberHaptics
-import androidx.compose.material3.Surface
-import androidx.compose.material3.OutlinedButton
+import dev.onlychat.app.ui.policy.PolicyBottomSheet
+import dev.onlychat.app.ui.theme.Motion
+import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.util.UUID
@@ -84,7 +111,14 @@ private val assistantJson = Json { ignoreUnknownKeys = true; isLenient = true }
 fun AssistantDetailScreen(
     assistant: AssistantEntity?,
     allModules: List<PromptModuleEntity>,
+    providers: List<ProviderEntity>,
+    models: List<ModelPresetEntity>,
+    currentProvider: ProviderEntity?,
+    currentModel: ModelPresetEntity?,
+    currentSessionPolicy: ApiPolicy,
     sortOrderForNew: Int,
+    onToggleModelFavorite: (String, Boolean) -> Unit,
+    onGenerateDescription: suspend (name: String, corePrompt: String) -> Result<String>,
     onSaveAssistant: (AssistantEntity) -> Unit,
     onDeleteAssistant: (String) -> Unit,
     onSaveNewModule: (PromptModuleEntity) -> Unit,
@@ -109,11 +143,25 @@ fun AssistantDetailScreen(
     val haptics = rememberHaptics()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
 
     var name by remember(initial.id) { mutableStateOf(initial.name) }
     var description by remember(initial.id) { mutableStateOf(initial.description) }
     var corePrompt by remember(initial.id) { mutableStateOf(initial.corePrompt) }
+    var corePromptExpanded by remember(initial.id) { mutableStateOf(false) }
     var avatarPath by remember(initial.id) { mutableStateOf(initial.avatarPath) }
+    var defaultProviderId by remember(initial.id) { mutableStateOf(initial.defaultProviderId) }
+    var defaultModelId by remember(initial.id) { mutableStateOf(initial.defaultModelId) }
+    var defaultPolicy by remember(initial.id) {
+        mutableStateOf(
+            if (initial.defaultPolicyJson.isBlank() || initial.defaultPolicyJson == "{}") {
+                ApiPolicy()
+            } else {
+                runCatching { assistantJson.decodeFromString<ApiPolicy>(initial.defaultPolicyJson) }
+                    .getOrDefault(ApiPolicy())
+            }
+        )
+    }
     var attachedIds by remember(initial.id) {
         mutableStateOf(
             runCatching { assistantJson.decodeFromString<List<String>>(initial.moduleIdsJson) }
@@ -121,8 +169,27 @@ fun AssistantDetailScreen(
         )
     }
     var isDraggingOverStack by remember { mutableStateOf(false) }
+    var isGeneratingDesc by remember { mutableStateOf(false) }
     var showCreateModule by remember { mutableStateOf(false) }
+    var showModelPicker by remember { mutableStateOf(false) }
+    var showPolicySheet by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    val selectedDefaultModel = remember(models, defaultModelId) {
+        defaultModelId?.let { id -> models.firstOrNull { it.id == id } }
+    }
+    val selectedDefaultProvider = remember(providers, defaultProviderId, selectedDefaultModel) {
+        defaultProviderId?.let { id -> providers.firstOrNull { it.id == id } }
+            ?: selectedDefaultModel?.let { m -> providers.firstOrNull { it.id == m.providerId } }
+    }
+    val selectedDefaultProviderType = remember(selectedDefaultProvider?.type) {
+        selectedDefaultProvider?.let {
+            runCatching { ProviderType.valueOf(it.type) }.getOrNull()
+        } ?: ProviderType.OPENAI_COMPAT
+    }
+    val defaultPolicyChips = remember(defaultPolicy, selectedDefaultProviderType) {
+        defaultPolicy.summaryChips(selectedDefaultProviderType)
+    }
 
     val avatarPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -155,6 +222,7 @@ fun AssistantDetailScreen(
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             LargeTopAppBar(
                 navigationIcon = {
@@ -185,6 +253,9 @@ fun AssistantDetailScreen(
                                     description = description.trim(),
                                     corePrompt = corePrompt.trim(),
                                     avatarPath = avatarPath,
+                                    defaultProviderId = defaultProviderId,
+                                    defaultModelId = defaultModelId,
+                                    defaultPolicyJson = assistantJson.encodeToString(defaultPolicy),
                                     moduleIdsJson = assistantJson.encodeToString(cleanIds),
                                     updatedAt = System.currentTimeMillis()
                                 )
@@ -273,31 +344,280 @@ fun AssistantDetailScreen(
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            OutlinedTextField(
-                                value = description,
-                                onValueChange = { description = it },
-                                label = { Text("简介（可选）") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = description,
+                                    onValueChange = { description = it },
+                                    label = { Text("简介（可选）") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedButton(
+                                    enabled = !isGeneratingDesc && (assembledPreview.isNotBlank() || corePrompt.isNotBlank()),
+                                    onClick = {
+                                        haptics.tick()
+                                        isGeneratingDesc = true
+                                        scope.launch {
+                                            onGenerateDescription(name, assembledPreview.ifBlank { corePrompt })
+                                                .onSuccess { generated ->
+                                                    description = generated
+                                                    haptics.confirm()
+                                                }
+                                                .onFailure { err ->
+                                                    snackbarHostState.showSnackbar("生成简介失败：${err.message ?: "未知错误"}")
+                                                }
+                                            isGeneratingDesc = false
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
+                                ) {
+                                    if (isGeneratingDesc) {
+                                        CircularProgressIndicator(
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    } else {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_auto_awesome),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("生成")
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            item(key = "core_prompt") {
-                SettingsGroup(title = "核心提示词") {
+            item(key = "preset") {
+                SettingsGroup(title = "默认模型与策略预设") {
                     item {
-                        OutlinedTextField(
-                            value = corePrompt,
-                            onValueChange = { corePrompt = it },
-                            placeholder = { Text("填写该角色专属的系统设定…（留空则仅使用下方挂载的模块）") },
-                            minLines = 4,
-                            maxLines = 12,
+                        ListItem(
+                            leadingContent = {
+                                if (selectedDefaultModel != null) {
+                                    BrandBadge(
+                                        modelId = selectedDefaultModel.baseModelId,
+                                        providerType = selectedDefaultProviderType,
+                                        providerName = selectedDefaultProvider?.name,
+                                        size = 24.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_smart_toy),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                            },
+                            headlineContent = { Text("默认模型") },
+                            supportingContent = {
+                                Text(
+                                    text = if (selectedDefaultModel != null) {
+                                        "${selectedDefaultModel.displayName} (${selectedDefaultProvider?.name ?: "未知服务商"})"
+                                    } else {
+                                        "未指定（跟随当前对话模型）"
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            trailingContent = {
+                                if (selectedDefaultModel != null) {
+                                    IconButton(
+                                        onClick = {
+                                            haptics.tick()
+                                            defaultProviderId = null
+                                            defaultModelId = null
+                                        }
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_close),
+                                            contentDescription = "清除默认模型",
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                } else {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_chevron_right),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp)
+                                .clickable {
+                                    haptics.tick()
+                                    showModelPicker = true
+                                }
                         )
+                    }
+                    item {
+                        ListItem(
+                            leadingContent = {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_tune),
+                                    contentDescription = null,
+                                    tint = if (defaultPolicyChips.isNotEmpty()) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            },
+                            headlineContent = { Text("默认 API 策略") },
+                            supportingContent = {
+                                Text(
+                                    text = if (defaultPolicyChips.isNotEmpty()) {
+                                        defaultPolicyChips.joinToString(" · ")
+                                    } else {
+                                        "未覆盖（继承服务商与模型默认）"
+                                    },
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            trailingContent = {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_chevron_right),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    haptics.tick()
+                                    showPolicySheet = true
+                                }
+                        )
+                    }
+                    item {
+                        ListItem(
+                            leadingContent = {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_bolt),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            },
+                            headlineContent = {
+                                Text("一键套用当前对话预设", color = MaterialTheme.colorScheme.primary)
+                            },
+                            supportingContent = {
+                                val modelLabel = currentModel?.displayName ?: "未选模型"
+                                Text("复制当前模型（$modelLabel）与会话策略到此角色")
+                            },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    haptics.confirm()
+                                    defaultProviderId = currentProvider?.id
+                                    defaultModelId = currentModel?.id
+                                    defaultPolicy = currentSessionPolicy
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("已套用当前对话预设，点击右上角「保存」生效")
+                                    }
+                                }
+                        )
+                    }
+                }
+            }
+
+            item(key = "core_prompt") {
+                val chevronRotation by animateFloatAsState(
+                    targetValue = if (corePromptExpanded) 180f else 0f,
+                    animationSpec = Motion.spatialDefault(),
+                    label = "corePromptChevron"
+                )
+                SettingsGroup(title = "核心提示词") {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateContentSize(Motion.spatialDefault())
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        haptics.tick()
+                                        corePromptExpanded = !corePromptExpanded
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = if (corePromptExpanded) "点击收起编辑区" else "点击展开编辑",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                        ) {
+                                            Text(
+                                                text = "${corePrompt.length} 字",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    if (!corePromptExpanded) {
+                                        Text(
+                                            text = corePrompt.trim().ifBlank { "留空则仅使用下方挂载的提示词模块" },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_expand_more),
+                                    contentDescription = if (corePromptExpanded) "收起" else "展开",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .rotate(chevronRotation)
+                                )
+                            }
+                            AnimatedVisibility(
+                                visible = corePromptExpanded,
+                                enter = expandVertically(Motion.expressiveDefault()) + fadeIn(Motion.effectsDefault()),
+                                exit = shrinkVertically(Motion.spatialDefault()) + fadeOut(Motion.effectsFast())
+                            ) {
+                                OutlinedTextField(
+                                    value = corePrompt,
+                                    onValueChange = { corePrompt = it },
+                                    placeholder = { Text("填写该角色专属的系统设定…（留空则仅使用下方挂载的模块）") },
+                                    minLines = 5,
+                                    maxLines = 14,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -327,26 +647,48 @@ fun AssistantDetailScreen(
                         }
                     }
                 }
+                val stackBg by animateColorAsState(
+                    targetValue = if (isDraggingOverStack) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    },
+                    animationSpec = Motion.effectsFast(),
+                    label = "moduleStackBg"
+                )
+                val stackBorderColor by animateColorAsState(
+                    targetValue = if (isDraggingOverStack) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    },
+                    animationSpec = Motion.effectsFast(),
+                    label = "moduleStackBorder"
+                )
+                val stackBorderWidth by animateDpAsState(
+                    targetValue = if (isDraggingOverStack) 2.dp else 0.75.dp,
+                    animationSpec = Motion.spatialFast(),
+                    label = "moduleStackBorderW"
+                )
+                val stackScale by animateFloatAsState(
+                    targetValue = if (isDraggingOverStack) 1.015f else 1f,
+                    animationSpec = Motion.expressiveFast(),
+                    label = "moduleStackScale"
+                )
                 SettingsGroup(title = "提示词模块（拖拽添加 · 长按移除）") {
                     item {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = if (isDraggingOverStack) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow
-                            },
-                            border = BorderStroke(
-                                width = if (isDraggingOverStack) 1.5.dp else 0.75.dp,
-                                color = if (isDraggingOverStack) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                                }
-                            ),
+                            color = stackBg,
+                            border = BorderStroke(width = stackBorderWidth, color = stackBorderColor),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .graphicsLayer {
+                                    scaleX = stackScale
+                                    scaleY = stackScale
+                                }
+                                .animateContentSize(Motion.expressiveDefault())
                                 .dragAndDropTarget(
                                     shouldStartDragAndDrop = { event ->
                                         event.mimeTypes().contains(ClipDescription.MIMETYPE_TEXT_PLAIN)
@@ -357,7 +699,8 @@ fun AssistantDetailScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(10.dp),
+                                    .padding(10.dp)
+                                    .animateContentSize(Motion.expressiveDefault()),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 if (orderedAttachedModules.isEmpty()) {
@@ -371,82 +714,106 @@ fun AssistantDetailScreen(
                                     )
                                 } else {
                                     orderedAttachedModules.forEachIndexed { idx, mod ->
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .combinedClickable(
-                                                    onClick = {},
-                                                    onLongClick = {
-                                                        haptics.reject()
-                                                        attachedIds = attachedIds.filterNot { it == mod.id }
-                                                    }
-                                                )
-                                        ) {
-                                            Row(
+                                        key(mod.id) {
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                                                verticalAlignment = Alignment.CenterVertically
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .animateContentSize(Motion.spatialDefault())
+                                                    .combinedClickable(
+                                                        onClick = {},
+                                                        onLongClick = {
+                                                            haptics.reject()
+                                                            attachedIds = attachedIds.filterNot { it == mod.id }
+                                                        }
+                                                    )
                                             ) {
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        text = "${idx + 1}. ${mod.name}",
-                                                        style = MaterialTheme.typography.titleSmall,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    Text(
-                                                        text = mod.content,
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                                IconButton(
-                                                    enabled = idx > 0,
-                                                    onClick = {
-                                                        haptics.tick()
-                                                        val mutable = attachedIds.toMutableList()
-                                                        val cur = mutable.indexOf(mod.id)
-                                                        if (cur > 0) {
-                                                            val tmp = mutable[cur - 1]
-                                                            mutable[cur - 1] = mutable[cur]
-                                                            mutable[cur] = tmp
-                                                            attachedIds = mutable
-                                                        }
-                                                    },
-                                                    modifier = Modifier.size(34.dp)
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                 ) {
-                                                    Icon(
-                                                        painter = painterResource(R.drawable.ic_arrow_upward),
-                                                        contentDescription = "上移",
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                                IconButton(
-                                                    enabled = idx < orderedAttachedModules.lastIndex,
-                                                    onClick = {
-                                                        haptics.tick()
-                                                        val mutable = attachedIds.toMutableList()
-                                                        val cur = mutable.indexOf(mod.id)
-                                                        if (cur in 0 until mutable.lastIndex) {
-                                                            val tmp = mutable[cur + 1]
-                                                            mutable[cur + 1] = mutable[cur]
-                                                            mutable[cur] = tmp
-                                                            attachedIds = mutable
+                                                    Surface(
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = MaterialTheme.colorScheme.primaryContainer
+                                                    ) {
+                                                        AnimatedContent(
+                                                            targetState = idx + 1,
+                                                            transitionSpec = {
+                                                                (slideInVertically(Motion.spatialFast()) { it / 2 } + fadeIn(Motion.effectsFast())) togetherWith
+                                                                    (slideOutVertically(Motion.spatialFast()) { -it / 2 } + fadeOut(Motion.effectsFast()))
+                                                            },
+                                                            label = "modIndex"
+                                                        ) { num ->
+                                                            Text(
+                                                                text = "$num",
+                                                                style = MaterialTheme.typography.labelMedium,
+                                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                            )
                                                         }
-                                                    },
-                                                    modifier = Modifier.size(34.dp)
-                                                ) {
-                                                    Icon(
-                                                        painter = painterResource(R.drawable.ic_arrow_downward),
-                                                        contentDescription = "下移",
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
+                                                    }
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = mod.name,
+                                                            style = MaterialTheme.typography.titleSmall,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = mod.content,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                    IconButton(
+                                                        enabled = idx > 0,
+                                                        onClick = {
+                                                            haptics.tick()
+                                                            val mutable = attachedIds.toMutableList()
+                                                            val cur = mutable.indexOf(mod.id)
+                                                            if (cur > 0) {
+                                                                val tmp = mutable[cur - 1]
+                                                                mutable[cur - 1] = mutable[cur]
+                                                                mutable[cur] = tmp
+                                                                attachedIds = mutable
+                                                            }
+                                                        },
+                                                        modifier = Modifier.size(34.dp)
+                                                    ) {
+                                                        Icon(
+                                                            painter = painterResource(R.drawable.ic_arrow_upward),
+                                                            contentDescription = "上移",
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                    IconButton(
+                                                        enabled = idx < orderedAttachedModules.lastIndex,
+                                                        onClick = {
+                                                            haptics.tick()
+                                                            val mutable = attachedIds.toMutableList()
+                                                            val cur = mutable.indexOf(mod.id)
+                                                            if (cur in 0 until mutable.lastIndex) {
+                                                                val tmp = mutable[cur + 1]
+                                                                mutable[cur + 1] = mutable[cur]
+                                                                mutable[cur] = tmp
+                                                                attachedIds = mutable
+                                                            }
+                                                        },
+                                                        modifier = Modifier.size(34.dp)
+                                                    ) {
+                                                        Icon(
+                                                            painter = painterResource(R.drawable.ic_arrow_downward),
+                                                            contentDescription = "下移",
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -607,6 +974,32 @@ fun AssistantDetailScreen(
                 showCreateModule = false
             },
             onDismiss = { showCreateModule = false }
+        )
+    }
+
+    if (showModelPicker) {
+        ModelPickerSheet(
+            providers = providers,
+            models = models,
+            activeProvider = selectedDefaultProvider,
+            activeModel = selectedDefaultModel,
+            onSelectModel = { prov, mod ->
+                defaultProviderId = prov.id
+                defaultModelId = mod.id
+            },
+            onToggleFavorite = onToggleModelFavorite,
+            onManageProviders = {},
+            onDismiss = { showModelPicker = false }
+        )
+    }
+
+    if (showPolicySheet) {
+        PolicyBottomSheet(
+            activeProvider = selectedDefaultProvider ?: currentProvider,
+            activeModel = selectedDefaultModel ?: currentModel,
+            currentPolicy = defaultPolicy,
+            onSavePolicy = { defaultPolicy = it },
+            onDismiss = { showPolicySheet = false }
         )
     }
 

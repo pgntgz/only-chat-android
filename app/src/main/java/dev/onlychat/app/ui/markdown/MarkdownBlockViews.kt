@@ -43,13 +43,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.onlychat.app.R
@@ -93,7 +96,7 @@ private fun rememberInlineAnnotated(spans: List<InlineSpan>): AnnotatedString {
                         is InlineSpan.Strong -> {
                             val start = length
                             appendSpans(span.children)
-                            addStyle(SpanStyle(fontWeight = FontWeight.SemiBold), start, length)
+                            addStyle(SpanStyle(fontWeight = FontWeight.Bold), start, length)
                         }
                         is InlineSpan.Emphasis -> {
                             val start = length
@@ -120,16 +123,29 @@ private fun rememberInlineAnnotated(spans: List<InlineSpan>): AnnotatedString {
                             )
                         }
                         is InlineSpan.Link -> {
-                            val start = length
-                            appendSpans(span.children)
-                            addStyle(
-                                SpanStyle(
+                            val url = span.url.trim()
+                            val linkStyle = TextLinkStyles(
+                                style = SpanStyle(
                                     color = linkColor,
                                     textDecoration = TextDecoration.Underline
-                                ),
-                                start,
-                                length
+                                )
                             )
+                            if (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("mailto:")) {
+                                withLink(LinkAnnotation.Url(url = url, styles = linkStyle)) {
+                                    appendSpans(span.children)
+                                }
+                            } else {
+                                val start = length
+                                appendSpans(span.children)
+                                addStyle(
+                                    SpanStyle(
+                                        color = linkColor,
+                                        textDecoration = TextDecoration.Underline
+                                    ),
+                                    start,
+                                    length
+                                )
+                            }
                         }
                     }
                 }
@@ -212,11 +228,39 @@ private fun ListBlockView(block: MarkdownBlock.ListBlock, modifier: Modifier) {
     }
 }
 
+private fun estimateSpansDisplayLen(spans: List<InlineSpan>): Int {
+    var total = 0
+    for (s in spans) {
+        total += when (s) {
+            is InlineSpan.Text -> s.text.sumOf { if (it.code > 127) 2L else 1L }.toInt()
+            is InlineSpan.Code -> s.code.length + 2
+            is InlineSpan.Strong -> estimateSpansDisplayLen(s.children)
+            is InlineSpan.Emphasis -> estimateSpansDisplayLen(s.children)
+            is InlineSpan.Strike -> estimateSpansDisplayLen(s.children)
+            is InlineSpan.Link -> estimateSpansDisplayLen(s.children)
+        }
+    }
+    return total
+}
+
 @Composable
 private fun TableBlockView(block: MarkdownBlock.TableBlock, modifier: Modifier) {
     val borderColor = MaterialTheme.colorScheme.outlineVariant
     val headerBg = MaterialTheme.colorScheme.surfaceContainerHigh
     val scroll = rememberScrollState()
+    val colCount = remember(block) {
+        maxOf(block.headers.size, block.rows.maxOfOrNull { it.size } ?: 0)
+    }
+    val colWidths = remember(block, colCount) {
+        List(colCount) { cIdx ->
+            var maxLen = block.headers.getOrNull(cIdx)?.let(::estimateSpansDisplayLen) ?: 4
+            for (row in block.rows) {
+                val len = row.getOrNull(cIdx)?.let(::estimateSpansDisplayLen) ?: 0
+                if (len > maxLen) maxLen = len
+            }
+            (maxLen * 9 + 28).coerceIn(84, 220).dp
+        }
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -224,19 +268,19 @@ private fun TableBlockView(block: MarkdownBlock.TableBlock, modifier: Modifier) 
             .border(1.dp, borderColor, RoundedCornerShape(10.dp))
             .horizontalScroll(scroll)
     ) {
-        Column(modifier = Modifier.width(IntrinsicSize.Max)) {
+        Column {
             if (block.headers.isNotEmpty()) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(headerBg)
+                    modifier = Modifier.background(headerBg)
                 ) {
-                    block.headers.forEach { cell ->
+                    for (cIdx in 0 until colCount) {
+                        val cell = block.headers.getOrNull(cIdx).orEmpty()
                         Text(
                             text = rememberInlineAnnotated(cell),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier
+                                .width(colWidths[cIdx])
                                 .padding(horizontal = 12.dp, vertical = 8.dp)
                         )
                     }
@@ -244,13 +288,15 @@ private fun TableBlockView(block: MarkdownBlock.TableBlock, modifier: Modifier) 
                 HorizontalDivider(color = borderColor)
             }
             block.rows.forEachIndexed { rIdx, row ->
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    row.forEach { cell ->
+                Row {
+                    for (cIdx in 0 until colCount) {
+                        val cell = row.getOrNull(cIdx).orEmpty()
                         Text(
                             text = rememberInlineAnnotated(cell),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier
+                                .width(colWidths[cIdx])
                                 .padding(horizontal = 12.dp, vertical = 8.dp)
                         )
                     }
