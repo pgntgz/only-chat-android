@@ -133,7 +133,10 @@ data class MessageNodeEntity(
             onDelete = ForeignKey.CASCADE
         )
     ],
-    indices = [Index(value = ["nodeId", "variantIndex"])]
+    indices = [
+        Index(value = ["nodeId", "variantIndex"]),
+        Index(value = ["conversationId"])
+    ]
 )
 data class MessageVariantEntity(
     @PrimaryKey val id: String,
@@ -168,4 +171,16 @@ data class ConversationSummary(
     val assistantId: String,
     val activeProviderId: String?,
     val activeModelId: String?
+)
+
+data class SearchMatchRow(
+    val id: String,
+    val title: String,
+    val preview: String,
+    val isPinned: Boolean,
+    val updatedAt: Long,
+    val assistantId: String,
+    val activeProviderId: String?,
+    val activeModelId: String?,
+    val matchedText: String?
 )

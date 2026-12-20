@@ -213,12 +213,20 @@ class ChatRepository(private val db: OnlyChatDatabase) {
         db.modelPresetDao().upsertAll(starterModels)
     }
 
-    suspend fun searchConversations(rawQuery: String): List<ConversationSummary> {
+    suspend fun searchConversationsV2(
+        rawQuery: String,
+        assistantId: String? = null
+    ): Result<List<dev.onlychat.app.data.db.SearchMatchRow>> = runCatching {
         val cleaned = rawQuery.trim()
-        if (cleaned.isEmpty()) return emptyList()
-        return runCatching {
-            db.conversationDao().searchSummaries(cleaned)
-        }.getOrDefault(emptyList())
+        if (cleaned.isEmpty()) return@runCatching emptyList()
+        val escaped = cleaned
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
+        db.conversationDao().searchConversationsV2(
+            pattern = "%$escaped%",
+            assistantId = assistantId
+        )
     }
 
     suspend fun upsertProvider(provider: ProviderEntity) = db.providerDao().upsert(provider)
@@ -297,7 +305,8 @@ class ChatRepository(private val db: OnlyChatDatabase) {
 
     suspend fun appendUserMessage(
         conversationId: String,
-        text: String
+        text: String,
+        attachments: List<MessagePart.Attachment> = emptyList()
     ): Pair<MessageNodeEntity, MessageVariantEntity> {
         val now = System.currentTimeMillis()
         val nextIndex = db.messageDao().getMaxNodeIndex(conversationId) + 1
@@ -308,7 +317,14 @@ class ChatRepository(private val db: OnlyChatDatabase) {
             selectedVariantIndex = 0,
             createdAt = now
         )
-        val parts = listOf(MessagePart.Text(text))
+        val parts = mutableListOf<MessagePart>()
+        parts.addAll(attachments)
+        if (text.isNotEmpty()) {
+            parts.add(MessagePart.Text(text))
+        }
+        val plain = text.ifBlank {
+            attachments.joinToString(" ") { if (it.isImage) "[图片: ${it.displayName}]" else "[文件: ${it.displayName}]" }
+        }
         val variant = MessageVariantEntity(
             id = UUID.randomUUID().toString(),
             nodeId = node.id,
@@ -316,14 +332,14 @@ class ChatRepository(private val db: OnlyChatDatabase) {
             variantIndex = 0,
             role = MessageRole.USER,
             partsJson = encodeParts(parts),
-            plainText = text,
+            plainText = plain,
             status = VariantStatus.SUCCESS,
             createdAt = now,
             finishedAt = now
         )
         db.messageDao().insertNode(node)
         db.messageDao().insertVariant(variant)
-        val preview = text.replace('\n', ' ').take(100)
+        val preview = plain.replace('\n', ' ').take(100)
         db.conversationDao().updatePreview(conversationId, preview, now)
         return node to variant
     }

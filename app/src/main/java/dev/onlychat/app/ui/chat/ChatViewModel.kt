@@ -65,6 +65,7 @@ sealed interface ChatListItem {
         val nodeId: String,
         val variantId: String,
         val text: String,
+        val attachments: List<MessagePart.Attachment> = emptyList(),
         val isBookmarked: Boolean = false
     ) : ChatListItem {
         override val stableKey = "u:$variantId"
@@ -162,6 +163,12 @@ data class StreamingSnapshot(
 )
 
 @Immutable
+data class SearchUiResult(
+    val summary: ConversationSummary,
+    val snippet: String? = null
+)
+
+@Immutable
 data class ChatUiState(
     val providers: List<ProviderEntity> = emptyList(),
     val models: List<ModelPresetEntity> = emptyList(),
@@ -171,6 +178,9 @@ data class ChatUiState(
     val summaries: List<ConversationSummary> = emptyList(),
     val searchQuery: String = "",
     val searchResults: List<ConversationSummary> = emptyList(),
+    val searchUiResults: List<SearchUiResult> = emptyList(),
+    val isSearching: Boolean = false,
+    val searchError: String? = null,
     val activeConversation: ConversationEntity? = null,
     val activeAssistant: AssistantEntity? = null,
     val effectiveSystemPrompt: String = "",
@@ -214,6 +224,9 @@ class ChatViewModel(
     private val streamingOverlay = MutableStateFlow<StreamingSnapshot?>(null)
     private val searchQuery = MutableStateFlow("")
     private val searchResults = MutableStateFlow<List<ConversationSummary>>(emptyList())
+    private val searchUiResults = MutableStateFlow<List<SearchUiResult>>(emptyList())
+    private val isSearching = MutableStateFlow(false)
+    private val searchError = MutableStateFlow<String?>(null)
     private var searchJob: Job? = null
     private val inspectingWireTrace = MutableStateFlow<WireTrace?>(null)
     private val statusBanner = MutableStateFlow<String?>(null)
@@ -277,15 +290,17 @@ class ChatViewModel(
                 combine(activeNodes, streamingOverlay, searchQuery, searchResults) { n, st, sq, sr ->
                     Tuple4(n, st, sq, sr)
                 },
-                combine(inspectingWireTrace, statusBanner) { w, b -> w to b },
-                combine(assistants, promptModules, selectedAssistantFilterId) { a, pm, filterId ->
-                    Triple(a, pm, filterId)
+                combine(inspectingWireTrace, statusBanner, searchUiResults, isSearching) { w, b, sur, searching ->
+                    Tuple4(w, b, sur, searching)
+                },
+                combine(assistants, promptModules, selectedAssistantFilterId, searchError) { a, pm, filterId, sErr ->
+                    Tuple4(a, pm, filterId, sErr)
                 }
             ) { left, right, extra, rolePack ->
                 val (provList, modelList, sumList, conv) = left
                 val (nodes, streamSnap, q, sRes) = right
-                val (wire, banner) = extra
-                val (assistantList, moduleList, filterId) = rolePack
+                val (wire, banner, sUiRes, searching) = extra
+                val (assistantList, moduleList, filterId, sErr) = rolePack
 
                 val targetAssistantId = conv?.assistantId ?: filterId
                 val resolvedAssistant = assistantList.firstOrNull { it.id == targetAssistantId }
@@ -340,6 +355,9 @@ class ChatViewModel(
                     summaries = sumList,
                     searchQuery = q,
                     searchResults = sRes,
+                    searchUiResults = sUiRes,
+                    isSearching = searching,
+                    searchError = sErr,
                     activeConversation = conv,
                     activeAssistant = resolvedAssistant,
                     effectiveSystemPrompt = effectiveSysPrompt,
@@ -445,10 +463,14 @@ class ChatViewModel(
             }
 
             if (v.role == MessageRole.USER) {
+                val userAttachments = if (v.partsJson.contains("\"attachment\"")) {
+                    repository.decodeParts(v.partsJson).filterIsInstance<MessagePart.Attachment>()
+                } else emptyList()
                 items += ChatListItem.UserBubble(
                     nodeId = nw.node.id,
                     variantId = v.id,
                     text = v.plainText,
+                    attachments = userAttachments,
                     isBookmarked = nw.node.isBookmarked
                 )
                 continue
@@ -731,17 +753,63 @@ class ChatViewModel(
     }
 
     fun onSearchQueryChange(query: String) {
-        searchQuery.value = query
+        onSearch(query, assistantId = null)
+    }
+
+    fun onSearch(query: String, assistantId: String? = null) {
+        val cleaned = query.trim()
+        searchQuery.value = cleaned
         searchJob?.cancel()
-        if (query.isBlank()) {
+        searchError.value = null
+        if (cleaned.isEmpty()) {
             searchResults.value = emptyList()
+            searchUiResults.value = emptyList()
+            isSearching.value = false
             return
         }
+        isSearching.value = true
         searchJob = viewModelScope.launch {
-            val res = repository.searchConversations(query)
-            if (searchQuery.value == query) {
-                searchResults.value = res
+            val result = withContext(Dispatchers.IO) {
+                repository.searchConversationsV2(cleaned, assistantId)
             }
+            if (searchQuery.value != cleaned) return@launch
+            result.onSuccess { rows ->
+                val uiList = rows.map { row ->
+                    val summary = ConversationSummary(
+                        id = row.id,
+                        title = row.title,
+                        preview = row.preview,
+                        isPinned = row.isPinned,
+                        updatedAt = row.updatedAt,
+                        assistantId = row.assistantId,
+                        activeProviderId = row.activeProviderId,
+                        activeModelId = row.activeModelId
+                    )
+                    val snippet = row.matchedText?.let { buildCenteredSnippet(it, cleaned) }
+                    SearchUiResult(summary = summary, snippet = snippet)
+                }
+                searchResults.value = uiList.map { it.summary }
+                searchUiResults.value = uiList
+                searchError.value = null
+            }.onFailure { err ->
+                searchResults.value = emptyList()
+                searchUiResults.value = emptyList()
+                searchError.value = err.message ?: "搜索失败"
+            }
+            isSearching.value = false
+        }
+    }
+
+    private fun buildCenteredSnippet(text: String, query: String): String {
+        val flat = text.replace('\n', ' ').replace(Regex("\\s+"), " ").trim()
+        val idx = flat.lowercase().indexOf(query.lowercase())
+        if (idx < 0) return flat.take(100)
+        val start = (idx - 24).coerceAtLeast(0)
+        val end = (idx + query.length + 56).coerceAtMost(flat.length)
+        return buildString {
+            if (start > 0) append('…')
+            append(flat, start, end)
+            if (end < flat.length) append('…')
         }
     }
 
@@ -799,17 +867,19 @@ class ChatViewModel(
         }
     }
 
-    fun sendMessage(userText: String) {
+    fun sendMessage(userText: String, attachments: List<MessagePart.Attachment> = emptyList()) {
         val trimmed = userText.trim()
-        if (trimmed.isEmpty() || activeStreamJob?.isActive == true) return
+        if ((trimmed.isEmpty() && attachments.isEmpty()) || activeStreamJob?.isActive == true) return
         viewModelScope.launch {
             val conv = ensureActiveConversation()
             val isFirstTitle = conv.title == "新对话"
-            val initialSnippet = trimmed.replace('\n', ' ').take(24)
+            val initialSnippet = trimmed.ifBlank {
+                attachments.firstOrNull()?.displayName ?: "附件对话"
+            }.replace('\n', ' ').take(24)
             if (isFirstTitle) {
                 repository.updateConversationTitle(conv.id, initialSnippet)
             }
-            repository.appendUserMessage(conv.id, trimmed)
+            repository.appendUserMessage(conv.id, trimmed, attachments)
             generateAssistantReply(
                 conversationId = conv.id,
                 existingNodeId = null,

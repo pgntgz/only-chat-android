@@ -17,6 +17,13 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import dev.onlychat.app.data.model.MessagePart
+import dev.onlychat.app.data.prefs.AttachmentStorage
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -260,6 +267,7 @@ fun EmptyChatState(
 @Composable
 fun UserBubbleView(
     text: String,
+    attachments: List<MessagePart.Attachment> = emptyList(),
     isBookmarked: Boolean = false,
     highlighted: Boolean = false,
     onLongClick: () -> Unit = {},
@@ -315,12 +323,88 @@ fun UserBubbleView(
                     }
                 )
         ) {
-            Text(
-                text = text,
-                style = MaterialTheme.typography.bodyLarge,
-                color = textColor,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-            )
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (attachments.isNotEmpty()) {
+                    val images = attachments.filter { it.isImage }
+                    val files = attachments.filterNot { it.isImage }
+                    if (images.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            images.forEach { att ->
+                                val cached = remember(att.uriPath) { AttachmentStorage.getCachedThumbnail(att.uriPath) }
+                                val thumb = cached ?: produceState<ImageBitmap?>(null, att.uriPath) {
+                                    value = AttachmentStorage.loadThumbnail(att.uriPath)
+                                }.value
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.size(if (images.size == 1) 180.dp else 112.dp)
+                                ) {
+                                    if (thumb != null) {
+                                        Image(
+                                            bitmap = thumb,
+                                            contentDescription = att.displayName,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.size(if (images.size == 1) 180.dp else 112.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (files.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            files.forEach { att ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_description),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = att.displayName,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.widthIn(max = 190.dp)
+                                        )
+                                        val sz = AttachmentStorage.formatSize(att.sizeBytes)
+                                        if (sz.isNotEmpty()) {
+                                            Text(
+                                                text = sz,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (text.isNotBlank()) {
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = textColor
+                    )
+                }
+            }
         }
     }
 }

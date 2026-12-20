@@ -6,11 +6,11 @@
 
 ## 0. 上下文压缩快速交接卡片 (Handoff Checkpoint)
 
-* **当前版本**：`v0.13.0` (`versionCode = 13`)，Git Tag `v0.13.0`
+* **当前版本**：`v0.14.0` (`versionCode = 14`)，Git Tag `v0.14.0`
 * **许可证**：`GNU AGPL-3.0-or-later`（根目录 [`LICENSE`](LICENSE)）
 * **稳定 APK 输出目录**：`releases/`（已列入 `.gitignore`）
-  * **Release（推荐日常使用）**：`releases/OnlyChat-v0.13.0-release.apk`（R8 混淆压缩 + Baseline Profile，包名 `dev.onlychat.app`）
-  * **Debug**：`releases/OnlyChat-v0.13.0-debug.apk`（包名 `dev.onlychat.app.debug`，可与 Release 并存、数据独立）
+  * **Release（推荐日常使用）**：`releases/OnlyChat-v0.14.0-release.apk`（R8 混淆压缩 + Baseline Profile，包名 `dev.onlychat.app`）
+  * **Debug**：`releases/OnlyChat-v0.14.0-debug.apk`（包名 `dev.onlychat.app.debug`，可与 Release 并存、数据独立）
 * **工具链**：AGP `8.10.1`、`compileSdk = 36`、`minSdk = 29`、`targetSdk = 35`、Compose BOM `2025.10.00`、`material3 = 1.4.0`、`profileinstaller = 1.4.1`。
 * **本机已验证构建命令**（需 `BypassSandbox: true`）：
   ```bash
@@ -75,3 +75,17 @@
   * 导出 `releases/OnlyChat-v0.13.0-debug.apk` 与 `releases/OnlyChat-v0.13.0-release.apk`，覆盖安装至 `dev.onlychat.app.debug`（未动正式包）。
   * 真机截图复核：`HomeScreen`、`SettingsScreen`（辅助模型思考档位/测试连接、Token 上限、AGPLv3）、`AssistantsScreen`（导入角色卡入口）、`AssistantDetailScreen`（折叠核心提示词、AI 生成简介、默认模型与策略预设）；`logcat` 零 OnlyChat 报错。
 * **下一步**：等待用户体验 `v0.13.0`；如需对截图中的某处重叠现象定向排查，请附截图。如需将稳定版同步安装至正式包 `dev.onlychat.app`，请告知后执行。
+
+### 2026-12-20 — Session #17 (`v0.14.0`)
+* **完成内容**：
+  1. **代码审阅定位搜索返 0 条 / 卡顿三大根因并全面重写** (`Entities.kt`, `OnlyChatDatabase.kt`, `Daos.kt`, `ChatRepository.kt`, `ChatViewModel.kt`, `SearchScreen.kt`)：
+     * Room 升至 **v5**（`MIGRATION_4_5`），为 `message_variants` 补上 `conversationId` 索引；将原先 1,845 次重复 `EXISTS` 扫描改写为单次 `IN (SELECT DISTINCT ...)` 查询。
+     * 角色筛选下沉到 SQL `LIMIT 150` 之前；转义 `%`/`_`/`\` 通配符；移除 `ChatRepository` 中静默吞异常的 `.getOrDefault(emptyList())`。
+     * 新增 `isSearching` / `searchError` 状态与加载条，杜绝查询未完成时闪出「0 条 / 没有找到」；返回居中命中摘要并高亮关键词；查询完成前先展示标题/预览即时命中。
+  2. **端到端图片与文件附件功能** (`MessageModels.kt`, `AttachmentStorage.kt`, `RequestBuilder.kt`, `ChatRepository.kt`, `ChatViewModel.kt`, `Composer.kt`, `ChatComponents.kt`, `ChatScreen.kt`)：
+     * 新增 `MessagePart.Attachment` 与 `AttachmentStorage`（图片等比缩放至 `1536px` 内并做内存缩略图 LRU 缓存；代码/文本文件提取 UTF-8 内容）。
+     * `RequestBuilder` 同时支持 OpenAI 兼容/OpenRouter/NanoGPT（多模态 `image_url`、PDF `file_data`、文本内联）与 Google AI Studio（原生 `inlineData`、文本内联）。
+     * `Composer` 新增 `+` 附件菜单（上传图片/上传文件）与发送前预览条（支持纯附件发送）；`UserBubbleView` 支持渲染圆角图片缩略图与文件卡片。
+* **验证结果**：
+  * `versionCode = 14` / `versionName = "0.14.0"`；完整 Gradle 构建与单元测试一次通过（`2m 2s`），已导出 `releases/OnlyChat-v0.14.0-{debug,release}.apk` 并安装至 `dev.onlychat.app.debug`（未动正式包），`MIGRATION_4_5` 启动零崩溃。
+* **下一步**：请用户实测新版搜索与图片/文件附件上传；如需将 `v0.14.0` 正式包同步安装至 `dev.onlychat.app`，请告知。

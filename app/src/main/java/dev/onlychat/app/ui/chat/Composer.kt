@@ -9,6 +9,18 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import dev.onlychat.app.data.model.MessagePart
+import dev.onlychat.app.data.prefs.AttachmentStorage
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -258,6 +270,10 @@ fun ChatComposer(
     routingActive: Boolean,
     onCycleRouting: (() -> Unit)?,
     canCompact: Boolean,
+    pendingAttachments: List<MessagePart.Attachment> = emptyList(),
+    onPickImages: () -> Unit = {},
+    onPickFiles: () -> Unit = {},
+    onRemoveAttachment: (MessagePart.Attachment) -> Unit = {},
     onOpenModelPicker: () -> Unit,
     onOpenPolicy: () -> Unit,
     onOpenCompact: () -> Unit,
@@ -269,6 +285,8 @@ fun ChatComposer(
     val sendInteraction = remember { MutableInteractionSource() }
     var showThinkingSlider by remember { mutableStateOf(false) }
     var showQuickMenu by remember { mutableStateOf(false) }
+    var showAttachMenu by remember { mutableStateOf(false) }
+    val canSend = inputText.isNotBlank() || pendingAttachments.isNotEmpty()
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -306,6 +324,117 @@ fun ChatComposer(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
+                    // Pending attachment preview strip
+                    AnimatedVisibility(
+                        visible = pendingAttachments.isNotEmpty(),
+                        enter = expandVertically(Motion.spatialFast()) + fadeIn(Motion.effectsFast()),
+                        exit = shrinkVertically(Motion.spatialFast()) + fadeOut(Motion.effectsFast())
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            pendingAttachments.forEach { att ->
+                                if (att.isImage) {
+                                    val cached = remember(att.uriPath) { AttachmentStorage.getCachedThumbnail(att.uriPath) }
+                                    val thumb = cached ?: produceState<ImageBitmap?>(null, att.uriPath) {
+                                        value = AttachmentStorage.loadThumbnail(att.uriPath)
+                                    }.value
+                                    Box(modifier = Modifier.size(60.dp)) {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                            modifier = Modifier.size(60.dp)
+                                        ) {
+                                            if (thumb != null) {
+                                                Image(
+                                                    bitmap = thumb,
+                                                    contentDescription = att.displayName,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.size(60.dp)
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            onClick = {
+                                                haptics.tick()
+                                                onRemoveAttachment(att)
+                                            },
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.65f),
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(3.dp)
+                                                .size(20.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    painter = painterResource(R.drawable.ic_close),
+                                                    contentDescription = "移除",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_description),
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Column {
+                                                Text(
+                                                    text = att.displayName,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.width(110.dp)
+                                                )
+                                                val sz = AttachmentStorage.formatSize(att.sizeBytes)
+                                                if (sz.isNotEmpty()) {
+                                                    Text(
+                                                        text = sz,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    haptics.tick()
+                                                    onRemoveAttachment(att)
+                                                },
+                                                modifier = Modifier.size(24.dp)
+                                            ) {
+                                                Icon(
+                                                    painter = painterResource(R.drawable.ic_close),
+                                                    contentDescription = "移除",
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // Input row: tall, comfortable expansion up to 8 lines
                     Row(
                         modifier = Modifier
@@ -383,12 +512,12 @@ fun ChatComposer(
                             } else {
                                 FilledIconButton(
                                     onClick = {
-                                        if (inputText.isNotBlank()) {
+                                        if (canSend) {
                                             haptics.confirm()
                                             onSend()
                                         }
                                     },
-                                    enabled = inputText.isNotBlank(),
+                                    enabled = canSend,
                                     shape = CircleShape,
                                     colors = IconButtonDefaults.filledIconButtonColors(
                                         containerColor = MaterialTheme.colorScheme.primary,
@@ -441,6 +570,73 @@ fun ChatComposer(
                         }
 
                         Spacer(Modifier.width(8.dp))
+
+                        // Attachment picker trigger (images / files)
+                        Box {
+                            Surface(
+                                onClick = {
+                                    haptics.tick()
+                                    showAttachMenu = true
+                                },
+                                shape = CircleShape,
+                                color = if (pendingAttachments.isNotEmpty()) {
+                                    MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.78f)
+                                } else {
+                                    Color.Transparent
+                                },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_add),
+                                        contentDescription = "添加附件",
+                                        tint = if (pendingAttachments.isNotEmpty()) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = showAttachMenu,
+                                onDismissRequest = { showAttachMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_palette),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    },
+                                    text = { Text("上传图片") },
+                                    onClick = {
+                                        showAttachMenu = false
+                                        haptics.tick()
+                                        onPickImages()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_upload_file),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    },
+                                    text = { Text("上传文件") },
+                                    onClick = {
+                                        showAttachMenu = false
+                                        haptics.tick()
+                                        onPickFiles()
+                                    }
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.width(4.dp))
 
                         // Secondary tools trigger (opens modern MD3 ModalBottomSheet)
                         val anyQuickActive = webSearchActive || routingActive
