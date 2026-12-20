@@ -35,6 +35,7 @@ import dev.onlychat.app.data.model.WireTrace
 import dev.onlychat.app.data.prefs.AuxThinkingMode
 import dev.onlychat.app.data.prefs.UiPrefs
 import dev.onlychat.app.data.repository.ChatRepository
+import dev.onlychat.app.data.repository.SearchQueryParser
 import dev.onlychat.app.ui.markdown.MarkdownBlock
 import dev.onlychat.app.ui.markdown.MarkdownParser
 import kotlinx.coroutines.CoroutineScope
@@ -191,6 +192,8 @@ data class ChatUiState(
     val items: List<ChatListItem> = emptyList(),
     val timelineEntries: List<TimelineEntry> = emptyList(),
     val activeContextTurnCount: Int = 0,
+    val errorCount: Int = 0,
+    val latestWireTraceJson: String? = null,
     val isStreaming: Boolean = false,
     val streamingVariantId: String? = null,
     val streamingSeq: Long = 0L,
@@ -337,13 +340,24 @@ class ChatViewModel(
 
                 val computed = withContext(Dispatchers.Default) {
                     val flattened = buildFlattenedItems(nodes, streamSnap)
-                    // Avoid rebuilding timeline & turn counts on every 55ms streaming chunk
+                    // Avoid rebuilding timeline & turn counts on every 40ms streaming chunk
                     if (nodes !== lastTimelineNodesRef) {
                         lastTimelineNodesRef = nodes
                         cachedTimelineEntries = buildTimelineEntries(nodes)
                         cachedActiveContextTurns = countActiveContextTurns(nodes)
                     }
-                    Triple(flattened, cachedTimelineEntries, cachedActiveContextTurns)
+                    var errCnt = 0
+                    var lastWire: String? = null
+                    for (item in flattened) {
+                        when (item) {
+                            is ChatListItem.ErrorBlock -> errCnt++
+                            is ChatListItem.AssistantFooter -> if (!item.wireTraceJson.isNullOrBlank()) {
+                                lastWire = item.wireTraceJson
+                            }
+                            else -> Unit
+                        }
+                    }
+                    Tuple5(flattened, cachedTimelineEntries, cachedActiveContextTurns, errCnt, lastWire)
                 }
 
                 ChatUiState(
@@ -368,6 +382,8 @@ class ChatViewModel(
                     items = computed.first,
                     timelineEntries = computed.second,
                     activeContextTurnCount = computed.third,
+                    errorCount = computed.fourth,
+                    latestWireTraceJson = computed.fifth,
                     isStreaming = streamSnap != null,
                     streamingVariantId = streamSnap?.variantId,
                     streamingSeq = streamSnap?.seq ?: 0L,
@@ -774,6 +790,7 @@ class ChatViewModel(
             }
             if (searchQuery.value != cleaned) return@launch
             result.onSuccess { rows ->
+                val terms = SearchQueryParser.tokenize(cleaned)
                 val uiList = rows.map { row ->
                     val summary = ConversationSummary(
                         id = row.id,
@@ -785,7 +802,7 @@ class ChatViewModel(
                         activeProviderId = row.activeProviderId,
                         activeModelId = row.activeModelId
                     )
-                    val snippet = row.matchedText?.let { buildCenteredSnippet(it, cleaned) }
+                    val snippet = row.matchedText?.let { SearchQueryParser.buildCenteredSnippet(it, terms) }
                     SearchUiResult(summary = summary, snippet = snippet)
                 }
                 searchResults.value = uiList.map { it.summary }
@@ -797,19 +814,6 @@ class ChatViewModel(
                 searchError.value = err.message ?: "搜索失败"
             }
             isSearching.value = false
-        }
-    }
-
-    private fun buildCenteredSnippet(text: String, query: String): String {
-        val flat = text.replace('\n', ' ').replace(Regex("\\s+"), " ").trim()
-        val idx = flat.lowercase().indexOf(query.lowercase())
-        if (idx < 0) return flat.take(100)
-        val start = (idx - 24).coerceAtLeast(0)
-        val end = (idx + query.length + 56).coerceAtMost(flat.length)
-        return buildString {
-            if (start > 0) append('…')
-            append(flat, start, end)
-            if (end < flat.length) append('…')
         }
     }
 
@@ -1726,6 +1730,7 @@ class ChatViewModel(
     }
 
     private data class Tuple4<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+    private data class Tuple5<A, B, C, D, E>(val first: A, val second: B, val third: C, val fourth: D, val fifth: E)
 
     class Factory(
         private val repository: ChatRepository,

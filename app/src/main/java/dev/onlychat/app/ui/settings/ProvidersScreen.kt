@@ -1,6 +1,10 @@
 package dev.onlychat.app.ui.settings
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -48,6 +52,8 @@ import dev.onlychat.app.data.model.ProviderType
 import dev.onlychat.app.ui.common.BrandBadge
 import dev.onlychat.app.ui.common.rememberHaptics
 import dev.onlychat.app.ui.theme.CodeTextStyle
+import dev.onlychat.app.ui.theme.Motion
+import dev.onlychat.app.ui.theme.pressScale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -135,7 +141,11 @@ fun ProvidersScreen(
                         )
                     },
                     trailingIcon = {
-                        if (query.isNotEmpty()) {
+                        AnimatedVisibility(
+                            visible = query.isNotEmpty(),
+                            enter = fadeIn(Motion.effectsFast()),
+                            exit = fadeOut(Motion.effectsFast())
+                        ) {
                             IconButton(onClick = { query = "" }) {
                                 Icon(
                                     painter = painterResource(R.drawable.ic_close),
@@ -192,20 +202,28 @@ fun ProvidersScreen(
                         )
                     }
                 }
-                items(filtered, key = { it.id }) { provider ->
+                items(filtered, key = { it.id }, contentType = { "provider" }) { provider ->
                     val count = modelCountMap[provider.id] ?: 0
                     val type = runCatching { ProviderType.valueOf(provider.type) }
                         .getOrDefault(ProviderType.OPENAI_COMPAT)
+                    val interaction = remember { MutableInteractionSource() }
 
                     Surface(
+                        onClick = {
+                            haptics.tick()
+                            onOpenProvider(provider.id)
+                        },
+                        interactionSource = interaction,
                         shape = RoundedCornerShape(18.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable {
-                                haptics.tick()
-                                onOpenProvider(provider.id)
-                            }
+                            .animateItem(
+                                fadeInSpec = Motion.effectsDefault(),
+                                placementSpec = Motion.spatialDefault(),
+                                fadeOutSpec = Motion.effectsFast()
+                            )
+                            .pressScale(interaction, targetScale = 0.98f)
                     ) {
                         ListItem(
                             leadingContent = {

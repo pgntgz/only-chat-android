@@ -1,6 +1,7 @@
 package dev.onlychat.app.ui.chat
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -38,13 +39,16 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -54,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import dev.onlychat.app.R
 import dev.onlychat.app.ui.common.rememberHaptics
 import dev.onlychat.app.ui.theme.Motion
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -117,6 +122,12 @@ fun RightTimelineOverlay(
     val density = LocalDensity.current
     val slopPx = with(density) { 14.dp.toPx() }
     val dismissThresholdPx = with(density) { 80.dp.toPx() }
+    val scope = rememberCoroutineScope()
+    val dragOffsetX = remember { Animatable(0f) }
+
+    LaunchedEffect(visible) {
+        if (visible) dragOffsetX.snapTo(0f)
+    }
 
     AnimatedVisibility(
         visible = visible,
@@ -128,6 +139,9 @@ fun RightTimelineOverlay(
             color = MaterialTheme.colorScheme.surface,
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer {
+                    translationX = dragOffsetX.value.coerceAtLeast(0f)
+                }
                 .pointerInput(onDismiss) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -140,9 +154,15 @@ fun RightTimelineOverlay(
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == pointerId } ?: break
                             if (!change.pressed) {
-                                if (lockedRight && totalDx > dismissThresholdPx) {
-                                    haptics.tick()
-                                    onDismiss()
+                                if (lockedRight) {
+                                    if (totalDx > dismissThresholdPx) {
+                                        haptics.tick()
+                                        onDismiss()
+                                    } else {
+                                        scope.launch {
+                                            dragOffsetX.animateTo(0f, animationSpec = Motion.spatialDefault())
+                                        }
+                                    }
                                 }
                                 break
                             }
@@ -162,9 +182,13 @@ fun RightTimelineOverlay(
                                 if (totalDx > slopPx && abs(totalDx) > abs(totalDy) * 1.25f) {
                                     lockedRight = true
                                     change.consume()
+                                    val target = totalDx.coerceAtLeast(0f)
+                                    scope.launch { dragOffsetX.snapTo(target) }
                                 }
                             } else {
                                 change.consume()
+                                val target = totalDx.coerceAtLeast(0f)
+                                scope.launch { dragOffsetX.snapTo(target) }
                             }
                         }
                     }

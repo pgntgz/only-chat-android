@@ -5,10 +5,12 @@ import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.RawQuery
 import androidx.room.Relation
 import androidx.room.Transaction
 import androidx.room.Update
 import androidx.room.Upsert
+import androidx.sqlite.db.SupportSQLiteQuery
 import kotlinx.coroutines.flow.Flow
 
 data class MessageNodeWithVariants(
@@ -156,6 +158,9 @@ interface ConversationDao {
         """
     )
     suspend fun searchConversationsV2(pattern: String, assistantId: String?): List<SearchMatchRow>
+
+    @RawQuery
+    suspend fun searchConversationsRaw(query: SupportSQLiteQuery): List<SearchMatchRow>
 
     @Query("SELECT * FROM conversations WHERE id = :id LIMIT 1")
     fun observeById(id: String): Flow<ConversationEntity?>

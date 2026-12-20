@@ -2,6 +2,8 @@ package dev.onlychat.app.ui
 
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
@@ -31,49 +33,36 @@ fun OnlyChatApp(
     uiPrefs: UiPrefs
 ) {
     val navController = rememberNavController()
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-    val themeMode by uiPrefs.themeMode.collectAsStateWithLifecycle()
-    val dynamicColor by uiPrefs.dynamicColor.collectAsStateWithLifecycle()
-    val colorPreset by uiPrefs.colorPreset.collectAsStateWithLifecycle()
-    val pureBlack by uiPrefs.pureBlack.collectAsStateWithLifecycle()
-    val hapticsEnabled by uiPrefs.haptics.collectAsStateWithLifecycle()
-    val fontScale by uiPrefs.fontScale.collectAsStateWithLifecycle()
-    val customFontFile by uiPrefs.customFontFile.collectAsStateWithLifecycle()
-    val customFontLabel by uiPrefs.customFontLabel.collectAsStateWithLifecycle()
-    val enterToSend by uiPrefs.enterToSend.collectAsStateWithLifecycle()
-    val autoScrollStreaming by uiPrefs.autoScrollStreaming.collectAsStateWithLifecycle()
-    val showUsageBar by uiPrefs.showUsageBar.collectAsStateWithLifecycle()
-    val showDetailedMetrics by uiPrefs.showDetailedMetrics.collectAsStateWithLifecycle()
-    val contextTurnLimit by uiPrefs.contextTurnLimit.collectAsStateWithLifecycle()
-    val contextTokenLimit by uiPrefs.contextTokenLimit.collectAsStateWithLifecycle()
-    val compactPrompt by uiPrefs.compactPrompt.collectAsStateWithLifecycle()
-    val auxModelId by uiPrefs.auxModelId.collectAsStateWithLifecycle()
-    val auxThinkingMode by uiPrefs.auxThinkingMode.collectAsStateWithLifecycle()
-    val autoTitleEnabled by uiPrefs.autoTitleEnabled.collectAsStateWithLifecycle()
-    val auxModelName = uiState.models.firstOrNull { it.id == auxModelId }?.displayName
-
+    // Intentionally do NOT collect uiState or uiPrefs above NavHost so streaming
+    // chunks, search keystrokes, or setting toggles never recompose NavHost itself.
     NavHost(
         navController = navController,
         startDestination = "home",
         enterTransition = {
-            slideInHorizontally(animationSpec = Motion.spatialDefault()) { it / 10 } +
+            slideInHorizontally(animationSpec = Motion.spatialDefault()) { it / 4 } +
                 fadeIn(animationSpec = Motion.effectsDefault())
         },
         exitTransition = {
-            slideOutHorizontally(animationSpec = Motion.spatialDefault()) { -it / 10 } +
-                fadeOut(animationSpec = Motion.effectsDefault())
+            slideOutHorizontally(animationSpec = Motion.spatialDefault()) { -it / 6 } +
+                scaleOut(animationSpec = Motion.spatialDefault(), targetScale = 0.96f) +
+                fadeOut(animationSpec = Motion.effectsFast())
         },
         popEnterTransition = {
-            slideInHorizontally(animationSpec = Motion.spatialDefault()) { -it / 10 } +
+            slideInHorizontally(animationSpec = Motion.spatialDefault()) { -it / 6 } +
+                scaleIn(animationSpec = Motion.spatialDefault(), initialScale = 0.96f) +
                 fadeIn(animationSpec = Motion.effectsDefault())
         },
         popExitTransition = {
-            slideOutHorizontally(animationSpec = Motion.spatialDefault()) { it / 10 } +
-                fadeOut(animationSpec = Motion.effectsDefault())
+            slideOutHorizontally(animationSpec = Motion.spatialDefault()) { it / 4 } +
+                fadeOut(animationSpec = Motion.effectsFast())
         }
     ) {
         composable("home") {
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val colorPreset by uiPrefs.colorPreset.collectAsStateWithLifecycle()
+            val auxModelId by uiPrefs.auxModelId.collectAsStateWithLifecycle()
+            val auxModelName = uiState.models.firstOrNull { it.id == auxModelId }?.displayName
             HomeScreen(
                 assistants = uiState.assistants,
                 activeAssistant = uiState.activeAssistant,
@@ -94,21 +83,15 @@ fun OnlyChatApp(
                         launchSingleTop = true
                     }
                 },
-                onOpenSearch = {
-                    navController.navigate("search")
-                },
-                onOpenProviders = {
-                    navController.navigate("providers")
-                },
-                onOpenAssistants = {
-                    navController.navigate("assistants")
-                },
-                onOpenSettings = {
-                    navController.navigate("settings")
-                }
+                onOpenSearch = { navController.navigate("search") },
+                onOpenProviders = { navController.navigate("providers") },
+                onOpenAssistants = { navController.navigate("assistants") },
+                onOpenSettings = { navController.navigate("settings") }
             )
         }
         composable("search") {
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val searchHistory by uiPrefs.searchHistory.collectAsStateWithLifecycle()
             SearchScreen(
                 assistants = uiState.assistants,
                 selectedAssistantId = uiState.selectedAssistantFilterId,
@@ -117,6 +100,10 @@ fun OnlyChatApp(
                 searchUiResults = uiState.searchUiResults,
                 isSearching = uiState.isSearching,
                 searchError = uiState.searchError,
+                searchHistory = searchHistory,
+                onAddHistory = uiPrefs::addSearchHistory,
+                onRemoveHistory = uiPrefs::removeSearchHistory,
+                onClearHistory = uiPrefs::clearSearchHistory,
                 onSearch = viewModel::onSearch,
                 onSelectConversation = { id ->
                     viewModel.selectConversation(id)
@@ -129,6 +116,16 @@ fun OnlyChatApp(
             )
         }
         composable("chat") {
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val enterToSend by uiPrefs.enterToSend.collectAsStateWithLifecycle()
+            val autoScrollStreaming by uiPrefs.autoScrollStreaming.collectAsStateWithLifecycle()
+            val showUsageBar by uiPrefs.showUsageBar.collectAsStateWithLifecycle()
+            val showDetailedMetrics by uiPrefs.showDetailedMetrics.collectAsStateWithLifecycle()
+            val compactPrompt by uiPrefs.compactPrompt.collectAsStateWithLifecycle()
+            val chatBackgroundStyle by uiPrefs.chatBackgroundStyle.collectAsStateWithLifecycle()
+            val chatBackgroundImagePath by uiPrefs.chatBackgroundImagePath.collectAsStateWithLifecycle()
+            val chatBackgroundDim by uiPrefs.chatBackgroundDim.collectAsStateWithLifecycle()
+            val chatBackgroundBlur by uiPrefs.chatBackgroundBlur.collectAsStateWithLifecycle()
             ChatScreen(
                 state = uiState,
                 enterToSend = enterToSend,
@@ -136,6 +133,10 @@ fun OnlyChatApp(
                 showUsageBar = showUsageBar,
                 showDetailedMetrics = showDetailedMetrics,
                 defaultCompactPrompt = compactPrompt,
+                chatBackgroundStyle = chatBackgroundStyle,
+                chatBackgroundImagePath = chatBackgroundImagePath,
+                chatBackgroundDim = chatBackgroundDim,
+                chatBackgroundBlur = chatBackgroundBlur,
                 onSelectConversation = viewModel::selectConversation,
                 onNewConversation = viewModel::newConversation,
                 onDeleteConversation = viewModel::deleteConversation,
@@ -173,6 +174,7 @@ fun OnlyChatApp(
             )
         }
         composable("assistants") {
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             AssistantsScreen(
                 assistants = uiState.assistants,
                 promptModules = uiState.promptModules,
@@ -187,6 +189,7 @@ fun OnlyChatApp(
             )
         }
         composable("assistant/new") {
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             AssistantDetailScreen(
                 assistant = null,
                 allModules = uiState.promptModules,
@@ -208,6 +211,7 @@ fun OnlyChatApp(
             route = "assistant/{assistantId}",
             arguments = listOf(navArgument("assistantId") { type = NavType.StringType })
         ) { backStackEntry ->
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val assistantId = backStackEntry.arguments?.getString("assistantId")
             val assistant = uiState.assistants.find { it.id == assistantId }
             AssistantDetailScreen(
@@ -228,6 +232,29 @@ fun OnlyChatApp(
             )
         }
         composable("settings") {
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val themeMode by uiPrefs.themeMode.collectAsStateWithLifecycle()
+            val dynamicColor by uiPrefs.dynamicColor.collectAsStateWithLifecycle()
+            val colorPreset by uiPrefs.colorPreset.collectAsStateWithLifecycle()
+            val pureBlack by uiPrefs.pureBlack.collectAsStateWithLifecycle()
+            val chatBackgroundStyle by uiPrefs.chatBackgroundStyle.collectAsStateWithLifecycle()
+            val chatBackgroundImagePath by uiPrefs.chatBackgroundImagePath.collectAsStateWithLifecycle()
+            val chatBackgroundDim by uiPrefs.chatBackgroundDim.collectAsStateWithLifecycle()
+            val chatBackgroundBlur by uiPrefs.chatBackgroundBlur.collectAsStateWithLifecycle()
+            val hapticsEnabled by uiPrefs.haptics.collectAsStateWithLifecycle()
+            val fontScale by uiPrefs.fontScale.collectAsStateWithLifecycle()
+            val customFontFile by uiPrefs.customFontFile.collectAsStateWithLifecycle()
+            val customFontLabel by uiPrefs.customFontLabel.collectAsStateWithLifecycle()
+            val enterToSend by uiPrefs.enterToSend.collectAsStateWithLifecycle()
+            val autoScrollStreaming by uiPrefs.autoScrollStreaming.collectAsStateWithLifecycle()
+            val showUsageBar by uiPrefs.showUsageBar.collectAsStateWithLifecycle()
+            val showDetailedMetrics by uiPrefs.showDetailedMetrics.collectAsStateWithLifecycle()
+            val contextTurnLimit by uiPrefs.contextTurnLimit.collectAsStateWithLifecycle()
+            val contextTokenLimit by uiPrefs.contextTokenLimit.collectAsStateWithLifecycle()
+            val compactPrompt by uiPrefs.compactPrompt.collectAsStateWithLifecycle()
+            val auxModelId by uiPrefs.auxModelId.collectAsStateWithLifecycle()
+            val auxThinkingMode by uiPrefs.auxThinkingMode.collectAsStateWithLifecycle()
+            val autoTitleEnabled by uiPrefs.autoTitleEnabled.collectAsStateWithLifecycle()
             SettingsScreen(
                 providers = uiState.providers,
                 models = uiState.models,
@@ -236,6 +263,10 @@ fun OnlyChatApp(
                 dynamicColor = dynamicColor,
                 colorPreset = colorPreset,
                 pureBlack = pureBlack,
+                chatBackgroundStyle = chatBackgroundStyle,
+                chatBackgroundImagePath = chatBackgroundImagePath,
+                chatBackgroundDim = chatBackgroundDim,
+                chatBackgroundBlur = chatBackgroundBlur,
                 hapticsEnabled = hapticsEnabled,
                 fontScale = fontScale,
                 customFontFile = customFontFile,
@@ -256,6 +287,10 @@ fun OnlyChatApp(
                 onCustomFontChange = uiPrefs::setCustomFont,
                 onClearCustomFont = uiPrefs::clearCustomFont,
                 onPureBlackChange = uiPrefs::setPureBlack,
+                onChatBackgroundStyleChange = uiPrefs::setChatBackgroundStyle,
+                onChatBackgroundImageChange = uiPrefs::setChatBackgroundImagePath,
+                onChatBackgroundDimChange = uiPrefs::setChatBackgroundDim,
+                onChatBackgroundBlurChange = uiPrefs::setChatBackgroundBlur,
                 onHapticsChange = uiPrefs::setHaptics,
                 onFontScaleChange = uiPrefs::setFontScale,
                 onEnterToSendChange = uiPrefs::setEnterToSend,
@@ -276,6 +311,7 @@ fun OnlyChatApp(
             )
         }
         composable("providers") {
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             ProvidersScreen(
                 providers = uiState.providers,
                 models = uiState.models,
@@ -290,6 +326,7 @@ fun OnlyChatApp(
             )
         }
         composable("provider/new") {
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             ProviderDetailScreen(
                 provider = null,
                 models = emptyList(),
@@ -308,6 +345,7 @@ fun OnlyChatApp(
             route = "provider/{providerId}",
             arguments = listOf(navArgument("providerId") { type = NavType.StringType })
         ) { backStackEntry ->
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val providerId = backStackEntry.arguments?.getString("providerId")
             val provider = uiState.providers.find { it.id == providerId }
             ProviderDetailScreen(

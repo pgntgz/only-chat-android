@@ -9,6 +9,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,6 +54,7 @@ import dev.onlychat.app.data.db.ProviderEntity
 import dev.onlychat.app.data.prefs.AppColorPreset
 import dev.onlychat.app.ui.common.RoleAvatar
 import dev.onlychat.app.ui.common.rememberHaptics
+import dev.onlychat.app.ui.theme.pressScale
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -238,20 +240,24 @@ fun HomeScreen(
                 }
 
                 // Primary Action Row
-                item(key = "actions") {
+                item(key = "actions", contentType = "actions") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        val newChatInteraction = remember { MutableInteractionSource() }
                         Surface(
                             onClick = {
                                 haptics.confirm()
                                 onStartNewChat()
                             },
+                            interactionSource = newChatInteraction,
                             shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHighest,
                             border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .pressScale(newChatInteraction, targetScale = 0.97f)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
@@ -281,15 +287,19 @@ fun HomeScreen(
                             }
                         }
 
+                        val searchInteraction = remember { MutableInteractionSource() }
                         Surface(
                             onClick = {
                                 haptics.tick()
                                 onOpenSearch()
                             },
+                            interactionSource = searchInteraction,
                             shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
-                            modifier = Modifier.width(116.dp)
+                            modifier = Modifier
+                                .width(116.dp)
+                                .pressScale(searchInteraction, targetScale = 0.97f)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 22.dp),

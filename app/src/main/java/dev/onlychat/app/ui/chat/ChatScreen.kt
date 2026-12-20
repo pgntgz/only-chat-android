@@ -1,6 +1,7 @@
 package dev.onlychat.app.ui.chat
 
 import android.content.Intent
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -10,6 +11,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -56,15 +59,21 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -90,6 +99,8 @@ import dev.onlychat.app.data.model.NanoGptRoutingSuffix
 import dev.onlychat.app.data.model.OpenRouterSuffix
 import dev.onlychat.app.data.model.ProviderType
 import dev.onlychat.app.data.prefs.AttachmentStorage
+import dev.onlychat.app.data.prefs.BackgroundStorage
+import dev.onlychat.app.data.prefs.ChatBackgroundStyle
 import dev.onlychat.app.ui.common.BrandBadge
 import dev.onlychat.app.ui.common.rememberHaptics
 import dev.onlychat.app.ui.inspector.WireInspectorSheet
@@ -109,6 +120,10 @@ fun ChatScreen(
     showUsageBar: Boolean,
     showDetailedMetrics: Boolean,
     defaultCompactPrompt: String,
+    chatBackgroundStyle: ChatBackgroundStyle = ChatBackgroundStyle.FOLLOW_THEME,
+    chatBackgroundImagePath: String = "",
+    chatBackgroundDim: Float = 0.58f,
+    chatBackgroundBlur: Float = 0f,
     onSelectConversation: (String) -> Unit,
     onNewConversation: () -> Unit,
     onDeleteConversation: (String) -> Unit,
@@ -159,38 +174,7 @@ fun ChatScreen(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    var inputText by rememberSaveable { mutableStateOf("") }
-    var pendingAttachments by remember { mutableStateOf<List<MessagePart.Attachment>>(emptyList()) }
     var showPolicySheet by remember { mutableStateOf(false) }
-
-    val importPickedUris: (List<android.net.Uri>) -> Unit = { uris ->
-        if (uris.isNotEmpty()) {
-            scope.launch {
-                val added = mutableListOf<MessagePart.Attachment>()
-                var failed = 0
-                for (uri in uris) {
-                    AttachmentStorage.importFromUri(context, uri)
-                        .onSuccess { added += it }
-                        .onFailure { failed++ }
-                }
-                if (added.isNotEmpty()) {
-                    pendingAttachments = pendingAttachments + added
-                    haptics.confirm()
-                }
-                if (failed > 0) {
-                    snackbarHostState.showSnackbar("有 $failed 个附件导入失败")
-                }
-            }
-        }
-    }
-
-    val imagePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris -> importPickedUris(uris) }
-
-    val filePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris -> importPickedUris(uris) }
     var showModelPicker by remember { mutableStateOf(false) }
     var showSystemPromptDialog by remember { mutableStateOf(false) }
     var showTimelinePanel by remember { mutableStateOf(false) }
@@ -276,7 +260,7 @@ fun ChatScreen(
     // Track streaming completion/error transitions for haptics & final bottom anchor
     var wasStreaming by remember { mutableStateOf(false) }
     var hadErrorCount by remember { mutableStateOf(0) }
-    val errorCount = remember(state.items) { state.items.count { it is ChatListItem.ErrorBlock } }
+    val errorCount = state.errorCount
 
     LaunchedEffect(state.isStreaming) {
         if (state.isStreaming && !wasStreaming && stickToBottom && autoScrollStreaming) {
@@ -345,11 +329,8 @@ fun ChatScreen(
         else state.searchResults.filterNot { it.id in pendingDeleteIds }
     }
 
-    val latestWireTraceJson = remember(state.items) {
-        state.items.filterIsInstance<ChatListItem.AssistantFooter>()
-            .lastOrNull { !it.wireTraceJson.isNullOrBlank() }
-            ?.wireTraceJson
-    }
+    val latestWireTraceJson = state.latestWireTraceJson
+    val currentItemsRef by rememberUpdatedState(state.items)
 
     val handleRequestDelete: (ConversationSummary) -> Unit = { summary ->
         pendingDeleteIds = pendingDeleteIds + summary.id
@@ -621,140 +602,18 @@ fun ChatScreen(
                 )
             },
             bottomBar = {
-                val p = state.sessionPolicyOverride
-                val eff = state.effectivePolicy
-                val thinkingLevel = remember(eff, providerType) {
-                    ThinkingSliderLevel.fromPolicy(eff, providerType)
-                }
-                val webActive = when (providerType) {
-                    ProviderType.OPENROUTER -> eff.openRouter.webSearch
-                    ProviderType.NANOGPT -> eff.nanoGpt.online
-                    ProviderType.GOOGLE_AI_STUDIO -> eff.gemini.googleSearch
-                    ProviderType.OPENAI_COMPAT -> false
-                }
-                val routingLabel = when (providerType) {
-                    ProviderType.OPENROUTER -> when (eff.openRouter.suffix) {
-                        OpenRouterSuffix.NONE -> "路由"
-                        OpenRouterSuffix.FLOOR -> "便宜 :floor"
-                        OpenRouterSuffix.NITRO -> "极速 :nitro"
-                        OpenRouterSuffix.EXACTO -> "质量 :exacto"
-                    }
-                    ProviderType.NANOGPT -> when (eff.nanoGpt.routingSuffix) {
-                        NanoGptRoutingSuffix.NONE -> "路由"
-                        NanoGptRoutingSuffix.FLOOR -> "便宜 :floor"
-                        NanoGptRoutingSuffix.FAST -> "快 :fast"
-                        else -> eff.nanoGpt.routingSuffix.label
-                    }
-                    else -> null
-                }
-                val routingActive = when (providerType) {
-                    ProviderType.OPENROUTER -> eff.openRouter.suffix != OpenRouterSuffix.NONE
-                    ProviderType.NANOGPT -> eff.nanoGpt.routingSuffix != NanoGptRoutingSuffix.NONE
-                    else -> false
-                }
-
-                ChatComposer(
-                    inputText = inputText,
-                    onInputChange = { inputText = it },
-                    isStreaming = state.isStreaming,
-                    enterToSend = enterToSend,
-                    modelName = state.activeModel?.displayName ?: "选择模型",
-                    modelId = state.activeModel?.baseModelId,
+                ChatComposerSection(
+                    state = state,
                     providerType = providerType,
-                    providerName = state.activeProvider?.name,
-                    thinkingLevel = thinkingLevel,
-                    onSelectThinkingLevel = { nextLevel ->
-                        onSavePolicy(ThinkingSliderLevel.applyToPolicy(p, nextLevel, providerType))
-                    },
-                    onApplyCustomThinking = { raw ->
-                        val v = raw.trim()
-                        val updated = when (providerType) {
-                            ProviderType.GOOGLE_AI_STUDIO -> {
-                                val budget = v.toIntOrNull()
-                                if (budget != null) {
-                                    p.copy(
-                                        autoMinThinking = false,
-                                        gemini = p.gemini.copy(
-                                            thinkingMode = GeminiThinkingMode.BUDGET,
-                                            thinkingBudget = budget
-                                        )
-                                    )
-                                } else {
-                                    p.copy(
-                                        autoMinThinking = false,
-                                        gemini = p.gemini.copy(
-                                            thinkingMode = GeminiThinkingMode.LEVEL,
-                                            thinkingLevel = v.lowercase()
-                                        )
-                                    )
-                                }
-                            }
-                            ProviderType.NANOGPT -> p.copy(
-                                autoMinThinking = false,
-                                nanoGpt = p.nanoGpt.copy(reasoningEffort = v)
-                            )
-                            ProviderType.OPENROUTER,
-                            ProviderType.OPENAI_COMPAT -> p.copy(
-                                autoMinThinking = false,
-                                openRouter = p.openRouter.copy(reasoningEffort = v)
-                            )
-                        }
-                        onSavePolicy(updated)
-                    },
-                    webSearchActive = webActive,
-                    onToggleWebSearch = {
-                        val next = when (providerType) {
-                            ProviderType.OPENROUTER -> p.copy(openRouter = p.openRouter.copy(webSearch = !webActive))
-                            ProviderType.NANOGPT -> p.copy(nanoGpt = p.nanoGpt.copy(online = !webActive))
-                            ProviderType.GOOGLE_AI_STUDIO -> p.copy(gemini = p.gemini.copy(googleSearch = !webActive))
-                            ProviderType.OPENAI_COMPAT -> p
-                        }
-                        onSavePolicy(next)
-                    },
-                    routingLabel = routingLabel,
-                    routingActive = routingActive,
-                    onCycleRouting = if (routingLabel != null) {
-                        {
-                            val next = when (providerType) {
-                                ProviderType.OPENROUTER -> {
-                                    val s = when (eff.openRouter.suffix) {
-                                        OpenRouterSuffix.NONE -> OpenRouterSuffix.FLOOR
-                                        OpenRouterSuffix.FLOOR -> OpenRouterSuffix.NITRO
-                                        else -> OpenRouterSuffix.NONE
-                                    }
-                                    p.copy(openRouter = p.openRouter.copy(suffix = s))
-                                }
-                                ProviderType.NANOGPT -> {
-                                    val s = when (eff.nanoGpt.routingSuffix) {
-                                        NanoGptRoutingSuffix.NONE -> NanoGptRoutingSuffix.FLOOR
-                                        NanoGptRoutingSuffix.FLOOR -> NanoGptRoutingSuffix.FAST
-                                        else -> NanoGptRoutingSuffix.NONE
-                                    }
-                                    p.copy(nanoGpt = p.nanoGpt.copy(routingSuffix = s))
-                                }
-                                else -> p
-                            }
-                            onSavePolicy(next)
-                        }
-                    } else null,
-                    canCompact = state.activeContextTurnCount > 0 && !state.isStreaming,
-                    pendingAttachments = pendingAttachments,
-                    onPickImages = { imagePickerLauncher.launch(arrayOf("image/*")) },
-                    onPickFiles = { filePickerLauncher.launch(arrayOf("*/*")) },
-                    onRemoveAttachment = { target ->
-                        pendingAttachments = pendingAttachments.filterNot { it.uriPath == target.uriPath }
-                        AttachmentStorage.deleteFile(target.uriPath)
-                    },
+                    enterToSend = enterToSend,
+                    snackbarHostState = snackbarHostState,
+                    onSavePolicy = onSavePolicy,
                     onOpenModelPicker = { showModelPicker = true },
                     onOpenPolicy = { showPolicySheet = true },
                     onOpenCompact = { showCompactionSheet = true },
-                    onSend = {
-                        val toSend = inputText
-                        val toAttach = pendingAttachments
-                        inputText = ""
-                        pendingAttachments = emptyList()
+                    onSendMessage = { text, attachments ->
                         stickToBottom = true
-                        onSendMessage(toSend, toAttach)
+                        onSendMessage(text, attachments)
                         scope.launch {
                             withFrameNanos {}
                             scrollToBottomExact()
@@ -766,10 +625,25 @@ fun ChatScreen(
         ) { innerPadding ->
             val swipeThresholdPx = with(LocalDensity.current) { 72.dp.toPx() }
             val slopPx = with(LocalDensity.current) { 12.dp.toPx() }
+            val baseColorScheme = MaterialTheme.colorScheme
+            val chatColorScheme = remember(chatBackgroundStyle, baseColorScheme) {
+                resolveChatBackgroundColorScheme(chatBackgroundStyle, baseColorScheme)
+            }
+            val bgImage = if (chatBackgroundStyle == ChatBackgroundStyle.CUSTOM_IMAGE && chatBackgroundImagePath.isNotBlank()) {
+                val cached = remember(chatBackgroundImagePath) { BackgroundStorage.getCached(chatBackgroundImagePath) }
+                cached ?: produceState<ImageBitmap?>(null, chatBackgroundImagePath) {
+                    value = BackgroundStorage.load(chatBackgroundImagePath)
+                }.value
+            } else null
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .background(
+                        if (chatBackgroundStyle == ChatBackgroundStyle.CUSTOM_IMAGE) Color.Black
+                        else chatColorScheme.background
+                    )
                     .pointerInput(state.timelineEntries.isNotEmpty(), showTimelinePanel) {
                         if (state.timelineEntries.isEmpty() || showTimelinePanel) return@pointerInput
                         awaitEachGesture {
@@ -811,6 +685,25 @@ fun ChatScreen(
                         }
                     }
             ) {
+                if (bgImage != null) {
+                    val imgMod = if (chatBackgroundBlur > 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        Modifier.fillMaxSize().blur(chatBackgroundBlur.dp)
+                    } else {
+                        Modifier.fillMaxSize()
+                    }
+                    Image(
+                        bitmap = bgImage,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = imgMod
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = chatBackgroundDim.coerceIn(0.15f, 0.85f)))
+                    )
+                }
+                MaterialTheme(colorScheme = chatColorScheme) {
                 if (state.items.isEmpty()) {
                     EmptyChatState(
                         modifier = Modifier.fillMaxSize(),
@@ -911,7 +804,7 @@ fun ChatScreen(
                                     isStreaming = item.isStreaming,
                                     isBookmarked = item.isBookmarked,
                                     onLongClick = {
-                                        val footer = state.items.filterIsInstance<ChatListItem.AssistantFooter>()
+                                        val footer = currentItemsRef.filterIsInstance<ChatListItem.AssistantFooter>()
                                             .firstOrNull { it.nodeId == item.nodeId }
                                         actionTarget = MessageActionTarget(
                                             nodeId = item.nodeId,
@@ -997,6 +890,7 @@ fun ChatScreen(
                             )
                         }
                     }
+                }
                 }
             }
         }
@@ -1105,4 +999,263 @@ fun ChatScreen(
             onDismiss = onCloseWireInspector
         )
     }
+}
+
+private fun resolveChatBackgroundColorScheme(
+    style: ChatBackgroundStyle,
+    base: androidx.compose.material3.ColorScheme
+): androidx.compose.material3.ColorScheme {
+    return when (style) {
+        ChatBackgroundStyle.FOLLOW_THEME -> base
+        ChatBackgroundStyle.PURE_BLACK -> base.copy(
+            background = Color.Black,
+            surface = Color.Black,
+            onSurface = Color(0xFFF2F2F5),
+            onSurfaceVariant = Color(0xFFA8ABB3),
+            surfaceContainerLowest = Color.Black,
+            surfaceContainerLow = Color(0xFF0D0D10),
+            surfaceContainer = Color(0xFF141418),
+            surfaceContainerHigh = Color(0xFF1C1C22),
+            surfaceContainerHighest = Color(0xFF25252C),
+            outlineVariant = Color(0xFF34343E)
+        )
+        ChatBackgroundStyle.HIGH_CONTRAST_DARK -> base.copy(
+            background = Color(0xFF101114),
+            surface = Color(0xFF101114),
+            onSurface = Color(0xFFF4F5F7),
+            onSurfaceVariant = Color(0xFFAEB3BC),
+            surfaceContainerLowest = Color(0xFF0B0C0E),
+            surfaceContainerLow = Color(0xFF15171C),
+            surfaceContainer = Color(0xFF1A1C22),
+            surfaceContainerHigh = Color(0xFF22252C),
+            surfaceContainerHighest = Color(0xFF2B2F38),
+            outlineVariant = Color(0xFF3A3F4B)
+        )
+        ChatBackgroundStyle.HIGH_CONTRAST_LIGHT -> base.copy(
+            background = Color(0xFFFAF7F0),
+            surface = Color(0xFFFAF7F0),
+            onSurface = Color(0xFF141414),
+            onSurfaceVariant = Color(0xFF4E4C47),
+            surfaceContainerLowest = Color(0xFFFFFFFF),
+            surfaceContainerLow = Color(0xFFF4EFE4),
+            surfaceContainer = Color(0xFFECE7DC),
+            surfaceContainerHigh = Color(0xFFE3DDD0),
+            surfaceContainerHighest = Color(0xFFDAD3C5),
+            outlineVariant = Color(0xFFC4BCAE)
+        )
+        ChatBackgroundStyle.SLATE_READER -> base.copy(
+            background = Color(0xFF171B20),
+            surface = Color(0xFF171B20),
+            onSurface = Color(0xFFEAEFF2),
+            onSurfaceVariant = Color(0xFFA2AEB8),
+            surfaceContainerLowest = Color(0xFF111519),
+            surfaceContainerLow = Color(0xFF1C2127),
+            surfaceContainer = Color(0xFF21272E),
+            surfaceContainerHigh = Color(0xFF282F38),
+            surfaceContainerHighest = Color(0xFF313944),
+            outlineVariant = Color(0xFF3E4856)
+        )
+        ChatBackgroundStyle.CUSTOM_IMAGE -> base.copy(
+            background = Color.Transparent,
+            surface = Color.Transparent,
+            onSurface = Color(0xFFF4F5F7),
+            onSurfaceVariant = Color(0xFFC8CCD4),
+            surfaceContainerLowest = Color(0xD90E1015),
+            surfaceContainerLow = Color(0xD9151820),
+            surfaceContainer = Color(0xD91A1E27),
+            surfaceContainerHigh = Color(0xD9202530),
+            surfaceContainerHighest = Color(0xDC1F222A),
+            outlineVariant = Color(0x66FFFFFF)
+        )
+    }
+}
+
+/**
+ * Isolated composer wrapper so typing into the TextField and managing pending
+ * attachments ONLY recomposes the composer, never the message LazyColumn or TopAppBar.
+ */
+@Composable
+private fun ChatComposerSection(
+    state: ChatUiState,
+    providerType: ProviderType,
+    enterToSend: Boolean,
+    snackbarHostState: SnackbarHostState,
+    onSavePolicy: (ApiPolicy) -> Unit,
+    onOpenModelPicker: () -> Unit,
+    onOpenPolicy: () -> Unit,
+    onOpenCompact: () -> Unit,
+    onSendMessage: (String, List<MessagePart.Attachment>) -> Unit,
+    onStop: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val haptics = rememberHaptics()
+    var inputText by rememberSaveable { mutableStateOf("") }
+    var pendingAttachments by remember { mutableStateOf<List<MessagePart.Attachment>>(emptyList()) }
+
+    val importPickedUris: (List<android.net.Uri>) -> Unit = { uris ->
+        if (uris.isNotEmpty()) {
+            scope.launch {
+                val added = mutableListOf<MessagePart.Attachment>()
+                var failed = 0
+                for (uri in uris) {
+                    AttachmentStorage.importFromUri(context, uri)
+                        .onSuccess { added += it }
+                        .onFailure { failed++ }
+                }
+                if (added.isNotEmpty()) {
+                    pendingAttachments = pendingAttachments + added
+                    haptics.confirm()
+                }
+                if (failed > 0) {
+                    snackbarHostState.showSnackbar("有 $failed 个附件导入失败")
+                }
+            }
+        }
+    }
+
+    val imagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> importPickedUris(uris) }
+
+    val filePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> importPickedUris(uris) }
+
+    val p = state.sessionPolicyOverride
+    val eff = state.effectivePolicy
+    val thinkingLevel = remember(eff, providerType) {
+        ThinkingSliderLevel.fromPolicy(eff, providerType)
+    }
+    val webActive = when (providerType) {
+        ProviderType.OPENROUTER -> eff.openRouter.webSearch
+        ProviderType.NANOGPT -> eff.nanoGpt.online
+        ProviderType.GOOGLE_AI_STUDIO -> eff.gemini.googleSearch
+        ProviderType.OPENAI_COMPAT -> false
+    }
+    val routingLabel = when (providerType) {
+        ProviderType.OPENROUTER -> when (eff.openRouter.suffix) {
+            OpenRouterSuffix.NONE -> "路由"
+            OpenRouterSuffix.FLOOR -> "便宜 :floor"
+            OpenRouterSuffix.NITRO -> "极速 :nitro"
+            OpenRouterSuffix.EXACTO -> "质量 :exacto"
+        }
+        ProviderType.NANOGPT -> when (eff.nanoGpt.routingSuffix) {
+            NanoGptRoutingSuffix.NONE -> "路由"
+            NanoGptRoutingSuffix.FLOOR -> "便宜 :floor"
+            NanoGptRoutingSuffix.FAST -> "快 :fast"
+            else -> eff.nanoGpt.routingSuffix.label
+        }
+        else -> null
+    }
+    val routingActive = when (providerType) {
+        ProviderType.OPENROUTER -> eff.openRouter.suffix != OpenRouterSuffix.NONE
+        ProviderType.NANOGPT -> eff.nanoGpt.routingSuffix != NanoGptRoutingSuffix.NONE
+        else -> false
+    }
+
+    ChatComposer(
+        inputText = inputText,
+        onInputChange = { inputText = it },
+        isStreaming = state.isStreaming,
+        enterToSend = enterToSend,
+        modelName = state.activeModel?.displayName ?: "选择模型",
+        modelId = state.activeModel?.baseModelId,
+        providerType = providerType,
+        providerName = state.activeProvider?.name,
+        thinkingLevel = thinkingLevel,
+        onSelectThinkingLevel = { nextLevel ->
+            onSavePolicy(ThinkingSliderLevel.applyToPolicy(p, nextLevel, providerType))
+        },
+        onApplyCustomThinking = { raw ->
+            val v = raw.trim()
+            val updated = when (providerType) {
+                ProviderType.GOOGLE_AI_STUDIO -> {
+                    val budget = v.toIntOrNull()
+                    if (budget != null) {
+                        p.copy(
+                            autoMinThinking = false,
+                            gemini = p.gemini.copy(
+                                thinkingMode = GeminiThinkingMode.BUDGET,
+                                thinkingBudget = budget
+                            )
+                        )
+                    } else {
+                        p.copy(
+                            autoMinThinking = false,
+                            gemini = p.gemini.copy(
+                                thinkingMode = GeminiThinkingMode.LEVEL,
+                                thinkingLevel = v.lowercase()
+                            )
+                        )
+                    }
+                }
+                ProviderType.NANOGPT -> p.copy(
+                    autoMinThinking = false,
+                    nanoGpt = p.nanoGpt.copy(reasoningEffort = v)
+                )
+                ProviderType.OPENROUTER,
+                ProviderType.OPENAI_COMPAT -> p.copy(
+                    autoMinThinking = false,
+                    openRouter = p.openRouter.copy(reasoningEffort = v)
+                )
+            }
+            onSavePolicy(updated)
+        },
+        webSearchActive = webActive,
+        onToggleWebSearch = {
+            val next = when (providerType) {
+                ProviderType.OPENROUTER -> p.copy(openRouter = p.openRouter.copy(webSearch = !webActive))
+                ProviderType.NANOGPT -> p.copy(nanoGpt = p.nanoGpt.copy(online = !webActive))
+                ProviderType.GOOGLE_AI_STUDIO -> p.copy(gemini = p.gemini.copy(googleSearch = !webActive))
+                ProviderType.OPENAI_COMPAT -> p
+            }
+            onSavePolicy(next)
+        },
+        routingLabel = routingLabel,
+        routingActive = routingActive,
+        onCycleRouting = if (routingLabel != null) {
+            {
+                val next = when (providerType) {
+                    ProviderType.OPENROUTER -> {
+                        val s = when (eff.openRouter.suffix) {
+                            OpenRouterSuffix.NONE -> OpenRouterSuffix.FLOOR
+                            OpenRouterSuffix.FLOOR -> OpenRouterSuffix.NITRO
+                            else -> OpenRouterSuffix.NONE
+                        }
+                        p.copy(openRouter = p.openRouter.copy(suffix = s))
+                    }
+                    ProviderType.NANOGPT -> {
+                        val s = when (eff.nanoGpt.routingSuffix) {
+                            NanoGptRoutingSuffix.NONE -> NanoGptRoutingSuffix.FLOOR
+                            NanoGptRoutingSuffix.FLOOR -> NanoGptRoutingSuffix.FAST
+                            else -> NanoGptRoutingSuffix.NONE
+                        }
+                        p.copy(nanoGpt = p.nanoGpt.copy(routingSuffix = s))
+                    }
+                    else -> p
+                }
+                onSavePolicy(next)
+            }
+        } else null,
+        canCompact = state.activeContextTurnCount > 0 && !state.isStreaming,
+        pendingAttachments = pendingAttachments,
+        onPickImages = { imagePickerLauncher.launch(arrayOf("image/*")) },
+        onPickFiles = { filePickerLauncher.launch(arrayOf("*/*")) },
+        onRemoveAttachment = { target ->
+            pendingAttachments = pendingAttachments.filterNot { it.uriPath == target.uriPath }
+            AttachmentStorage.deleteFile(target.uriPath)
+        },
+        onOpenModelPicker = onOpenModelPicker,
+        onOpenPolicy = onOpenPolicy,
+        onOpenCompact = onOpenCompact,
+        onSend = {
+            val toSend = inputText
+            val toAttach = pendingAttachments
+            inputText = ""
+            pendingAttachments = emptyList()
+            onSendMessage(toSend, toAttach)
+        },
+        onStop = onStop
+    )
 }

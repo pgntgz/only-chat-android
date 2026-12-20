@@ -18,6 +18,21 @@ enum class AuxThinkingMode(val label: String) {
     OMIT("默认不传")
 }
 
+enum class ChatBackgroundStyle(
+    val label: String,
+    val description: String,
+    val previewBg: Long,
+    val previewFg: Long,
+    val previewBubble: Long
+) {
+    FOLLOW_THEME("跟随主题", "使用当前配色方案底色", 0xFF1A1C22, 0xFFE6E6EC, 0xFF2B2E38),
+    PURE_BLACK("纯粹纯黑", "OLED 纯黑底色，高对比文字", 0xFF000000, 0xFFF2F2F5, 0xFF1C1C22),
+    HIGH_CONTRAST_DARK("暗夜高对比", "深炭灰底色 + 柔白文字", 0xFF101114, 0xFFF4F5F7, 0xFF1E2026),
+    HIGH_CONTRAST_LIGHT("纸墨高对比", "暖米纸底色 + 深墨黑文字", 0xFFFAF7F0, 0xFF141414, 0xFFECE7DC),
+    SLATE_READER("护眼墨灰", "低蓝光深岩灰，久看不累", 0xFF171B20, 0xFFEAEFF2, 0xFF232930),
+    CUSTOM_IMAGE("自定义图片", "从相册选择图片，支持遮罩与模糊", 0xFF263238, 0xFFF4F5F7, 0xCC1F222A)
+}
+
 enum class AppColorPreset(
     val label: String,
     val description: String,
@@ -154,6 +169,45 @@ class UiPrefs(context: Context) {
     private val _autoTitleEnabled = MutableStateFlow(prefs.getBoolean(KEY_AUTO_TITLE_ENABLED, true))
     val autoTitleEnabled: StateFlow<Boolean> = _autoTitleEnabled.asStateFlow()
 
+    private val _chatBackgroundStyle = MutableStateFlow(
+        runCatching {
+            val raw = prefs.getString(KEY_CHAT_BG_STYLE, ChatBackgroundStyle.FOLLOW_THEME.name)
+                ?: ChatBackgroundStyle.FOLLOW_THEME.name
+            ChatBackgroundStyle.valueOf(raw)
+        }.getOrDefault(ChatBackgroundStyle.FOLLOW_THEME)
+    )
+    val chatBackgroundStyle: StateFlow<ChatBackgroundStyle> = _chatBackgroundStyle.asStateFlow()
+
+    private val _chatBackgroundImagePath = MutableStateFlow(
+        prefs.getString(KEY_CHAT_BG_IMAGE_PATH, "").orEmpty()
+    )
+    val chatBackgroundImagePath: StateFlow<String> = _chatBackgroundImagePath.asStateFlow()
+
+    private val _chatBackgroundDim = MutableStateFlow(
+        prefs.getFloat(KEY_CHAT_BG_DIM, 0.58f).coerceIn(0.15f, 0.85f)
+    )
+    val chatBackgroundDim: StateFlow<Float> = _chatBackgroundDim.asStateFlow()
+
+    private val _chatBackgroundBlur = MutableStateFlow(
+        prefs.getFloat(KEY_CHAT_BG_BLUR, 0f).coerceIn(0f, 20f)
+    )
+    val chatBackgroundBlur: StateFlow<Float> = _chatBackgroundBlur.asStateFlow()
+
+    private val _searchHistory = MutableStateFlow(loadSearchHistory())
+    val searchHistory: StateFlow<List<String>> = _searchHistory.asStateFlow()
+
+    private fun loadSearchHistory(): List<String> {
+        val raw = prefs.getString(KEY_SEARCH_HISTORY, "").orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return raw.split("\u001F").filter { it.isNotBlank() }.take(MAX_SEARCH_HISTORY)
+    }
+
+    private fun saveSearchHistory(list: List<String>) {
+        val capped = list.take(MAX_SEARCH_HISTORY)
+        _searchHistory.value = capped
+        prefs.edit().putString(KEY_SEARCH_HISTORY, capped.joinToString("\u001F")).apply()
+    }
+
     fun setThemeMode(mode: ThemeMode) {
         _themeMode.value = mode
         prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
@@ -268,7 +322,45 @@ class UiPrefs(context: Context) {
         prefs.edit().putBoolean(KEY_AUTO_TITLE_ENABLED, enabled).apply()
     }
 
+    fun setChatBackgroundStyle(style: ChatBackgroundStyle) {
+        _chatBackgroundStyle.value = style
+        prefs.edit().putString(KEY_CHAT_BG_STYLE, style.name).apply()
+    }
+
+    fun setChatBackgroundImagePath(path: String) {
+        _chatBackgroundImagePath.value = path
+        prefs.edit().putString(KEY_CHAT_BG_IMAGE_PATH, path).apply()
+    }
+
+    fun setChatBackgroundDim(dim: Float) {
+        val clamped = dim.coerceIn(0.15f, 0.85f)
+        _chatBackgroundDim.value = clamped
+        prefs.edit().putFloat(KEY_CHAT_BG_DIM, clamped).apply()
+    }
+
+    fun setChatBackgroundBlur(blur: Float) {
+        val clamped = blur.coerceIn(0f, 20f)
+        _chatBackgroundBlur.value = clamped
+        prefs.edit().putFloat(KEY_CHAT_BG_BLUR, clamped).apply()
+    }
+
+    fun addSearchHistory(query: String) {
+        val cleaned = query.trim()
+        if (cleaned.isEmpty()) return
+        val next = listOf(cleaned) + _searchHistory.value.filterNot { it.equals(cleaned, ignoreCase = true) }
+        saveSearchHistory(next)
+    }
+
+    fun removeSearchHistory(query: String) {
+        saveSearchHistory(_searchHistory.value.filterNot { it == query })
+    }
+
+    fun clearSearchHistory() {
+        saveSearchHistory(emptyList())
+    }
+
     private companion object {
+        const val MAX_SEARCH_HISTORY = 10
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_DYNAMIC_COLOR = "dynamic_color"
         const val KEY_COLOR_PRESET = "color_preset"
@@ -287,5 +379,10 @@ class UiPrefs(context: Context) {
         const val KEY_AUX_MODEL_ID = "aux_model_id"
         const val KEY_AUX_THINKING_MODE = "aux_thinking_mode"
         const val KEY_AUTO_TITLE_ENABLED = "auto_title_enabled"
+        const val KEY_CHAT_BG_STYLE = "chat_bg_style"
+        const val KEY_CHAT_BG_IMAGE_PATH = "chat_bg_image_path"
+        const val KEY_CHAT_BG_DIM = "chat_bg_dim"
+        const val KEY_CHAT_BG_BLUR = "chat_bg_blur"
+        const val KEY_SEARCH_HISTORY = "search_history"
     }
 }

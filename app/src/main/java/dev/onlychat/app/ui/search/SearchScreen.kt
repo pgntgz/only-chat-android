@@ -1,6 +1,13 @@
 package dev.onlychat.app.ui.search
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,16 +24,21 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
@@ -47,14 +59,18 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.onlychat.app.R
 import dev.onlychat.app.data.db.AssistantEntity
 import dev.onlychat.app.data.db.ConversationSummary
+import dev.onlychat.app.data.repository.SearchQueryParser
 import dev.onlychat.app.ui.chat.SearchUiResult
 import dev.onlychat.app.ui.common.RoleAvatar
 import dev.onlychat.app.ui.common.rememberHaptics
+import dev.onlychat.app.ui.theme.Motion
+import dev.onlychat.app.ui.theme.pressScale
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -69,6 +85,10 @@ fun SearchScreen(
     searchUiResults: List<SearchUiResult>,
     isSearching: Boolean,
     searchError: String?,
+    searchHistory: List<String> = emptyList(),
+    onAddHistory: (String) -> Unit = {},
+    onRemoveHistory: (String) -> Unit = {},
+    onClearHistory: () -> Unit = {},
     onSearch: (query: String, assistantId: String?) -> Unit,
     onSelectConversation: (String) -> Unit,
     onBack: () -> Unit
@@ -100,25 +120,30 @@ fun SearchScreen(
     }
 
     val trimmedQuery = localQuery.trim()
+    val queryTerms = remember(trimmedQuery) { SearchQueryParser.tokenize(trimmedQuery) }
     val querySynced = searchQuery == trimmedQuery
 
-    val instantFallbackItems = remember(allSummaries, trimmedQuery, searchAllRoles, selectedAssistantId) {
-        if (trimmedQuery.isEmpty()) {
+    val instantFallbackItems = remember(allSummaries, queryTerms, searchAllRoles, selectedAssistantId) {
+        if (queryTerms.isEmpty()) {
             allSummaries
                 .let { list -> if (searchAllRoles) list else list.filter { it.assistantId == selectedAssistantId } }
                 .map { SearchUiResult(it, snippet = null) }
         } else {
-            val q = trimmedQuery.lowercase()
+            val lowerTerms = queryTerms.map { it.lowercase() }
             allSummaries
                 .filter { (searchAllRoles || it.assistantId == selectedAssistantId) }
-                .filter { it.title.lowercase().contains(q) || it.preview.lowercase().contains(q) }
+                .filter { s ->
+                    val t = s.title.lowercase()
+                    val p = s.preview.lowercase()
+                    lowerTerms.all { term -> t.contains(term) || p.contains(term) }
+                }
                 .take(80)
                 .map { SearchUiResult(it, snippet = null) }
         }
     }
 
-    val showLoading = trimmedQuery.isNotEmpty() && (isSearching || !querySynced)
-    val displayItems = if (trimmedQuery.isEmpty()) {
+    val showLoading = queryTerms.isNotEmpty() && (isSearching || !querySynced)
+    val displayItems = if (queryTerms.isEmpty()) {
         instantFallbackItems
     } else if (querySynced && !isSearching) {
         searchUiResults
@@ -166,7 +191,7 @@ fun SearchScreen(
                     onValueChange = { localQuery = it },
                     placeholder = {
                         Text(
-                            text = "搜索对话标题或正文…",
+                            text = "搜索对话（空格分隔多关键词）…",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -179,7 +204,11 @@ fun SearchScreen(
                         )
                     },
                     trailingIcon = {
-                        if (localQuery.isNotEmpty()) {
+                        AnimatedVisibility(
+                            visible = localQuery.isNotEmpty(),
+                            enter = fadeIn(Motion.effectsFast()),
+                            exit = fadeOut(Motion.effectsFast())
+                        ) {
                             IconButton(
                                 onClick = {
                                     haptics.tick()
@@ -195,6 +224,17 @@ fun SearchScreen(
                         }
                     },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(
+                        onSearch = {
+                            if (trimmedQuery.isNotEmpty()) {
+                                onAddHistory(trimmedQuery)
+                                onSearch(trimmedQuery, targetAssistantFilter)
+                            }
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                        }
+                    ),
                     shape = CircleShape,
                     colors = TextFieldDefaults.colors(
                         focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -246,15 +286,106 @@ fun SearchScreen(
                 )
             }
 
-            Spacer(Modifier.height(4.dp))
-            if (showLoading) {
-                LinearProgressIndicator(
+            // Recent search history chips (shown when query is empty)
+            AnimatedVisibility(
+                visible = queryTerms.isEmpty() && searchHistory.isNotEmpty(),
+                enter = expandVertically(Motion.spatialFast()) + fadeIn(Motion.effectsFast()),
+                exit = shrinkVertically(Motion.spatialFast()) + fadeOut(Motion.effectsFast())
+            ) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(2.dp)
-                )
-            } else {
+                        .padding(top = 4.dp, bottom = 2.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_history),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.size(6.dp))
+                        Text(
+                            text = "最近搜索",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                haptics.tick()
+                                onClearHistory()
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "清空",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        searchHistory.forEach { term ->
+                            InputChip(
+                                selected = false,
+                                onClick = {
+                                    haptics.tick()
+                                    localQuery = term
+                                    onAddHistory(term)
+                                },
+                                label = {
+                                    Text(
+                                        text = term,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = {
+                                            haptics.tick()
+                                            onRemoveHistory(term)
+                                        },
+                                        modifier = Modifier.size(18.dp)
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_close),
+                                            contentDescription = "删除历史",
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
+            Box(modifier = Modifier.fillMaxWidth().height(2.dp)) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f))
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showLoading,
+                    enter = fadeIn(Motion.effectsFast()),
+                    exit = fadeOut(Motion.effectsFast())
+                ) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                    )
+                }
             }
 
             if (!searchError.isNullOrBlank()) {
@@ -282,7 +413,7 @@ fun SearchScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (displayItems.isEmpty() && !showLoading) {
-                    item(key = "empty") {
+                    item(key = "empty", contentType = "empty") {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -300,7 +431,7 @@ fun SearchScreen(
                                     modifier = Modifier.size(36.dp)
                                 )
                                 Text(
-                                    text = if (trimmedQuery.isEmpty()) "暂无对话记录" else "没有找到匹配「$trimmedQuery」的对话",
+                                    text = if (queryTerms.isEmpty()) "暂无对话记录" else "没有找到同时包含「${queryTerms.joinToString("」「")}」的对话",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -319,25 +450,37 @@ fun SearchScreen(
                     val timeText = remember(summary.updatedAt) {
                         if (summary.updatedAt > 0L) dateFmt.format(Date(summary.updatedAt)) else "更早"
                     }
-                    val titleAnnotated = remember(summary.title, trimmedQuery, highlightBg, highlightFg) {
-                        highlightText(summary.title.ifBlank { "新对话" }, trimmedQuery, highlightBg, highlightFg)
+                    val titleAnnotated = remember(summary.title, queryTerms, highlightBg, highlightFg) {
+                        highlightText(summary.title.ifBlank { "新对话" }, queryTerms, highlightBg, highlightFg)
                     }
                     val snippetRaw = item.snippet?.takeIf { it.isNotBlank() } ?: summary.preview
-                    val snippetAnnotated = remember(snippetRaw, trimmedQuery, highlightBg, highlightFg) {
-                        highlightText(snippetRaw, trimmedQuery, highlightBg, highlightFg)
+                    val snippetAnnotated = remember(snippetRaw, queryTerms, highlightBg, highlightFg) {
+                        highlightText(snippetRaw, queryTerms, highlightBg, highlightFg)
                     }
+                    val interaction = remember { MutableInteractionSource() }
 
                     Surface(
                         onClick = {
                             haptics.tick()
+                            if (trimmedQuery.isNotEmpty()) {
+                                onAddHistory(trimmedQuery)
+                            }
                             focusManager.clearFocus()
                             keyboardController?.hide()
                             onSelectConversation(summary.id)
                         },
+                        interactionSource = interaction,
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.26f)),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateItem(
+                                fadeInSpec = Motion.effectsDefault(),
+                                placementSpec = Motion.spatialDefault(),
+                                fadeOutSpec = Motion.effectsFast()
+                            )
+                            .pressScale(interaction, targetScale = 0.98f)
                     ) {
                         Column(
                             modifier = Modifier
@@ -402,28 +545,25 @@ fun SearchScreen(
 
 private fun highlightText(
     text: String,
-    query: String,
+    terms: List<String>,
     bg: Color,
     fg: Color
 ): AnnotatedString {
-    if (query.isBlank() || text.isBlank()) return AnnotatedString(text)
-    val lowerText = text.lowercase()
-    val lowerQuery = query.lowercase()
-    var idx = lowerText.indexOf(lowerQuery)
-    if (idx < 0) return AnnotatedString(text)
+    if (terms.isEmpty() || text.isBlank()) return AnnotatedString(text)
+    val ranges = SearchQueryParser.findHighlightRanges(text, terms)
+    if (ranges.isEmpty()) return AnnotatedString(text)
     return buildAnnotatedString {
         append(text)
-        while (idx >= 0) {
+        for (range in ranges) {
             addStyle(
                 style = SpanStyle(
                     background = bg,
                     color = fg,
                     fontWeight = FontWeight.SemiBold
                 ),
-                start = idx,
-                end = (idx + lowerQuery.length).coerceAtMost(text.length)
+                start = range.first,
+                end = (range.last + 1).coerceAtMost(text.length)
             )
-            idx = lowerText.indexOf(lowerQuery, idx + lowerQuery.length)
         }
     }
 }
