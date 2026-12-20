@@ -217,16 +217,20 @@ class ChatRepository(private val db: OnlyChatDatabase) {
         rawQuery: String,
         assistantId: String? = null
     ): Result<List<dev.onlychat.app.data.db.SearchMatchRow>> = runCatching {
-        val cleaned = rawQuery.trim()
-        if (cleaned.isEmpty()) return@runCatching emptyList()
-        val escaped = cleaned
-            .replace("\\", "\\\\")
-            .replace("%", "\\%")
-            .replace("_", "\\_")
-        db.conversationDao().searchConversationsV2(
-            pattern = "%$escaped%",
-            assistantId = assistantId
-        )
+        val terms = SearchQueryParser.tokenize(rawQuery)
+        if (terms.isEmpty()) return@runCatching emptyList()
+        if (terms.size == 1) {
+            val escaped = SearchQueryParser.escapeLike(terms[0])
+            db.conversationDao().searchConversationsV2(
+                pattern = "%$escaped%",
+                assistantId = assistantId
+            )
+        } else {
+            val (sql, args) = SearchQueryParser.buildRawSearchSql(terms, assistantId)
+            db.conversationDao().searchConversationsRaw(
+                androidx.sqlite.db.SimpleSQLiteQuery(sql, args)
+            )
+        }
     }
 
     suspend fun upsertProvider(provider: ProviderEntity) = db.providerDao().upsert(provider)

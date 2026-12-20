@@ -2,6 +2,8 @@ package dev.onlychat.app.ui.chat
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -13,11 +15,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import dev.onlychat.app.data.model.MessagePart
 import dev.onlychat.app.data.prefs.AttachmentStorage
@@ -285,7 +286,12 @@ fun ChatComposer(
     val sendInteraction = remember { MutableInteractionSource() }
     var showThinkingSlider by remember { mutableStateOf(false) }
     var showQuickMenu by remember { mutableStateOf(false) }
-    var showAttachMenu by remember { mutableStateOf(false) }
+    var showAttachSheet by remember { mutableStateOf(false) }
+    val plusRotation by animateFloatAsState(
+        targetValue = if (showAttachSheet) 45f else 0f,
+        animationSpec = Motion.expressiveFast(),
+        label = "attachPlusRotation"
+    )
     val canSend = inputText.isNotBlank() || pendingAttachments.isNotEmpty()
 
     Surface(
@@ -323,7 +329,11 @@ fun ChatComposer(
                 border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateContentSize(animationSpec = Motion.spatialDefault())
+                ) {
                     // Pending attachment preview strip
                     AnimatedVisibility(
                         visible = pendingAttachments.isNotEmpty(),
@@ -571,67 +581,32 @@ fun ChatComposer(
 
                         Spacer(Modifier.width(8.dp))
 
-                        // Attachment picker trigger (images / files)
-                        Box {
-                            Surface(
-                                onClick = {
-                                    haptics.tick()
-                                    showAttachMenu = true
-                                },
-                                shape = CircleShape,
-                                color = if (pendingAttachments.isNotEmpty()) {
-                                    MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.78f)
-                                } else {
-                                    Color.Transparent
-                                },
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_add),
-                                        contentDescription = "添加附件",
-                                        tint = if (pendingAttachments.isNotEmpty()) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                            DropdownMenu(
-                                expanded = showAttachMenu,
-                                onDismissRequest = { showAttachMenu = false }
-                            ) {
-                                DropdownMenuItem(
-                                    leadingIcon = {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_palette),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                        // Attachment picker trigger (opens modern MD3 ModalBottomSheet)
+                        Surface(
+                            onClick = {
+                                haptics.tick()
+                                showAttachSheet = true
+                            },
+                            shape = CircleShape,
+                            color = if (showAttachSheet || pendingAttachments.isNotEmpty()) {
+                                MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f)
+                            } else {
+                                Color.Transparent
+                            },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_add),
+                                    contentDescription = "添加附件",
+                                    tint = if (showAttachSheet || pendingAttachments.isNotEmpty()) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
                                     },
-                                    text = { Text("上传图片") },
-                                    onClick = {
-                                        showAttachMenu = false
-                                        haptics.tick()
-                                        onPickImages()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    leadingIcon = {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_upload_file),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    },
-                                    text = { Text("上传文件") },
-                                    onClick = {
-                                        showAttachMenu = false
-                                        haptics.tick()
-                                        onPickFiles()
-                                    }
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .graphicsLayer { rotationZ = plusRotation }
                                 )
                             }
                         }
@@ -710,6 +685,144 @@ fun ChatComposer(
                                     style = MaterialTheme.typography.labelMedium,
                                     color = fg,
                                     maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Modern MD3 attachment popup sheet
+    if (showAttachSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showAttachSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = "添加附件",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    val imgInteraction = remember { MutableInteractionSource() }
+                    Surface(
+                        onClick = {
+                            haptics.tick()
+                            showAttachSheet = false
+                            onPickImages()
+                        },
+                        interactionSource = imgInteraction,
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .pressScale(imgInteraction, targetScale = 0.96f)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 20.dp, horizontal = 14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.size(52.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_image),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                            }
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "选择图片",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "PNG / JPG / WebP",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    val fileInteraction = remember { MutableInteractionSource() }
+                    Surface(
+                        onClick = {
+                            haptics.tick()
+                            showAttachSheet = false
+                            onPickFiles()
+                        },
+                        interactionSource = fileInteraction,
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .pressScale(fileInteraction, targetScale = 0.96f)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 20.dp, horizontal = 14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.size(52.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_upload_file),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                            }
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "选择文件",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "PDF / 文档 / 代码",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }

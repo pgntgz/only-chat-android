@@ -17,19 +17,19 @@ import androidx.compose.ui.graphics.graphicsLayer
  */
 object Motion {
     // Standard spatial
-    fun <T> spatialFast(): SpringSpec<T> = spring(dampingRatio = 0.9f, stiffness = 1400f)
-    fun <T> spatialDefault(): SpringSpec<T> = spring(dampingRatio = 0.9f, stiffness = 700f)
-    fun <T> spatialSlow(): SpringSpec<T> = spring(dampingRatio = 0.9f, stiffness = 300f)
+    fun <T> spatialFast(): SpringSpec<T> = spring(dampingRatio = 0.85f, stiffness = 900f)
+    fun <T> spatialDefault(): SpringSpec<T> = spring(dampingRatio = 0.86f, stiffness = 460f)
+    fun <T> spatialSlow(): SpringSpec<T> = spring(dampingRatio = 0.88f, stiffness = 260f)
 
     // Expressive spatial (bouncy focal elements: send button, FAB, chips, cards)
-    fun <T> expressiveFast(): SpringSpec<T> = spring(dampingRatio = 0.6f, stiffness = 800f)
-    fun <T> expressiveDefault(): SpringSpec<T> = spring(dampingRatio = 0.8f, stiffness = 380f)
-    fun <T> expressiveSlow(): SpringSpec<T> = spring(dampingRatio = 0.8f, stiffness = 200f)
+    fun <T> expressiveFast(): SpringSpec<T> = spring(dampingRatio = 0.65f, stiffness = 750f)
+    fun <T> expressiveDefault(): SpringSpec<T> = spring(dampingRatio = 0.78f, stiffness = 360f)
+    fun <T> expressiveSlow(): SpringSpec<T> = spring(dampingRatio = 0.82f, stiffness = 200f)
 
     // Effects (opacity, color) — no overshoot
-    fun <T> effectsFast(): SpringSpec<T> = spring(dampingRatio = 1f, stiffness = 3800f)
-    fun <T> effectsDefault(): SpringSpec<T> = spring(dampingRatio = 1f, stiffness = 1600f)
-    fun <T> effectsSlow(): SpringSpec<T> = spring(dampingRatio = 1f, stiffness = 800f)
+    fun <T> effectsFast(): SpringSpec<T> = spring(dampingRatio = 1f, stiffness = 1800f)
+    fun <T> effectsDefault(): SpringSpec<T> = spring(dampingRatio = 1f, stiffness = 900f)
+    fun <T> effectsSlow(): SpringSpec<T> = spring(dampingRatio = 1f, stiffness = 450f)
 }
 
 /**

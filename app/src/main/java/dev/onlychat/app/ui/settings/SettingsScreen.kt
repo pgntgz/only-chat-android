@@ -3,6 +3,11 @@ package dev.onlychat.app.ui.settings
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -67,6 +72,8 @@ import dev.onlychat.app.data.db.ProviderEntity
 import dev.onlychat.app.data.model.ThinkingCapabilityRegistry
 import dev.onlychat.app.data.prefs.AppColorPreset
 import dev.onlychat.app.data.prefs.AuxThinkingMode
+import dev.onlychat.app.data.prefs.BackgroundStorage
+import dev.onlychat.app.data.prefs.ChatBackgroundStyle
 import dev.onlychat.app.data.prefs.CompactPromptPresets
 import dev.onlychat.app.data.prefs.DownloadableFont
 import dev.onlychat.app.data.prefs.DownloadableFonts
@@ -77,6 +84,7 @@ import dev.onlychat.app.ui.common.SettingsGroup
 import dev.onlychat.app.ui.common.SwitchItem
 import dev.onlychat.app.ui.common.rememberHaptics
 import dev.onlychat.app.ui.theme.CodeTextStyle
+import dev.onlychat.app.ui.theme.Motion
 import dev.onlychat.app.ui.theme.resolveDarkTheme
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -91,6 +99,10 @@ fun SettingsScreen(
     dynamicColor: Boolean,
     colorPreset: AppColorPreset,
     pureBlack: Boolean,
+    chatBackgroundStyle: ChatBackgroundStyle,
+    chatBackgroundImagePath: String,
+    chatBackgroundDim: Float,
+    chatBackgroundBlur: Float,
     hapticsEnabled: Boolean,
     fontScale: Float,
     customFontFile: String,
@@ -111,6 +123,10 @@ fun SettingsScreen(
     onCustomFontChange: (String, String) -> Unit,
     onClearCustomFont: () -> Unit,
     onPureBlackChange: (Boolean) -> Unit,
+    onChatBackgroundStyleChange: (ChatBackgroundStyle) -> Unit,
+    onChatBackgroundImageChange: (String) -> Unit,
+    onChatBackgroundDimChange: (Float) -> Unit,
+    onChatBackgroundBlurChange: (Float) -> Unit,
     onHapticsChange: (Boolean) -> Unit,
     onFontScaleChange: (Float) -> Unit,
     onEnterToSendChange: (Boolean) -> Unit,
@@ -159,6 +175,25 @@ fun SettingsScreen(
                     }
                     .onFailure { e ->
                         snackbarHostState.showSnackbar("导入字体失败：${e.message}")
+                    }
+            }
+        }
+    }
+
+    val bgPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                BackgroundStorage.importBackground(context, uri)
+                    .onSuccess { path ->
+                        onChatBackgroundImageChange(path)
+                        onChatBackgroundStyleChange(ChatBackgroundStyle.CUSTOM_IMAGE)
+                        haptics.confirm()
+                        snackbarHostState.showSnackbar("已应用自定义聊天背景")
+                    }
+                    .onFailure { e ->
+                        snackbarHostState.showSnackbar("导入背景图片失败：${e.message}")
                     }
             }
         }
@@ -338,6 +373,202 @@ fun SettingsScreen(
                                                 color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_image),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                                Column {
+                                    Text("聊天阅读背景", style = MaterialTheme.typography.bodyLarge)
+                                    Text(
+                                        text = "当前：${chatBackgroundStyle.label} · ${chatBackgroundStyle.description}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                ChatBackgroundStyle.entries.forEach { style ->
+                                    val selected = chatBackgroundStyle == style
+                                    Surface(
+                                        onClick = {
+                                            haptics.tick()
+                                            if (style == ChatBackgroundStyle.CUSTOM_IMAGE && chatBackgroundImagePath.isBlank()) {
+                                                bgPickerLauncher.launch(arrayOf("image/*"))
+                                            } else {
+                                                onChatBackgroundStyleChange(style)
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (selected) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainerLow,
+                                        border = BorderStroke(
+                                            width = if (selected) 1.5.dp else 0.5.dp,
+                                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                        )
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .width(92.dp)
+                                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(38.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(Color(style.previewBg)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 6.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth(0.6f)
+                                                            .height(5.dp)
+                                                            .clip(CircleShape)
+                                                            .background(Color(style.previewFg).copy(alpha = 0.85f))
+                                                            .align(Alignment.Start)
+                                                    )
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth(0.45f)
+                                                            .height(8.dp)
+                                                            .clip(RoundedCornerShape(4.dp))
+                                                            .background(Color(style.previewBubble))
+                                                            .align(Alignment.End)
+                                                    )
+                                                }
+                                                if (style == ChatBackgroundStyle.CUSTOM_IMAGE) {
+                                                    Icon(
+                                                        painter = painterResource(R.drawable.ic_image),
+                                                        contentDescription = null,
+                                                        tint = Color.White.copy(alpha = 0.85f),
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = style.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            AnimatedVisibility(
+                                visible = chatBackgroundStyle == ChatBackgroundStyle.CUSTOM_IMAGE,
+                                enter = expandVertically(Motion.spatialFast()) + fadeIn(Motion.effectsFast()),
+                                exit = shrinkVertically(Motion.spatialFast()) + fadeOut(Motion.effectsFast())
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp)
+                                        .padding(top = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                haptics.tick()
+                                                bgPickerLauncher.launch(arrayOf("image/*"))
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_image),
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(if (chatBackgroundImagePath.isBlank()) "选择背景图片" else "更换背景图片")
+                                        }
+                                        if (chatBackgroundImagePath.isNotBlank()) {
+                                            TextButton(
+                                                onClick = {
+                                                    haptics.tick()
+                                                    BackgroundStorage.clearBackground(context, chatBackgroundImagePath)
+                                                    onChatBackgroundImageChange("")
+                                                    onChatBackgroundStyleChange(ChatBackgroundStyle.FOLLOW_THEME)
+                                                }
+                                            ) {
+                                                Text("清除")
+                                            }
+                                        }
+                                    }
+                                    Column {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text("背景遮罩浓度", style = MaterialTheme.typography.bodySmall)
+                                            Text(
+                                                text = "${(chatBackgroundDim * 100).roundToInt()}%",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Slider(
+                                            value = chatBackgroundDim,
+                                            onValueChange = onChatBackgroundDimChange,
+                                            valueRange = 0.15f..0.85f
+                                        )
+                                    }
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                        Column {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text("背景模糊度", style = MaterialTheme.typography.bodySmall)
+                                                Text(
+                                                    text = "${chatBackgroundBlur.roundToInt()} dp",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Slider(
+                                                value = chatBackgroundBlur,
+                                                onValueChange = onChatBackgroundBlurChange,
+                                                valueRange = 0f..20f
                                             )
                                         }
                                     }

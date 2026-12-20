@@ -6,11 +6,11 @@
 
 ## 0. 上下文压缩快速交接卡片 (Handoff Checkpoint)
 
-* **当前版本**：`v0.14.0` (`versionCode = 14`)，Git Tag `v0.14.0`
+* **当前版本**：`v0.15.0` (`versionCode = 15`)，Git Tag `v0.15.0`
 * **许可证**：`GNU AGPL-3.0-or-later`（根目录 [`LICENSE`](LICENSE)）
 * **稳定 APK 输出目录**：`releases/`（已列入 `.gitignore`）
-  * **Release（推荐日常使用）**：`releases/OnlyChat-v0.14.0-release.apk`（R8 混淆压缩 + Baseline Profile，包名 `dev.onlychat.app`）
-  * **Debug**：`releases/OnlyChat-v0.14.0-debug.apk`（包名 `dev.onlychat.app.debug`，可与 Release 并存、数据独立）
+  * **Release（推荐日常使用）**：`releases/OnlyChat-v0.15.0-release.apk`（R8 混淆压缩 + Baseline Profile，包名 `dev.onlychat.app`）
+  * **Debug**：`releases/OnlyChat-v0.15.0-debug.apk`（包名 `dev.onlychat.app.debug`，可与 Release 并存、数据独立）
 * **工具链**：AGP `8.10.1`、`compileSdk = 36`、`minSdk = 29`、`targetSdk = 35`、Compose BOM `2025.10.00`、`material3 = 1.4.0`、`profileinstaller = 1.4.1`。
 * **本机已验证构建命令**（需 `BypassSandbox: true`）：
   ```bash
@@ -23,10 +23,10 @@
   4. **ADB 安全**：`dev.onlychat.app`（正式）与 `dev.onlychat.app.debug`（调试）严格分离，未经允许不覆盖正式包。
 * **核心模块地图 (`app/src/main/java/dev/onlychat/app/`)**：
   * `data/model/`：`ApiPolicy.kt`、`ThinkingCapabilityRegistry.kt`、`MessageModels.kt`、`PromptAssembler.kt`
-  * `data/db/`：`Entities.kt`、`Daos.kt`（全 `@Upsert` 防级联误删 + `LIKE`/`EXISTS` 中文搜索）、`OnlyChatDatabase.kt`（Room v4 + 无损迁移 1→2→3→4）
+  * `data/db/`：`Entities.kt`、`Daos.kt`（全 `@Upsert` 防级联误删 + 单词 `LIKE`/`IN` + 多词 `@RawQuery` 参数化 AND 搜索）、`OnlyChatDatabase.kt`（Room v5 + 无损迁移 1→2→3→4→5）
   * `data/importer/`：`StreamingJsonReader.kt`、`CherryStudioImporter.kt`、`RikkaHubImporter.kt`、`ProviderRestoreHelper.kt`、`TavernCardParser.kt`（PNG `ccv3`/`chara` + JSON V1/V2/V3，忽略世界书）
-  * `data/prefs/`：`UiPrefs.kt`（主题/字体/上下文轮数与估算 Token 上限/辅助模型与思考档位）、`FontManager.kt`（思源/文泉驿一键下载 + 本地导入，`Font(file)` 正常合成粗体）
-  * `data/repository/`：`ChatRepository.kt`
+  * `data/prefs/`：`UiPrefs.kt`（主题/字体/阅读背景与自定义图片/搜索历史/上下文轮数与估算 Token 上限/辅助模型与思考档位）、`FontManager.kt`（思源/文泉驿一键下载 + 本地导入，`Font(file)` 正常合成粗体）、`BackgroundStorage.kt`（自定义背景图缩放缓存）
+  * `data/repository/`：`ChatRepository.kt`、`SearchQueryParser.kt`（多关键词分词/转义/SQL 构建/重叠高亮合并/居中摘要）
   * `api/`：`RequestBuilder.kt`、`LlmStreamingClient.kt`（OkHttp SSE + 取消即 `call.cancel()`）
   * `service/`：`StreamKeepAliveService.kt`（流式期间 `dataSync` 前台保活 + 通知栏停止）
   * `ui/markdown/`：`MarkdownBlock.kt`、`MarkdownParser.kt`（CommonMark GFM + CJK 标点加粗归一化 + `<br>` + 任务列表）、`CodeHighlighter.kt`、`MarkdownBlockViews.kt`（`FontWeight.Bold` + 可点击 URL + 等列宽表格）
@@ -89,3 +89,18 @@
 * **验证结果**：
   * `versionCode = 14` / `versionName = "0.14.0"`；完整 Gradle 构建与单元测试一次通过（`2m 2s`），已导出 `releases/OnlyChat-v0.14.0-{debug,release}.apk` 并安装至 `dev.onlychat.app.debug`（未动正式包），`MIGRATION_4_5` 启动零崩溃。
 * **下一步**：请用户实测新版搜索与图片/文件附件上传；如需将 `v0.14.0` 正式包同步安装至 `dev.onlychat.app`，请告知。
+
+### 2026-12-20 — Session #18 (`v0.15.0`)
+* **完成内容**：
+  1. **修复全部品牌矢量图标裁剪/消失问题** (`app/src/main/res/drawable/*.xml`, `BrandIcon.kt`)：统一将 31 个矢量 XML 中 `android:pathData` 的前导小数点（如 `.503`、`-.975`）规范化为 `0.503`、`-0.975`，根治 Compose `FastFloatParser` 截断导致 OpenRouter / Google AI Studio / ZhiPu / Grok 等图标异常；`BrandBadge` 内 `remember` 缓存图标匹配结果。
+  2. **附件菜单升级为现代 MD3 弹出面板** (`ic_image.xml`, `Composer.kt`)：移除旧式 `DropdownMenu`，改为紧凑圆角 `ModalBottomSheet`（`选择图片` / `选择文件` 双列大圆角 tonal 卡片 + `pressScale`）；`+` 按钮增加 `0°→45°` 旋转动画；输入框外层增加 `animateContentSize`。
+  3. **多关键词 AND 搜索引擎与搜索历史** (`SearchQueryParser.kt`, `Daos.kt`, `ChatRepository.kt`, `ChatViewModel.kt`, `UiPrefs.kt`, `SearchScreen.kt`, `SearchEngineTest.kt`)：支持空格分隔多关键词（最多 6 词，去重、转义 `%`/`_`/`\`）；Room `@RawQuery` + 参数化 `SimpleSQLiteQuery` 实现多词 AND 过滤并优先返回单条含全部关键词的命中片段；支持多词重叠区间合并高亮、即时标题/预览过滤、IME 搜索提交与持久化最近搜索历史（最多 10 条）。
+  4. **高对比阅读背景与自定义背景图片** (`BackgroundStorage.kt`, `UiPrefs.kt`, `SettingsScreen.kt`, `ChatScreen.kt`, `OnlyChatApp.kt`)：新增 6 种聊天阅读背景（`跟随主题` / `纯粹纯黑` / `暗夜高对比` / `纸墨高对比` / `护眼墨灰` / `自定义图片`）；聊天区局部覆盖高对比 `MaterialTheme` 提升阅读性；自定义图片支持 IO 异步缩放（最长边 `1920px`）与 `LruCache(2)`、遮罩浓度滑块（`15%–85%`）及 Android 12+ 模糊度调节（`0–20dp`）。
+  5. **全局流畅度与动效重构** (`Motion.kt`, `OnlyChatApp.kt`, `ChatScreen.kt`, `ChatViewModel.kt`, `TimelineSheet.kt`, `ProvidersScreen.kt`, `HomeScreen.kt`)：
+     * 调优 `Motion.kt` 弹簧曲线消除生硬感；`OnlyChatApp.kt` 下沉状态收集至各 `composable(...)` 内，彻底避免流式分片/设置切换触发 `NavHost` 全树重组，转场升级为 Shared-Axis X + 轻微缩放景深。
+     * 将 `inputText` 与 `pendingAttachments` 隔离到 `ChatComposerSection`，打字不再重组消息列表与顶栏；在 `ChatViewModel` 预计算 `errorCount`/`latestWireTraceJson`；`AssistantHeader` 长按改用 `rememberUpdatedState`。
+     * `RightTimelineOverlay` 增加跟手右滑拖动位移与 `Animatable` 弹簧回弹；`SearchScreen` / `ProvidersScreen` / `HomeScreen` 补充 `contentType`、`animateItem` 与 `pressScale`。
+* **验证结果**：
+  * `versionCode = 15` / `versionName = "0.15.0"`；完整 Gradle 构建与单元测试一次通过（`2m 20s`，含新增 `SearchEngineTest`），导出 `releases/OnlyChat-v0.15.0-{debug,release}.apk`。
+  * 安装至 `00152151L001330` 的 `dev.onlychat.app.debug`（未动正式包），真机截图确认 OpenRouter / NanoGPT / Google AI Studio / ZhiPu / OpenAI / Grok / Mistral Logo 全部完整清晰、`添加附件` MD3 底部面板美观可用、`SearchScreen` 高亮与加载条正常；`logcat` 零 OnlyChat 崩溃。
+* **备注/待微调**：`SettingsScreen` 中「聊天阅读背景」预览卡片宽度（`92.dp`）下「纸墨高对比」略截断为「纸墨高对」，后续可随小版本顺手放宽至 `100.dp`。
