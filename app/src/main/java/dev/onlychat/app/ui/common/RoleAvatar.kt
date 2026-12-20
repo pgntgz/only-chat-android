@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -47,8 +48,19 @@ private val ROLE_AVATAR_PALETTES = listOf(
 )
 
 object RoleAvatarStorage {
+    private val bitmapCache = LruCache<String, ImageBitmap>(32)
+
     private fun dir(context: Context): File {
         return File(context.filesDir, "avatars").apply { if (!exists()) mkdirs() }
+    }
+
+    fun getCached(path: String?): ImageBitmap? {
+        if (path.isNullOrBlank()) return null
+        return bitmapCache.get(path)
+    }
+
+    fun putCached(path: String, bitmap: ImageBitmap) {
+        bitmapCache.put(path, bitmap)
     }
 
     suspend fun importAvatar(context: Context, uri: Uri, assistantId: String): Result<String> =
@@ -57,26 +69,41 @@ object RoleAvatarStorage {
                 val raw = context.contentResolver.openInputStream(uri)?.use { stream ->
                     BitmapFactory.decodeStream(stream)
                 } ?: error("无法读取所选图片")
-
-                val size = min(raw.width, raw.height)
-                val x = (raw.width - size) / 2
-                val y = (raw.height - size) / 2
-                val squared = Bitmap.createBitmap(raw, x, y, size, size)
-                val scaled = Bitmap.createScaledBitmap(squared, 256, 256, true)
-
-                val outFile = File(dir(context), "avatar_${assistantId}_${System.currentTimeMillis()}.png")
-                FileOutputStream(outFile).use { fos ->
-                    scaled.compress(Bitmap.CompressFormat.PNG, 92, fos)
-                }
-                if (squared !== raw) squared.recycle()
-                if (scaled !== squared && scaled !== raw) scaled.recycle()
-                raw.recycle()
-                outFile.absolutePath
+                saveSquaredAvatar(context, raw, assistantId)
             }
         }
 
+    suspend fun importAvatarFromBytes(context: Context, bytes: ByteArray, assistantId: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    ?: error("无法解码图片数据")
+                saveSquaredAvatar(context, raw, assistantId)
+            }
+        }
+
+    private fun saveSquaredAvatar(context: Context, raw: Bitmap, assistantId: String): String {
+        val size = min(raw.width, raw.height)
+        val x = (raw.width - size) / 2
+        val y = (raw.height - size) / 2
+        val squared = Bitmap.createBitmap(raw, x, y, size, size)
+        val scaled = Bitmap.createScaledBitmap(squared, 256, 256, true)
+
+        val outFile = File(dir(context), "avatar_${assistantId}_${System.currentTimeMillis()}.png")
+        FileOutputStream(outFile).use { fos ->
+            scaled.compress(Bitmap.CompressFormat.PNG, 92, fos)
+        }
+        val imageBmp = scaled.asImageBitmap()
+        if (squared !== raw) squared.recycle()
+        if (raw !== scaled) raw.recycle()
+        // Keep scaled alive in cache
+        bitmapCache.put(outFile.absolutePath, imageBmp)
+        return outFile.absolutePath
+    }
+
     fun deleteAvatar(path: String?) {
         if (path.isNullOrBlank()) return
+        bitmapCache.remove(path)
         runCatching { File(path).delete() }
     }
 }
@@ -92,14 +119,19 @@ fun RoleAvatar(
     avatarPath: String? = null,
     modifier: Modifier = Modifier
 ) {
-    val imageBitmap = produceState<ImageBitmap?>(initialValue = null, avatarPath) {
+    val cached = remember(avatarPath) { RoleAvatarStorage.getCached(avatarPath) }
+    val imageBitmap = cached ?: produceState<ImageBitmap?>(initialValue = null, avatarPath) {
         value = if (avatarPath.isNullOrBlank()) {
             null
         } else {
             withContext(Dispatchers.IO) {
                 runCatching {
                     val f = File(avatarPath)
-                    if (f.exists()) BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() else null
+                    if (f.exists()) {
+                        BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap()?.also {
+                            RoleAvatarStorage.putCached(avatarPath, it)
+                        }
+                    } else null
                 }.getOrNull()
             }
         }

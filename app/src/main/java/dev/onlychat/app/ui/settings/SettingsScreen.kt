@@ -66,6 +66,7 @@ import dev.onlychat.app.data.db.ModelPresetEntity
 import dev.onlychat.app.data.db.ProviderEntity
 import dev.onlychat.app.data.model.ThinkingCapabilityRegistry
 import dev.onlychat.app.data.prefs.AppColorPreset
+import dev.onlychat.app.data.prefs.AuxThinkingMode
 import dev.onlychat.app.data.prefs.CompactPromptPresets
 import dev.onlychat.app.data.prefs.DownloadableFont
 import dev.onlychat.app.data.prefs.DownloadableFonts
@@ -99,8 +100,10 @@ fun SettingsScreen(
     showUsageBar: Boolean,
     showDetailedMetrics: Boolean,
     contextTurnLimit: Int,
+    contextTokenLimit: Int,
     compactPrompt: String,
     auxModelId: String,
+    auxThinkingMode: AuxThinkingMode,
     autoTitleEnabled: Boolean,
     onThemeModeChange: (ThemeMode) -> Unit,
     onDynamicColorChange: (Boolean) -> Unit,
@@ -115,8 +118,11 @@ fun SettingsScreen(
     onShowUsageBarChange: (Boolean) -> Unit,
     onShowDetailedMetricsChange: (Boolean) -> Unit,
     onContextTurnLimitChange: (Int) -> Unit,
+    onContextTokenLimitChange: (Int) -> Unit,
     onCompactPromptChange: (String) -> Unit,
     onAuxModelIdChange: (String) -> Unit,
+    onAuxThinkingModeChange: (AuxThinkingMode) -> Unit,
+    onTestAuxModel: suspend () -> Result<String>,
     onAutoTitleEnabledChange: (Boolean) -> Unit,
     onOpenProviders: () -> Unit,
     onOpenAssistants: () -> Unit,
@@ -132,6 +138,8 @@ fun SettingsScreen(
     var showCompactPromptDialog by remember { mutableStateOf(false) }
     var showFontDialog by remember { mutableStateOf(false) }
     var showAuxModelDialog by remember { mutableStateOf(false) }
+    var showCustomTokenLimitDialog by remember { mutableStateOf(false) }
+    var isTestingAux by remember { mutableStateOf(false) }
     var downloadingFontId by remember { mutableStateOf<String?>(null) }
     var downloadProgress by remember { mutableFloatStateOf(0f) }
 
@@ -474,20 +482,76 @@ fun SettingsScreen(
                         val auxProvider = remember(providers, auxModel) {
                             auxModel?.let { m -> providers.firstOrNull { it.id == m.providerId } }
                         }
-                        SettingsNavRow(
-                            iconRes = R.drawable.ic_bolt,
-                            iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            title = "辅助快速模型",
-                            subtitle = if (auxModel != null) {
-                                "${auxModel.displayName} (${auxProvider?.name ?: "未知服务商"})"
-                            } else {
-                                "未指定（跟随当前对话模型）· 用于自动标题等轻量任务"
-                            },
-                            onClick = {
-                                haptics.tick()
-                                showAuxModelDialog = true
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            SettingsNavRow(
+                                iconRes = R.drawable.ic_bolt,
+                                iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                title = "辅助快速模型",
+                                subtitle = if (auxModel != null) {
+                                    "${auxModel.displayName} (${auxProvider?.name ?: "未知服务商"})"
+                                } else {
+                                    "未指定（跟随当前对话模型）· 用于自动标题与角色简介"
+                                },
+                                onClick = {
+                                    haptics.tick()
+                                    showAuxModelDialog = true
+                                }
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 52.dp, end = 16.dp, bottom = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "辅助模型思考档位",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(
+                                        enabled = !isTestingAux,
+                                        onClick = {
+                                            haptics.tick()
+                                            isTestingAux = true
+                                            scope.launch {
+                                                onTestAuxModel()
+                                                    .onSuccess { reply ->
+                                                        haptics.confirm()
+                                                        snackbarHostState.showSnackbar("辅助模型可用，回复：$reply")
+                                                    }
+                                                    .onFailure { err ->
+                                                        snackbarHostState.showSnackbar("测试失败：${err.message ?: "未知错误"}")
+                                                    }
+                                                isTestingAux = false
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                    ) {
+                                        Text(if (isTestingAux) "测试中…" else "测试连接")
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    AuxThinkingMode.entries.forEach { mode ->
+                                        FilterChip(
+                                            selected = auxThinkingMode == mode,
+                                            onClick = {
+                                                haptics.tick()
+                                                onAuxThinkingModeChange(mode)
+                                            },
+                                            label = { Text(mode.label) }
+                                        )
+                                    }
+                                }
                             }
-                        )
+                        }
                     }
                 }
             }
@@ -536,6 +600,60 @@ fun SettingsScreen(
                                         label = { Text(label) }
                                     )
                                 }
+                            }
+                        }
+                    }
+                    item {
+                        val presetTokens = listOf(0 to "不限", 8000 to "8k", 16000 to "16k", 32000 to "32k", 64000 to "64k", 128000 to "128k")
+                        val isCustomToken = presetTokens.none { it.first == contextTokenLimit }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_data_usage),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                                Column {
+                                    Text("上下文大小上限（估算 Token）", style = MaterialTheme.typography.bodyLarge)
+                                    Text(
+                                        text = if (contextTokenLimit == 0) "不限制上下文大小"
+                                        else "每次请求最多携带约 $contextTokenLimit tokens（始终保留最新消息与压缩摘要）",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                presetTokens.forEach { (limit, label) ->
+                                    FilterChip(
+                                        selected = contextTokenLimit == limit,
+                                        onClick = {
+                                            haptics.tick()
+                                            onContextTokenLimitChange(limit)
+                                        },
+                                        label = { Text(label) }
+                                    )
+                                }
+                                FilterChip(
+                                    selected = isCustomToken,
+                                    onClick = {
+                                        haptics.tick()
+                                        showCustomTokenLimitDialog = true
+                                    },
+                                    label = { Text(if (isCustomToken) "$contextTokenLimit" else "自定义") }
+                                )
                             }
                         }
                     }
@@ -631,7 +749,7 @@ fun SettingsScreen(
                                 )
                             },
                             headlineContent = { Text("开源许可") },
-                            supportingContent = { Text("100% FOSS 依赖 · 纯粹 API 策略优先聊天客户端") },
+                            supportingContent = { Text("GNU AGPLv3 · 100% FOSS 依赖 · 纯粹 API 策略优先聊天客户端") },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent)
                         )
                     }
@@ -639,6 +757,41 @@ fun SettingsScreen(
                 Spacer(Modifier.height(24.dp))
             }
         }
+    }
+
+    if (showCustomTokenLimitDialog) {
+        var draft by remember(contextTokenLimit) {
+            mutableStateOf(if (contextTokenLimit > 0) contextTokenLimit.toString() else "32000")
+        }
+        AlertDialog(
+            onDismissRequest = { showCustomTokenLimitDialog = false },
+            title = { Text("自定义上下文 Token 上限") },
+            text = {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { raw -> draft = raw.filter { it.isDigit() } },
+                    label = { Text("估算 Token 上限（0 表示不限）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        haptics.confirm()
+                        onContextTokenLimitChange(draft.toIntOrNull()?.coerceAtLeast(0) ?: 0)
+                        showCustomTokenLimitDialog = false
+                    }
+                ) {
+                    Text("确定")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCustomTokenLimitDialog = false }) {
+                    Text("取消")
+                }
+            }
+        )
     }
 
     if (showCompactPromptDialog) {

@@ -15,6 +15,8 @@ import org.commonmark.node.Emphasis
 import org.commonmark.node.FencedCodeBlock
 import org.commonmark.node.HardLineBreak
 import org.commonmark.node.Heading
+import org.commonmark.node.HtmlInline
+import org.commonmark.node.Image
 import org.commonmark.node.IndentedCodeBlock
 import org.commonmark.node.Link
 import org.commonmark.node.ListItem
@@ -42,7 +44,8 @@ object MarkdownParser {
         if (markdown.isEmpty()) return emptyList()
 
         val hasUnclosedFence = isStreaming && hasUnclosedFencedCodeBlock(markdown)
-        val doc = parser.parse(markdown)
+        val normalized = normalizeCjkEmphasis(markdown)
+        val doc = parser.parse(normalized)
         val rawBlocks = convertContainer(doc)
 
         if (!hasUnclosedFence || rawBlocks.isEmpty()) return rawBlocks
@@ -56,6 +59,138 @@ object MarkdownParser {
         } else {
             rawBlocks
         }
+    }
+
+    /**
+     * CommonMark's strict left/right flanking delimiter rules fail when `**`, `*`, or `~~`
+     * touches CJK punctuation (e.g. `你好**“世界”**吗`, `**（重点）**说明`, `**标题：**正文`).
+     * This inserts zero-width spaces around delimiter boundaries outside code blocks/spans
+     * so CommonMark parses them reliably; any remaining ZWSPs are stripped from Text spans.
+     */
+    internal fun normalizeCjkEmphasis(markdown: String): String {
+        if (markdown.indexOf('*') < 0 && markdown.indexOf('~') < 0) return markdown
+        val lines = markdown.split('\n')
+        val out = StringBuilder(markdown.length + 16)
+        var inFence = false
+        var fenceChar = '`'
+        var fenceLen = 0
+
+        for (i in lines.indices) {
+            val line = lines[i]
+            if (i > 0) out.append('\n')
+            val trimmed = line.trimStart()
+            if (!inFence) {
+                val marker = when {
+                    trimmed.startsWith("```") -> '`'
+                    trimmed.startsWith("~~~") -> '~'
+                    else -> null
+                }
+                if (marker != null) {
+                    val count = trimmed.takeWhile { it == marker }.length
+                    if (count >= 3) {
+                        inFence = true
+                        fenceChar = marker
+                        fenceLen = count
+                        out.append(line)
+                        continue
+                    }
+                }
+            } else {
+                val count = trimmed.takeWhile { it == fenceChar }.length
+                if (count >= fenceLen && trimmed.drop(count).isBlank()) {
+                    inFence = false
+                }
+                out.append(line)
+                continue
+            }
+            out.append(normalizeInlineCjkEmphasis(line))
+        }
+        return out.toString()
+    }
+
+    private fun normalizeInlineCjkEmphasis(line: String): String {
+        if (line.indexOf('*') < 0 && line.indexOf('~') < 0) return line
+        val sb = StringBuilder(line.length + 8)
+        var i = 0
+        val n = line.length
+        while (i < n) {
+            val c = line[i]
+            // Skip inline code spans untouched
+            if (c == '`') {
+                var ticks = 0
+                while (i + ticks < n && line[i + ticks] == '`') ticks++
+                val closeIdx = findClosingBackticks(line, i + ticks, ticks)
+                if (closeIdx >= 0) {
+                    sb.append(line, i, closeIdx + ticks)
+                    i = closeIdx + ticks
+                    continue
+                } else {
+                    sb.append(line, i, i + ticks)
+                    i += ticks
+                    continue
+                }
+            }
+            if ((c == '*' || c == '~') && (i + 1 < n && line[i + 1] == c || c == '*')) {
+                var run = 0
+                while (i + run < n && line[i + run] == c) run++
+                val prev = if (i > 0) line[i - 1] else '\n'
+                val next = if (i + run < n) line[i + run] else '\n'
+                val prevIsCjkOrWord = !prev.isWhitespace() && prev != '\u200B'
+                val nextIsCjkOrWord = !next.isWhitespace() && next != '\u200B'
+                val prevIsPunct = isUnicodePunctuation(prev)
+                val nextIsPunct = isUnicodePunctuation(next)
+
+                val needBefore = prevIsPunct && nextIsCjkOrWord && nextIsPunct
+                val needAfter = prevIsPunct && prevIsCjkOrWord && nextIsCjkOrWord
+                val insertBeforeZwsp = needBefore || (isCjkPunctuation(prev) && nextIsCjkOrWord)
+                val insertAfterZwsp = (prevIsCjkOrWord && isCjkPunctuation(next)) || (needAfter && isCjkPunctuation(prev))
+
+                if (insertBeforeZwsp && sb.isNotEmpty() && sb[sb.length - 1] != '\u200B') {
+                    sb.append('\u200B')
+                }
+                sb.append(line, i, i + run)
+                if (insertAfterZwsp) {
+                    sb.append('\u200B')
+                }
+                i += run
+                continue
+            }
+            sb.append(c)
+            i++
+        }
+        return sb.toString()
+    }
+
+    private fun findClosingBackticks(line: String, start: Int, count: Int): Int {
+        var idx = start
+        val n = line.length
+        while (idx < n) {
+            if (line[idx] == '`') {
+                var run = 0
+                while (idx + run < n && line[idx + run] == '`') run++
+                if (run == count) return idx
+                idx += run
+            } else {
+                idx++
+            }
+        }
+        return -1
+    }
+
+    private fun isUnicodePunctuation(c: Char): Boolean {
+        val t = Character.getType(c)
+        return t == Character.CONNECTOR_PUNCTUATION.toInt() ||
+            t == Character.DASH_PUNCTUATION.toInt() ||
+            t == Character.START_PUNCTUATION.toInt() ||
+            t == Character.END_PUNCTUATION.toInt() ||
+            t == Character.INITIAL_QUOTE_PUNCTUATION.toInt() ||
+            t == Character.FINAL_QUOTE_PUNCTUATION.toInt() ||
+            t == Character.OTHER_PUNCTUATION.toInt()
+    }
+
+    private fun isCjkPunctuation(c: Char): Boolean {
+        if (c.code < 0x2000) return false
+        return isUnicodePunctuation(c)
     }
 
     internal fun hasUnclosedFencedCodeBlock(text: String): Boolean {
@@ -161,11 +296,24 @@ object MarkdownParser {
                     first = false
                     itemChild = itemChild.next
                 }
-                items += spans
+                items += normalizeTaskListMarker(spans)
             }
             child = child.next
         }
         return items
+    }
+
+    private fun normalizeTaskListMarker(spans: List<InlineSpan>): List<InlineSpan> {
+        val first = spans.firstOrNull() as? InlineSpan.Text ?: return spans
+        return when {
+            first.text.startsWith("[x] ") || first.text.startsWith("[X] ") -> {
+                listOf(InlineSpan.Text("☑ " + first.text.drop(4))) + spans.drop(1)
+            }
+            first.text.startsWith("[ ] ") -> {
+                listOf(InlineSpan.Text("☐ " + first.text.drop(4))) + spans.drop(1)
+            }
+            else -> spans
+        }
     }
 
     private fun convertTable(table: CmTableBlock): MarkdownBlock.TableBlock {
@@ -210,12 +358,34 @@ object MarkdownParser {
         var node = parent.firstChild
         while (node != null) {
             when (node) {
-                is Text -> out += InlineSpan.Text(node.literal)
+                is Text -> {
+                    val cleaned = node.literal.replace("\u200B", "")
+                    if (cleaned.isNotEmpty()) out += InlineSpan.Text(cleaned)
+                }
                 is Code -> out += InlineSpan.Code(node.literal)
                 is StrongEmphasis -> out += InlineSpan.Strong(collectInline(node))
                 is Emphasis -> out += InlineSpan.Emphasis(collectInline(node))
                 is Strikethrough -> out += InlineSpan.Strike(collectInline(node))
                 is Link -> out += InlineSpan.Link(node.destination, collectInline(node))
+                is Image -> {
+                    val alt = collectInline(node).joinToString("") { span ->
+                        when (span) {
+                            is InlineSpan.Text -> span.text
+                            else -> ""
+                        }
+                    }.ifBlank { "图片" }
+                    if (node.destination.isNotBlank()) {
+                        out += InlineSpan.Link(node.destination, listOf(InlineSpan.Text("[图片: $alt]")))
+                    } else {
+                        out += InlineSpan.Text("[图片: $alt]")
+                    }
+                }
+                is HtmlInline -> {
+                    val tag = node.literal.trim().lowercase()
+                    when {
+                        tag == "<br>" || tag == "<br/>" || tag == "<br />" -> out += InlineSpan.Text("\n")
+                    }
+                }
                 is SoftLineBreak -> out += InlineSpan.Text("\n")
                 is HardLineBreak -> out += InlineSpan.Text("\n")
                 else -> out += collectInline(node)

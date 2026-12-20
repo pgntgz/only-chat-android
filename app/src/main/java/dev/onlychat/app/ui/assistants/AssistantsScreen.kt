@@ -1,5 +1,9 @@
 package dev.onlychat.app.ui.assistants
 
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +35,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -46,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,11 +60,14 @@ import dev.onlychat.app.R
 import dev.onlychat.app.data.db.AssistantEntity
 import dev.onlychat.app.data.db.ConversationSummary
 import dev.onlychat.app.data.db.PromptModuleEntity
+import dev.onlychat.app.data.importer.TavernCardParser
 import dev.onlychat.app.ui.common.RoleAvatar
+import dev.onlychat.app.ui.common.RoleAvatarStorage
 import dev.onlychat.app.ui.common.SettingsGroup
 import dev.onlychat.app.ui.common.rememberHaptics
-import androidx.compose.foundation.BorderStroke
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.util.UUID
 
@@ -75,6 +85,7 @@ fun AssistantsScreen(
     summaries: List<ConversationSummary>,
     onOpenAssistant: (String) -> Unit,
     onAddAssistant: () -> Unit,
+    onSaveAssistant: (AssistantEntity) -> Unit,
     onMergeDuplicates: () -> Unit,
     onSaveModule: (PromptModuleEntity) -> Unit,
     onDeleteModule: (String) -> Unit,
@@ -84,6 +95,62 @@ fun AssistantsScreen(
     val pagerState = rememberPagerState(pageCount = { 2 })
     val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
+    val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val tavernCardLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val fileName = runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                }
+            }.getOrNull()
+            val bytes = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                }.getOrNull()
+            }
+            if (bytes == null) {
+                snackbarHostState.showSnackbar("无法读取所选角色卡文件")
+                return@launch
+            }
+            TavernCardParser.parseFromBytes(bytes, fileName)
+                .onSuccess { card ->
+                    val newId = "ast-${UUID.randomUUID()}"
+                    val savedAvatar = if (card.isPng) {
+                        RoleAvatarStorage.importAvatarFromBytes(context, bytes, newId).getOrNull()
+                    } else null
+                    val now = System.currentTimeMillis()
+                    val entity = AssistantEntity(
+                        id = newId,
+                        name = card.name,
+                        description = card.description,
+                        corePrompt = card.corePrompt,
+                        moduleIdsJson = "[]",
+                        avatarPath = savedAvatar,
+                        sourceApp = "tavern_card",
+                        sortOrder = assistants.size,
+                        createdAt = now,
+                        updatedAt = now
+                    )
+                    onSaveAssistant(entity)
+                    haptics.confirm()
+                    val msg = if (card.ignoredLorebookCount > 0) {
+                        "已导入「${card.name}」（已忽略世界书 ${card.ignoredLorebookCount} 条）"
+                    } else {
+                        "已导入角色卡「${card.name}」"
+                    }
+                    snackbarHostState.showSnackbar(msg)
+                    onOpenAssistant(newId)
+                }
+                .onFailure { err ->
+                    snackbarHostState.showSnackbar("导入角色卡失败：${err.message ?: "格式不支持"}")
+                }
+        }
+    }
 
     var editingModule by remember { mutableStateOf<PromptModuleEntity?>(null) }
     var creatingModule by remember { mutableStateOf(false) }
@@ -109,6 +176,7 @@ fun AssistantsScreen(
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             LargeTopAppBar(
                 navigationIcon = {
@@ -121,6 +189,22 @@ fun AssistantsScreen(
                     }
                 },
                 title = { Text("角色与提示词") },
+                actions = {
+                    TextButton(
+                        onClick = {
+                            haptics.tick()
+                            tavernCardLauncher.launch(arrayOf("image/png", "application/json", "*/*"))
+                        }
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_upload_file),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.size(4.dp))
+                        Text("导入角色卡")
+                    }
+                },
                 scrollBehavior = scrollBehavior
             )
         },

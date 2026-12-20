@@ -11,6 +11,13 @@ enum class ThemeMode(val label: String) {
     DARK("深色")
 }
 
+enum class AuxThinkingMode(val label: String) {
+    AUTO_MIN("自动最低"),
+    OFF("关闭思考"),
+    LOW("低思考"),
+    OMIT("默认不传")
+}
+
 enum class AppColorPreset(
     val label: String,
     val description: String,
@@ -123,6 +130,10 @@ class UiPrefs(context: Context) {
     private val _contextTurnLimit = MutableStateFlow(prefs.getInt(KEY_CONTEXT_TURN_LIMIT, 0).coerceAtLeast(0))
     val contextTurnLimit: StateFlow<Int> = _contextTurnLimit.asStateFlow()
 
+    /** Max estimated context tokens sent per request; 0 = unlimited. */
+    private val _contextTokenLimit = MutableStateFlow(prefs.getInt(KEY_CONTEXT_TOKEN_LIMIT, 0).coerceAtLeast(0))
+    val contextTokenLimit: StateFlow<Int> = _contextTokenLimit.asStateFlow()
+
     private val _compactPrompt = MutableStateFlow(
         prefs.getString(KEY_COMPACT_PROMPT, null)?.takeIf { it.isNotBlank() }
             ?: CompactPromptPresets.STANDARD.prompt
@@ -132,6 +143,13 @@ class UiPrefs(context: Context) {
     /** Optional dedicated cheap/fast model preset ID for auto-title generation and lightweight tasks. Empty = use active model. */
     private val _auxModelId = MutableStateFlow(prefs.getString(KEY_AUX_MODEL_ID, "").orEmpty())
     val auxModelId: StateFlow<String> = _auxModelId.asStateFlow()
+
+    private val _auxThinkingMode = MutableStateFlow(
+        runCatching {
+            AuxThinkingMode.valueOf(prefs.getString(KEY_AUX_THINKING_MODE, AuxThinkingMode.AUTO_MIN.name) ?: AuxThinkingMode.AUTO_MIN.name)
+        }.getOrDefault(AuxThinkingMode.AUTO_MIN)
+    )
+    val auxThinkingMode: StateFlow<AuxThinkingMode> = _auxThinkingMode.asStateFlow()
 
     private val _autoTitleEnabled = MutableStateFlow(prefs.getBoolean(KEY_AUTO_TITLE_ENABLED, true))
     val autoTitleEnabled: StateFlow<Boolean> = _autoTitleEnabled.asStateFlow()
@@ -223,6 +241,12 @@ class UiPrefs(context: Context) {
         prefs.edit().putInt(KEY_CONTEXT_TURN_LIMIT, v).apply()
     }
 
+    fun setContextTokenLimit(limit: Int) {
+        val v = limit.coerceAtLeast(0)
+        _contextTokenLimit.value = v
+        prefs.edit().putInt(KEY_CONTEXT_TOKEN_LIMIT, v).apply()
+    }
+
     fun setCompactPrompt(prompt: String) {
         val value = prompt.ifBlank { CompactPromptPresets.STANDARD.prompt }
         _compactPrompt.value = value
@@ -232,6 +256,11 @@ class UiPrefs(context: Context) {
     fun setAuxModelId(modelPresetId: String) {
         _auxModelId.value = modelPresetId
         prefs.edit().putString(KEY_AUX_MODEL_ID, modelPresetId).apply()
+    }
+
+    fun setAuxThinkingMode(mode: AuxThinkingMode) {
+        _auxThinkingMode.value = mode
+        prefs.edit().putString(KEY_AUX_THINKING_MODE, mode.name).apply()
     }
 
     fun setAutoTitleEnabled(enabled: Boolean) {
@@ -253,8 +282,10 @@ class UiPrefs(context: Context) {
         const val KEY_SHOW_USAGE_BAR = "show_usage_bar"
         const val KEY_SHOW_DETAILED_METRICS = "show_detailed_metrics"
         const val KEY_CONTEXT_TURN_LIMIT = "context_turn_limit"
+        const val KEY_CONTEXT_TOKEN_LIMIT = "context_token_limit"
         const val KEY_COMPACT_PROMPT = "compact_prompt"
         const val KEY_AUX_MODEL_ID = "aux_model_id"
+        const val KEY_AUX_THINKING_MODE = "aux_thinking_mode"
         const val KEY_AUTO_TITLE_ENABLED = "auto_title_enabled"
     }
 }

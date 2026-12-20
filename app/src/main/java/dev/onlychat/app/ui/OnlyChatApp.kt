@@ -46,8 +46,10 @@ fun OnlyChatApp(
     val showUsageBar by uiPrefs.showUsageBar.collectAsStateWithLifecycle()
     val showDetailedMetrics by uiPrefs.showDetailedMetrics.collectAsStateWithLifecycle()
     val contextTurnLimit by uiPrefs.contextTurnLimit.collectAsStateWithLifecycle()
+    val contextTokenLimit by uiPrefs.contextTokenLimit.collectAsStateWithLifecycle()
     val compactPrompt by uiPrefs.compactPrompt.collectAsStateWithLifecycle()
     val auxModelId by uiPrefs.auxModelId.collectAsStateWithLifecycle()
+    val auxThinkingMode by uiPrefs.auxThinkingMode.collectAsStateWithLifecycle()
     val autoTitleEnabled by uiPrefs.autoTitleEnabled.collectAsStateWithLifecycle()
     val auxModelName = uiState.models.firstOrNull { it.id == auxModelId }?.displayName
 
@@ -175,6 +177,7 @@ fun OnlyChatApp(
                 summaries = uiState.summaries,
                 onOpenAssistant = { id -> navController.navigate("assistant/$id") },
                 onAddAssistant = { navController.navigate("assistant/new") },
+                onSaveAssistant = viewModel::saveAssistant,
                 onMergeDuplicates = viewModel::mergeDuplicateAssistantsByName,
                 onSaveModule = viewModel::savePromptModule,
                 onDeleteModule = viewModel::deletePromptModule,
@@ -185,7 +188,14 @@ fun OnlyChatApp(
             AssistantDetailScreen(
                 assistant = null,
                 allModules = uiState.promptModules,
+                providers = uiState.providers,
+                models = uiState.models,
+                currentProvider = uiState.activeProvider,
+                currentModel = uiState.activeModel,
+                currentSessionPolicy = uiState.sessionPolicyOverride,
                 sortOrderForNew = uiState.assistants.size,
+                onToggleModelFavorite = viewModel::toggleModelFavorite,
+                onGenerateDescription = viewModel::generateAssistantDescription,
                 onSaveAssistant = viewModel::saveAssistant,
                 onDeleteAssistant = viewModel::deleteAssistant,
                 onSaveNewModule = viewModel::savePromptModule,
@@ -201,7 +211,14 @@ fun OnlyChatApp(
             AssistantDetailScreen(
                 assistant = assistant,
                 allModules = uiState.promptModules,
+                providers = uiState.providers,
+                models = uiState.models,
+                currentProvider = uiState.activeProvider,
+                currentModel = uiState.activeModel,
+                currentSessionPolicy = uiState.sessionPolicyOverride,
                 sortOrderForNew = uiState.assistants.size,
+                onToggleModelFavorite = viewModel::toggleModelFavorite,
+                onGenerateDescription = viewModel::generateAssistantDescription,
                 onSaveAssistant = viewModel::saveAssistant,
                 onDeleteAssistant = viewModel::deleteAssistant,
                 onSaveNewModule = viewModel::savePromptModule,
@@ -226,8 +243,10 @@ fun OnlyChatApp(
                 showUsageBar = showUsageBar,
                 showDetailedMetrics = showDetailedMetrics,
                 contextTurnLimit = contextTurnLimit,
+                contextTokenLimit = contextTokenLimit,
                 compactPrompt = compactPrompt,
                 auxModelId = auxModelId,
+                auxThinkingMode = auxThinkingMode,
                 autoTitleEnabled = autoTitleEnabled,
                 onThemeModeChange = uiPrefs::setThemeMode,
                 onDynamicColorChange = uiPrefs::setDynamicColor,
@@ -242,8 +261,11 @@ fun OnlyChatApp(
                 onShowUsageBarChange = uiPrefs::setShowUsageBar,
                 onShowDetailedMetricsChange = uiPrefs::setShowDetailedMetrics,
                 onContextTurnLimitChange = uiPrefs::setContextTurnLimit,
+                onContextTokenLimitChange = uiPrefs::setContextTokenLimit,
                 onCompactPromptChange = uiPrefs::setCompactPrompt,
                 onAuxModelIdChange = uiPrefs::setAuxModelId,
+                onAuxThinkingModeChange = uiPrefs::setAuxThinkingMode,
+                onTestAuxModel = viewModel::testAuxModel,
                 onAutoTitleEnabledChange = uiPrefs::setAutoTitleEnabled,
                 onOpenProviders = { navController.navigate("providers") },
                 onOpenAssistants = { navController.navigate("assistants") },

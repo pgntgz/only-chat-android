@@ -1,5 +1,6 @@
 package dev.onlychat.app
 
+import dev.onlychat.app.ui.markdown.InlineSpan
 import dev.onlychat.app.ui.markdown.MarkdownBlock
 import dev.onlychat.app.ui.markdown.MarkdownParser
 import org.junit.Assert.assertEquals
@@ -65,5 +66,51 @@ class MarkdownParserTest {
         val table = blocks[0] as MarkdownBlock.TableBlock
         assertEquals(2, table.headers.size)
         assertEquals(2, table.rows.size)
+    }
+
+    @Test
+    fun parsesCjkBoldWithPunctuation() {
+        val cases = listOf(
+            "你好**“世界”**吗",
+            "**（重点）**说明",
+            "**标题：**正文",
+            "这是**加粗**文本"
+        )
+        for (c in cases) {
+            val blocks = MarkdownParser.parse(c)
+            val para = blocks.single() as MarkdownBlock.Paragraph
+            assertTrue("Expected Strong span in: $c -> ${para.spans}", para.spans.any { it is InlineSpan.Strong })
+            val allText = para.spans.joinToString("") { span ->
+                when (span) {
+                    is InlineSpan.Text -> span.text
+                    is InlineSpan.Strong -> span.children.filterIsInstance<InlineSpan.Text>().joinToString("") { it.text }
+                    else -> ""
+                }
+            }
+            assertFalse("No ZWSP should leak in: $c", allText.contains('\u200B'))
+        }
+    }
+
+    @Test
+    fun parsesBrAndTaskListAndKeepsCodeUntouched() {
+        val md = """
+            第一行<br/>第二行
+
+            - [x] 已完成
+            - [ ] 待办
+
+            ```kotlin
+            val s = "**（不要改）**"
+            ```
+        """.trimIndent()
+        val blocks = MarkdownParser.parse(md)
+        assertEquals(3, blocks.size)
+        val para = blocks[0] as MarkdownBlock.Paragraph
+        assertTrue(para.spans.any { it is InlineSpan.Text && it.text == "\n" })
+        val list = blocks[1] as MarkdownBlock.ListBlock
+        assertTrue((list.items[0].first() as InlineSpan.Text).text.startsWith("☑ "))
+        assertTrue((list.items[1].first() as InlineSpan.Text).text.startsWith("☐ "))
+        val code = blocks[2] as MarkdownBlock.CodeBlock
+        assertEquals("val s = \"**（不要改）**\"", code.code)
     }
 }

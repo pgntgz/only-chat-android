@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Typeface
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -86,8 +88,9 @@ object FontManager {
     fun loadFontFamily(context: Context, fileName: String): FontFamily {
         val file = resolveFontFile(context, fileName) ?: return FontFamily.Default
         return runCatching {
-            val typeface = Typeface.createFromFile(file)
-            FontFamily(typeface)
+            // Use Font(file) instead of FontFamily(Typeface) so Compose properly synthesizes
+            // faux-bold / italic when FontWeight.Bold or FontStyle.Italic is requested.
+            FontFamily(Font(file = file, weight = FontWeight.Normal))
         }.getOrDefault(FontFamily.Default)
     }
 
