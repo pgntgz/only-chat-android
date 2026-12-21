@@ -35,7 +35,9 @@ val hasReleaseSigning = releaseStoreFile != null &&
     !releaseKeyAlias.isNullOrBlank() &&
     !releaseKeyPassword.isNullOrBlank()
 
-if (System.getenv("ONLYCHAT_REQUIRE_RELEASE_SIGNING") == "true" && !hasReleaseSigning) {
+val migrationDebugSign = (project.findProperty("onlychatMigrationDebugSign") as? String)?.toBoolean() == true
+
+if (System.getenv("ONLYCHAT_REQUIRE_RELEASE_SIGNING") == "true" && !hasReleaseSigning && !migrationDebugSign) {
     throw GradleException(
         "Release signing is required (ONLYCHAT_REQUIRE_RELEASE_SIGNING=true) but keystore configuration is missing or invalid."
     )
@@ -70,7 +72,11 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release") else null
+            signingConfig = when {
+                migrationDebugSign -> signingConfigs.getByName("debug")
+                hasReleaseSigning -> signingConfigs.getByName("release")
+                else -> null
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -150,6 +156,7 @@ dependencies {
     implementation(libs.commons.compress)
     implementation(libs.tukaani.xz)
     implementation(libs.bcprov)
+    implementation(libs.androidx.work.runtime.ktx)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
@@ -167,13 +174,16 @@ tasks.register<Copy>("exportReleaseApk") {
     dependsOn("assembleRelease")
     from(
         layout.buildDirectory.file(
-            if (hasReleaseSigning) "outputs/apk/release/app-release.apk"
+            if (hasReleaseSigning || migrationDebugSign) "outputs/apk/release/app-release.apk"
             else "outputs/apk/release/app-release-unsigned.apk"
         )
     )
     into(rootProject.layout.projectDirectory.dir("releases"))
     rename {
-        if (hasReleaseSigning) "OnlyChat-v${android.defaultConfig.versionName}-release.apk"
-        else "OnlyChat-v${android.defaultConfig.versionName}-release-unsigned.apk"
+        when {
+            migrationDebugSign -> "OnlyChat-v${android.defaultConfig.versionName}-migration-debugsigned.apk"
+            hasReleaseSigning -> "OnlyChat-v${android.defaultConfig.versionName}-release.apk"
+            else -> "OnlyChat-v${android.defaultConfig.versionName}-release-unsigned.apk"
+        }
     }
 }

@@ -29,6 +29,7 @@ class SettingsRegistryTest {
             SettingsRoutes.CHAT_CONTEXT,
             SettingsRoutes.DISPLAY_DEBUG,
             SettingsRoutes.DATA_INDEX,
+            SettingsRoutes.REMOTE_SYNC,
             SettingsRoutes.ABOUT,
             SettingsRoutes.ASSISTANTS
         )
