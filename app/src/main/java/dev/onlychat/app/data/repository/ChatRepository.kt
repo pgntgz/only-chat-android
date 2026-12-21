@@ -581,6 +581,85 @@ class ChatRepository(
         return newConv
     }
 
+    /**
+     * Forks the conversation up to [targetNodeId] (inclusive), replaces that user node's
+     * text with [newText] (preserving attachments), and leaves the original conversation intact.
+     */
+    suspend fun branchConversationAndEditUser(
+        sourceConversationId: String,
+        targetNodeId: String,
+        newText: String
+    ): ConversationEntity? {
+        val source = db.conversationDao().getById(sourceConversationId) ?: return null
+        val allNodes = db.messageDao().getNodesWithVariants(sourceConversationId)
+            .sortedBy { it.node.nodeIndex }
+        val cutoffPos = allNodes.indexOfFirst { it.node.id == targetNodeId }
+        if (cutoffPos < 0) return null
+        val slice = allNodes.subList(0, cutoffPos + 1)
+
+        val now = System.currentTimeMillis()
+        val newConvId = UUID.randomUUID().toString()
+        val branchTitle = "${source.title.removeSuffix(" (分支)").take(20)} (分支)"
+        val newConv = source.copy(
+            id = newConvId,
+            title = branchTitle,
+            isPinned = false,
+            preview = newText.replace('\n', ' ').take(100),
+            sourceApp = null,
+            externalId = null,
+            contentHash = null,
+            createdAt = now,
+            updatedAt = now
+        )
+        db.conversationDao().upsert(newConv)
+
+        val newNodes = mutableListOf<MessageNodeEntity>()
+        val newVariants = mutableListOf<MessageVariantEntity>()
+        slice.forEachIndexed { idx, nw ->
+            val newNodeId = UUID.randomUUID().toString()
+            val isTarget = nw.node.id == targetNodeId
+            newNodes += nw.node.copy(
+                id = newNodeId,
+                conversationId = newConvId,
+                nodeIndex = idx,
+                selectedVariantIndex = if (isTarget) 0 else nw.node.selectedVariantIndex
+            )
+            nw.variants.sortedBy { it.variantIndex }.forEach { v ->
+                if (isTarget && v.variantIndex == nw.node.selectedVariantIndex) {
+                    val preserved = decodeParts(v.partsJson).filterNot { it is MessagePart.Text }
+                    val updatedParts = if (newText.isNotEmpty()) preserved + MessagePart.Text(newText) else preserved
+                    newVariants += v.copy(
+                        id = UUID.randomUUID().toString(),
+                        nodeId = newNodeId,
+                        conversationId = newConvId,
+                        variantIndex = 0,
+                        partsJson = encodeParts(updatedParts),
+                        plainText = newText.ifBlank {
+                            preserved.filterIsInstance<MessagePart.Attachment>().joinToString(" ") {
+                                if (it.isImage) "[图片: ${it.displayName}]" else "[文件: ${it.displayName}]"
+                            }
+                        },
+                        finishedAt = now
+                    )
+                } else if (!isTarget) {
+                    newVariants += v.copy(
+                        id = UUID.randomUUID().toString(),
+                        nodeId = newNodeId,
+                        conversationId = newConvId
+                    )
+                }
+            }
+        }
+        db.messageDao().insertNodes(newNodes)
+        db.messageDao().insertVariants(newVariants)
+        searchIndexManager?.indexImportBatch(
+            conversations = listOf(newConv),
+            variants = newVariants,
+            assistantIdByConv = mapOf(newConv.id to newConv.assistantId)
+        )
+        return newConv
+    }
+
     suspend fun updateVariant(variant: MessageVariantEntity, updatePreview: Boolean = false) {
         db.messageDao().updateVariant(variant)
         if (updatePreview && variant.plainText.isNotBlank()) {

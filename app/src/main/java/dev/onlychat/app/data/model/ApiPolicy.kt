@@ -309,7 +309,12 @@ object PolicyMerger {
     fun redactHeaders(headers: Map<String, String>): Map<String, String> =
         headers.mapValues { (k, v) ->
             val lower = k.lowercase()
-            if (lower == "authorization" || lower == "x-goog-api-key" || lower == "api-key") {
+            if (lower == "authorization" ||
+                lower == "proxy-authorization" ||
+                lower == "x-goog-api-key" ||
+                lower == "api-key" ||
+                lower == "cookie"
+            ) {
                 if (v.startsWith("Bearer ", ignoreCase = true)) {
                     "Bearer ${maskSecret(v.removePrefix("Bearer ").removePrefix("bearer "))}"
                 } else {

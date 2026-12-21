@@ -6,13 +6,13 @@
 
 ## 0. 上下文压缩快速交接卡片 (Handoff Checkpoint)
 
-* **当前版本**：`v1.0.0` (`versionCode = 100`)，Git Tag `v1.0.0`
+* **当前版本**：`v1.0.1` (`versionCode = 101`)，Git Tag `v1.0.1`
 * **远端仓库**：`https://github.com/pgntgz/only-chat-android`（`origin/master`）
-* **关键架构文档**：[`docs/V1_0_0_PLAN.md`](docs/V1_0_0_PLAN.md)、[`docs/TYPOGRAPHY_SPEC.md`](docs/TYPOGRAPHY_SPEC.md)
+* **关键架构文档**：[`docs/V1_0_0_PLAN.md`](docs/V1_0_0_PLAN.md)、[`docs/TYPOGRAPHY_SPEC.md`](docs/TYPOGRAPHY_SPEC.md)、[`docs/BACKUP_FORMAT.md`](docs/BACKUP_FORMAT.md)（OCB v2 规范）
 * **许可证**：`GNU AGPL-3.0-or-later`（根目录 [`LICENSE`](LICENSE)）
 * **稳定 APK 输出目录**：`releases/`（已列入 `.gitignore`）
-  * **Release（推荐日常使用）**：`releases/OnlyChat-v1.0.0-release.apk`（R8 混淆压缩 + Baseline Profile，包名 `dev.onlychat.app`）
-  * **Debug**：`releases/OnlyChat-v1.0.0-debug.apk`（包名 `dev.onlychat.app.debug`，可与 Release 并存、数据独立）
+  * **Release（推荐日常使用）**：`releases/OnlyChat-v1.0.1-release.apk`（R8 混淆压缩 + Baseline Profile，包名 `dev.onlychat.app`）
+  * **Debug**：`releases/OnlyChat-v1.0.1-debug.apk`（包名 `dev.onlychat.app.debug`，可与 Release 并存、数据独立）
 * **工具链**：AGP `8.10.1`、`compileSdk = 36`、`minSdk = 29`、`targetSdk = 35`、Compose BOM `2025.10.00`、`material3 = 1.4.0`、`Room = 2.7.2` + `androidx.sqlite:sqlite-bundled:2.5.2`、`commonmark = 0.24.0`（含 `tables` / `strikethrough` / `autolink`）、`commons-compress = 1.27.1` + `xz = 1.10`、`profileinstaller = 1.4.1`。
 * **本机已验证构建命令**（需 `BypassSandbox: true`）：
   ```bash
@@ -132,3 +132,22 @@
   * `versionCode = 100` / `versionName = "1.0.0"`；完整 Gradle 构建、R8 Release 压缩与全量单元测试（含新增 4 套测试）一次通过，导出 `releases/OnlyChat-v1.0.0-debug.apk`（45 MB）与 `releases/OnlyChat-v1.0.0-release.apk`（12 MB）。
   * 安装至 `00152151L001330` 的 `dev.onlychat.app.debug`（未动正式包），`MIGRATION_5_6` 无损升级并在数秒内完成 **30,314 条**历史记录 FTS5 索引构建；实测 `openrouter` 秒搜、`pgzb` 拼音首字母直达高亮与键盘收起、字体引导与外观设置截图复核零崩溃零截断。
 * **下一步**：请用户体验 `v1.0.0`；如需将稳定版 Release APK 同步覆盖安装至正式包 `dev.onlychat.app`，请明确告知后执行。
+
+### 2026-12-21 — Session #21 (`v1.0.1`：OCB v2 备份规范、视觉锚点/流式丝滑度、编辑重发与技术债清理)
+* **完成内容**：
+  1. **OCB v2 自有数据转移格式规范** (`docs/BACKUP_FORMAT.md`)：从 `v0.6.0` 草案升级至完整 OCB v2（`dbSchemaVersion = 6`），补齐 `attachments/` 与 `avatars/` 内容寻址（SHA-256 去重）、`prefs.json` 排版配置、禁止导出 FTS5 派生表、强制 `wireTrace` 请求头脱敏、`Stage → Verify SHA-256 → Atomic commit` 零损坏恢复流程及可选加密方案。
+  2. **流式丝滑度与视觉锚点稳定性** (`ChatViewModel.kt`, `ChatScreen.kt`)：
+     * 新增增量流式 Markdown 前缀冻结解析（仅重解析末尾活跃块，冻结已闭合块引用避免 Compose 无谓重组），发射间隔优化至 `32ms`。
+     * `stickToBottom` 改为即时响应任意用户上滑拖动/滚动离开底部（彻底消除强行拉回底部的反扯感），改用单次精确底部偏移计算替代双次 `Int.MAX_VALUE / 4` 钳制抖动；移除历史消息上的 `animateItem` 位移动画消除翻阅时的视觉锚点漂移。
+  3. **编辑与重发交互重构** (`MessageActionsSheet.kt`, `ChatComponents.kt`, `ChatRepository.kt`, `ChatViewModel.kt`, `ChatScreen.kt`, `OnlyChatApp.kt`)：
+     * 用宽敞的 IME 自适应 `ModalBottomSheet` 替代拥挤的 `AlertDialog`，支持显示并保留附件（允许纯附件保存）。
+     * 为用户消息提供清晰三选一：**分支并重发（保留原对话，推荐）**、**仅保存**、**覆盖并重发**（醒目警示删除后续楼层）；最新用户消息气泡旁增加一键快捷编辑按钮。
+  4. **高优先级技术债与安全漏洞修复** (`Daos.kt`, `LlmStreamingClient.kt`, `ApiPolicy.kt`, `AndroidManifest.xml`, `MarkdownBlockViews.kt`, `ChatViewModel.kt`)：
+     * 修复 `recoverStaleStreamingVariants()` 大小写不匹配 Bug（`'STREAMING'` → `LOWER(status) = 'streaming'`，`'STOPPED'` → `'stopped'`）。
+     * 在 `LlmStreamingClient` 创建 `WireTrace` 时即执行 `PolicyMerger.redactHeaders`（并补齐 `cookie` / `proxy-authorization`），杜绝明文 API Key 落盘 SQLite。
+     * 将 `markdownCache` 从无界 `HashMap` 替换为 `LruCache(256)`；移除 `ChatViewModel.init` 中与 `OnlyChatApplication` 重复的启动任务。
+     * 修复 `CodeBlockView` 误用 `isSystemInDarkTheme()` 导致浅色阅读背景（如纸墨高对比）代码高亮发灰看不清的 Bug。
+     * `AndroidManifest.xml` 设置 `android:allowBackup="false"` 防止明文 Key 被系统自动云备份。
+* **验证结果**：
+  * `versionCode = 101` / `versionName = "1.0.1"`；全量单元测试、R8 Release 压缩与 Lint Vital 均一次通过，已导出 `releases/OnlyChat-v1.0.1-{debug,release}.apk`。
+* **下一步**：待用户确认后进入 `v1.1.0` 实现 OCB v2 导出/恢复功能（及视需要清理审计出的中低优先级债务）。

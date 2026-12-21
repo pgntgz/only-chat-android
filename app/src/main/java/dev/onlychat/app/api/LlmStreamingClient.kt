@@ -61,10 +61,11 @@ class LlmStreamingClient {
         providerType: ProviderType,
         built: BuiltRequest
     ): Flow<StreamEvent> = flow {
+        // Always redact API keys and sensitive headers before exposing WireTrace for persistence
         val wireTrace = WireTrace(
             url = built.url,
             method = built.method,
-            requestHeaders = built.headers,
+            requestHeaders = PolicyMerger.redactHeaders(built.headers),
             requestBody = built.bodyJson
         )
         emit(StreamEvent.WirePrepared(wireTrace))

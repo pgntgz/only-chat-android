@@ -269,8 +269,8 @@ interface MessageDao {
     @Query("DELETE FROM message_nodes WHERE conversationId = :conversationId AND nodeIndex > :afterIndex")
     suspend fun deleteNodesAfter(conversationId: String, afterIndex: Int)
 
-    @Query("UPDATE message_variants SET status = :newStatus WHERE status = 'STREAMING'")
-    suspend fun recoverStaleStreamingVariants(newStatus: String = "STOPPED"): Int
+    @Query("UPDATE message_variants SET status = :newStatus WHERE LOWER(status) = 'streaming'")
+    suspend fun recoverStaleStreamingVariants(newStatus: String = "stopped"): Int
 
     @Query("SELECT COUNT(*) FROM message_variants WHERE plainText != ''")
     suspend fun countIndexableVariants(): Int

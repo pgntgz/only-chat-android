@@ -273,6 +273,8 @@ fun UserBubbleView(
     attachments: List<MessagePart.Attachment> = emptyList(),
     isBookmarked: Boolean = false,
     highlighted: Boolean = false,
+    showQuickEdit: Boolean = false,
+    onQuickEdit: () -> Unit = {},
     onLongClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -301,6 +303,24 @@ fun UserBubbleView(
         horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.Bottom
     ) {
+        if (showQuickEdit) {
+            IconButton(
+                onClick = {
+                    haptics.tick()
+                    onQuickEdit()
+                },
+                modifier = Modifier
+                    .padding(end = 2.dp, bottom = 2.dp)
+                    .size(30.dp)
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_edit),
+                    contentDescription = "编辑 / 重发",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
         if (isBookmarked) {
             Icon(
                 painter = painterResource(R.drawable.ic_bookmark_filled),

@@ -195,6 +195,7 @@ fun OnlyChatApp(
                 onSwitchVariant = viewModel::switchVariant,
                 onEditMessage = viewModel::editMessageText,
                 onEditUserAndResend = viewModel::editUserMessageAndResend,
+                onBranchAndEditUser = viewModel::branchAndEditUserMessageAndResend,
                 onToggleBookmark = viewModel::toggleBookmark,
                 onBranchFromNode = viewModel::branchFromNode,
                 onDeleteNode = viewModel::deleteNode,

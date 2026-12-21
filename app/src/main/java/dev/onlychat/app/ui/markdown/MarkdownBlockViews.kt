@@ -14,7 +14,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -659,7 +658,7 @@ private fun TableBlockView(block: MarkdownBlock.TableBlock, modifier: Modifier) 
 private fun CodeBlockView(block: MarkdownBlock.CodeBlock, modifier: Modifier) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
-    val isDark = isSystemInDarkTheme()
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val codeStyle = rememberCodeTextStyle()
     val lineCount = remember(block.code) { block.code.count { it == '\n' } + 1 }
     val isCollapsible = block.isClosed && lineCount > 30
