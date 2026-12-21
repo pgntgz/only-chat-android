@@ -335,6 +335,18 @@ fun SettingsScreen(
                     SettingsGroup(title = "数据与关于") {
                         item {
                             SettingsNavRow(
+                                iconRes = R.drawable.ic_data_usage,
+                                iconTint = MaterialTheme.colorScheme.primary,
+                                title = "使用统计",
+                                subtitle = "对话量 · Token 消耗 · 近 7 日趋势与模型排行",
+                                onClick = {
+                                    haptics.tick()
+                                    onNavigateRoute(SettingsRoutes.USAGE_STATS, null)
+                                }
+                            )
+                        }
+                        item {
+                            SettingsNavRow(
                                 iconRes = R.drawable.ic_swap_horiz,
                                 iconTint = MaterialTheme.colorScheme.primary,
                                 title = "远端同步",

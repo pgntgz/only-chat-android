@@ -79,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import dev.onlychat.app.R
 import dev.onlychat.app.data.model.ProviderType
 import dev.onlychat.app.ui.common.BrandBadge
+import dev.onlychat.app.ui.common.RoleAvatar
 import dev.onlychat.app.ui.common.rememberHaptics
 import dev.onlychat.app.ui.theme.Motion
 import dev.onlychat.app.ui.theme.pressScale
@@ -116,6 +117,9 @@ fun TypingDots(modifier: Modifier = Modifier) {
 @Composable
 fun EmptyChatState(
     modifier: Modifier,
+    assistantName: String = "默认助手",
+    assistantDescription: String = "",
+    assistantAvatarPath: String? = null,
     modelName: String,
     modelId: String?,
     providerType: ProviderType?,
@@ -127,65 +131,61 @@ fun EmptyChatState(
     onOpenPolicy: () -> Unit
 ) {
     val haptics = rememberHaptics()
-    val anims = remember { List(4) { Animatable(0f) } }
+    val fade = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        anims.forEachIndexed { idx, anim ->
-            launch {
-                delay(idx * 60L)
-                anim.animateTo(1f, animationSpec = Motion.expressiveDefault())
-            }
-        }
-    }
-
-    fun Modifier.stagger(index: Int): Modifier = graphicsLayer {
-        val p = anims[index].value
-        alpha = p
-        translationY = (1f - p) * 28f
+        fade.animateTo(1f, animationSpec = Motion.effectsDefault())
     }
 
     Column(
         modifier = modifier
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 28.dp, vertical = 20.dp),
+            .padding(horizontal = 32.dp, vertical = 24.dp)
+            .graphicsLayer {
+                alpha = fade.value
+                translationY = (1f - fade.value) * 14f
+            },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Box(
-            modifier = Modifier
-                .stagger(0)
-                .size(96.dp)
-                .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_app_glyph),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(48.dp)
+        RoleAvatar(
+            name = assistantName,
+            avatarPath = assistantAvatarPath,
+            size = 52.dp
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        Text(
+            text = assistantName,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        if (assistantDescription.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = assistantDescription,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
             )
         }
 
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(16.dp))
 
-        Text(
-            text = "开始新对话",
-            style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.stagger(1)
-        )
-
-        Spacer(Modifier.height(20.dp))
-
-        val cardInteraction = remember { MutableInteractionSource() }
+        val pillInteraction = remember { MutableInteractionSource() }
         Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
+            shape = RoundedCornerShape(999.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
             modifier = Modifier
-                .stagger(2)
-                .fillMaxWidth()
-                .pressScale(cardInteraction)
+                .pressScale(pillInteraction)
                 .clickable(
-                    interactionSource = cardInteraction,
+                    interactionSource = pillInteraction,
                     indication = null,
                     onClick = {
                         haptics.tick()
@@ -194,73 +194,45 @@ fun EmptyChatState(
                 )
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 BrandBadge(
                     modelId = modelId,
                     providerType = providerType,
                     providerName = providerName,
-                    size = 28.dp
+                    size = 18.dp
                 )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = modelName,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (policyChips.isNotEmpty()) {
                     Text(
-                        text = modelName,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = providerName + if (policyChips.isNotEmpty()) {
-                            " · " + policyChips.take(2).joinToString(" · ")
-                        } else "",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "· ${policyChips.first()}",
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Icon(
-                    painter = painterResource(R.drawable.ic_expand_more),
-                    contentDescription = "切换模型",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(24.dp)
-                )
             }
         }
 
-        Spacer(Modifier.height(20.dp))
-
-        Column(
-            modifier = Modifier.stagger(3),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            if (!hasApiKey) {
-                FilledTonalButton(onClick = onOpenSettings) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_key),
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("配置 API Key")
-                }
-            }
-            OutlinedButton(
-                onClick = {
-                    haptics.tick()
-                    onOpenPolicy()
-                }
-            ) {
+        if (!hasApiKey) {
+            Spacer(Modifier.height(12.dp))
+            FilledTonalButton(onClick = onOpenSettings) {
                 Icon(
-                    painter = painterResource(R.drawable.ic_tune),
+                    painter = painterResource(R.drawable.ic_key),
                     contentDescription = null,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(16.dp)
                 )
-                Spacer(Modifier.width(8.dp))
-                Text("调整路由策略")
+                Spacer(Modifier.width(6.dp))
+                Text("配置 API Key")
             }
         }
     }

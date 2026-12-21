@@ -22,6 +22,7 @@ object SettingsRoutes {
     const val DISPLAY_DEBUG = "settings/display_debug"
     const val DATA_INDEX = "settings/data_index"
     const val REMOTE_SYNC = "settings/remote_sync"
+    const val USAGE_STATS = "settings/usage_stats"
     const val ABOUT = "settings/about"
     const val ASSISTANTS = "assistants"
     const val PROVIDERS = "providers"
@@ -289,6 +290,15 @@ object SettingsRegistry {
             route = SettingsRoutes.REMOTE_SYNC,
             focusKey = "sync_auto",
             keywords = listOf("auto", "sync", "workmanager", "wifi", "zdtb", "自动同步")
+        ),
+        SettingsSearchEntry(
+            id = "usage_stats",
+            title = "使用统计",
+            subtitle = "查看对话数、Token 消耗、近 7 日活跃与常用模型排行",
+            categoryTitle = "数据与搜索索引",
+            route = SettingsRoutes.USAGE_STATS,
+            focusKey = "",
+            keywords = listOf("stats", "usage", "token", "analytics", "chart", "tj", "sy", "统计", "用量", "排行")
         ),
         SettingsSearchEntry(
             id = "ocb_export",

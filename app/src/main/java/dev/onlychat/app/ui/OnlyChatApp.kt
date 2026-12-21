@@ -38,6 +38,7 @@ import dev.onlychat.app.ui.settings.ProvidersScreen
 import dev.onlychat.app.ui.settings.RemoteSyncScreen
 import dev.onlychat.app.ui.settings.SettingsRoutes
 import dev.onlychat.app.ui.settings.SettingsScreen
+import dev.onlychat.app.ui.settings.UsageStatsScreen
 import dev.onlychat.app.ui.theme.Motion
 
 @Composable
@@ -118,7 +119,10 @@ fun OnlyChatApp(
                 recentSummaries = uiState.summaries,
                 colorPreset = colorPreset,
                 auxModelName = auxModelName,
-                onStartNewChat = {
+                onStartNewChatWithAssistant = { roleId ->
+                    if (!roleId.isNullOrBlank()) {
+                        viewModel.selectAssistantFilter(roleId)
+                    }
                     viewModel.newConversation()
                     navController.navigate("chat") {
                         launchSingleTop = true
@@ -133,6 +137,7 @@ fun OnlyChatApp(
                 onOpenSearch = { navController.navigate("search") },
                 onOpenProviders = { navController.navigate(SettingsRoutes.PROVIDERS) },
                 onOpenAssistants = { navController.navigate(SettingsRoutes.ASSISTANTS) },
+                onOpenUsageStats = { navController.navigate(SettingsRoutes.USAGE_STATS) },
                 onOpenSettings = { navController.navigate(SettingsRoutes.HUB) }
             )
         }
@@ -490,6 +495,14 @@ fun OnlyChatApp(
                 focusKey = entry.arguments?.getString("focus"),
                 onBack = { navController.popBackStack() }
             )
+        }
+
+        // ---- 6c. 使用统计 ----
+        composable(
+            route = "${SettingsRoutes.USAGE_STATS}?focus={focus}",
+            arguments = listOf(navArgument("focus") { type = NavType.StringType; nullable = true; defaultValue = null })
+        ) {
+            UsageStatsScreen(onBack = { navController.popBackStack() })
         }
 
         // ---- 7. 关于与许可 ----
