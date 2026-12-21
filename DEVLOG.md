@@ -151,3 +151,32 @@
 * **验证结果**：
   * `versionCode = 101` / `versionName = "1.0.1"`；全量单元测试、R8 Release 压缩与 Lint Vital 均一次通过，已导出 `releases/OnlyChat-v1.0.1-{debug,release}.apk`。
 * **下一步**：待用户确认后进入 `v1.1.0` 实现 OCB v2 导出/恢复功能（及视需要清理审计出的中低优先级债务）。
+
+### 2026-12-21 — Session #22 (`v1.1.0`：正式发布版 — 安全加固、OCB v2 流式加密备份、统一远端同步与首页/统计收尾)
+* **完成内容**（严格按 [docs/V1_1_0_PLAN.md](docs/V1_1_0_PLAN.md) 执行完毕）：
+  1. **Phase 1 — 安全止血、技术债清零与正式 Release 签名**（`9bf2f34`）：
+     * **DB `v6 → v7` 迁移**（`OnlyChatDatabase.MIGRATION_6_7`，导出 `schemas/.../7.json`）：原地脱敏存量 `wireTraceJson` 请求头与 URL 密钥；按 `(providerId, baseModelId)` 合并重复模型并重定向 `conversations.activeModelId` / `assistants.defaultModelId` 后建 `UNIQUE` 索引；新增 `ModelIdGenerator`（`mdl-` + SHA-256）与自然键 Upsert；新增 `providers.updatedAt`、`model_presets.updatedAt` 与 `sync_tombstones` 墓碑表。
+     * **非阻塞安全 `VACUUM` 维护管线**（`DatabaseMaintenanceCoordinator.kt`）：严禁在 `Application.onCreate()` 阻塞，改为首屏后在 `DatabaseMaintenanceMutex` 保护与磁盘余量检查（`>= 2.5 × dbSize + 32 MB`）下于 `Dispatchers.IO` 执行 `PRAGMA wal_checkpoint(TRUNCATE); VACUUM;`，附轻量进度遮罩与设置页手动入口；单测以原始 `.db` 字节扫描验证零密钥残留。
+     * **技术债清零**：统一全部 25 处硬编码 `CodeTextStyle` → `rememberCodeTextStyle()`；`LlmStreamingClient` 实现 WHATWG 多行 SSE `SseEventAccumulator`；`ThinkingCapabilityRegistry` 升级 `(providerId, baseModelId)` 键 + `UiPrefs` 持久化 + 14 天 TTL + 改配置定向失效；`AttachmentStorage` 升级为内容寻址 `<sha256>.<ext>`。
+     * **正式签名与 CI**：本机生成 `app/keystore/onlychat-release.jks`（`CN=pgntgz.org, OU=pgntgz.org, O=pgntgz.org`，RSA 4096，50 年，alias `onlychat`）与 `keystore.properties`（严格 `.gitignore`，绝不入库）；`app/build.gradle.kts` 支持环境变量 + `keystore.properties` 双路签名与 `ONLYCHAT_REQUIRE_RELEASE_SIGNING` 强校验；新增 `.github/workflows/build-and-release.yml`（含 SLSA Attestation）。
+  2. **Phase 2 — OCB v2 流式加密备份与前台保活服务**（`617115f`）：
+     * 引入 MIT 协议 `org.bouncycastle:bcprov-jdk18on:1.80` 并排除 `/org/bouncycastle/**` 无关资源（Release APK 总增量仅 `+161.3 KiB`）；实现 `OcbCrypto.kt`（44B `OCBE` 头、64 KiB 分块 `AES-256-GCM-STREAM`、`Argon2id 32 MiB/t=3/p=1` + DoS 参数上限 + `isFinal` 截断检测）。
+     * 实现 `OcbBackupExporter` / `OcbBackupImporter`：全链路管道直连零明文 `.zip` 落盘、`manifest.json` 末尾写入、Zip Slip 规范路径校验、2 GiB 熔断、全量 SHA-256 校验、强制二次脱敏 `wireTrace`，以及 `DatabaseMaintenanceMutex` 下唯一 SQLite WAL `immediateTransaction` 真 ACID 恢复（4 种冲突策略）。
+     * 实现 `DataTransferService`（`FOREGROUND_SERVICE_DATA_SYNC`、30 分钟 `PARTIAL_WAKE_LOCK`、Android 15 `onTimeout` 优雅退出、`ForegroundServiceStartNotAllowedException` 防御）与启动孤儿 Staging 清理；接入「设置 → 数据与搜索索引」UI。
+  3. **Phase 3 — 统一远端同步（WebDAV + S3/R2 + Syncthing）与 WorkManager 自动同步**（`608483f`）：
+     * 实现 `SyncKeyManager`（DEK + Argon2id `vault.json` + `HKDF-SHA256` 对象级子密钥 + Android Keystore 无生物识别绑定缓存与 ROM 刷机失效无损降级至 `LOCKED_NEEDS_PASSPHRASE`）与 `SyncEngine`（每设备独占 `heads/dev_<id>.json`、双端并发冲突保留 `（同步冲突 · <设备名>）` 副本、墓碑防复活、分层压实与 7 天 Safe GC）。
+     * 实现三大纯 FOSS 适配器：`WebDavStorageAdapter`（OkHttp + 429/503 退避）、`S3StorageAdapter`（纯 Kotlin AWS SigV4 + Cloudflare R2 `region=auto` + `ListObjectsV2` `IsTruncated` 循环翻页）、`SyncthingSafAdapter`（`DocumentsContract.queryChildDocuments()` 批量查表）。
+     * 新增 `RemoteSyncScreen` 与 `SyncAutoWorker`（`androidx.work:work-runtime-ktx:2.10.0`，纯 `CoroutineWorker` 严禁后台拉起 FGS，2 分钟防抖 + 冷却期 + Wi-Fi/电量约束）。
+  4. **发版前 UI 收尾**（`cffc8c2`, `f9758a2`）：
+     * 首页顶部改为等高 `2 + 1 + 1` 角色快捷行（上次角色 2 格宽 + 2 个次近角色 1×1 方块），下方保持全宽「继续上次」对话列表与底部 2×2 快捷入口。
+     * 新增 RikkaHub 风格「使用统计」（`UsageStatsLoader.kt`, `UsageStatsScreen.kt`：KPI、近 7 日活跃柱状图、常用模型 Top 6、常聊角色 Top 6）。
+     * 精简角色空对话页（`EmptyChatState`）避免与首页抢重心；左侧边栏顶部角色编辑铅笔图标改为齿轮（`ic_settings`）防误触。
+* **真机迁移与发版验证**：
+  * `versionCode = 110` / `versionName = "1.1.0"`；**67/67 单元测试全部通过**（含 `DatabaseMigrationV6ToV7Test`、`SseParserTest`、`ThinkingCapabilityRegistryTest`、`OcbCryptoTest`、`OcbBackupRoundTripTest`、`S3SigV4Test`、`SyncEngineTest`）。
+  * 通过 KSU root 无损备份手机旧 debug 签名 `v1.0.0` 正式包数据（`/data/local/tmp/onlychat_pre_v110_backup.tar`，369M，`0600`），替换为 `pgntgz.org` 正式签名 `v1.1.0` 并修复新 UID 与 SELinux MCS 标签，零报错启动运行。
+  * 已打标签 `v1.1.0` 推送至 `origin/master` 并发布 GitHub Release（附 `OnlyChat-v1.1.0-release.apk` 与 `.sha256`）。
+* **交接备忘（供 `/compact` 后继续）**：
+  * 本机正式签名密钥：`app/keystore/onlychat-release.jks` + 根目录 `keystore.properties`（均在 `.gitignore`，绝不提交；若需启用 GitHub Actions 自动发版，后续需在仓库 Secrets 配置 `ONLYCHAT_KEYSTORE_BASE64` 等 4 项）。
+  * 手机上临时兜底备份 `/data/local/tmp/onlychat_pre_v110_backup.tar` 确认稳定后可由用户随时删除。
+  * Gradle 构建在当前网络环境下建议在 `org.gradle.jvmargs` 附带 `-Djdk.tls.client.protocols=TLSv1.2 -Dhttps.protocols=TLSv1.2`。
+  * `docs/V1_1_0_PLAN.md` 全部里程碑已交付完毕，后续按用户实际使用反馈进入 `v1.1.x` / `v1.2.0` 迭代。
