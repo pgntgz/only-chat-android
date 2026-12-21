@@ -67,7 +67,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalClipboardManager
+import android.content.ClipData
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
@@ -743,7 +746,8 @@ fun AssistantFooterView(
     onInspectWire: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
     var copied by remember { mutableStateOf(false) }
     var lastVariantIdx by remember(item.nodeId) { mutableIntStateOf(item.variantIndex) }
@@ -826,7 +830,9 @@ fun AssistantFooterView(
             IconButton(
                 onClick = {
                     haptics.confirm()
-                    clipboard.setText(AnnotatedString(item.plainText))
+                    scope.launch {
+                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("OnlyChat", item.plainText)))
+                    }
                     copied = true
                 },
                 modifier = Modifier.size(34.dp)

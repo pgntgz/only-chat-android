@@ -17,12 +17,23 @@ import dev.onlychat.app.data.model.MessageRole
 import dev.onlychat.app.data.model.ModelSnapshot
 import dev.onlychat.app.data.model.ProviderType
 import dev.onlychat.app.data.model.VariantStatus
+import dev.onlychat.app.data.search.FtsSearchHit
+import dev.onlychat.app.data.search.SearchIndexManager
+import dev.onlychat.app.data.search.SearchIndexState
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.util.UUID
 
-class ChatRepository(private val db: OnlyChatDatabase) {
+class ChatRepository(
+    private val db: OnlyChatDatabase,
+    val searchIndexManager: SearchIndexManager? = null
+) {
+
+    val searchIndexState: StateFlow<SearchIndexState>
+        get() = searchIndexManager?.indexState ?: MutableStateFlow(SearchIndexState(isReady = true))
 
     val json = Json {
         ignoreUnknownKeys = true
@@ -96,6 +107,27 @@ class ChatRepository(private val db: OnlyChatDatabase) {
                         createdAt = now,
                         updatedAt = now
                     )
+                )
+            )
+        }
+        // Non-intrusively seed the OnlyChat GFM + Callout formatting module for both new and upgrading users
+        if (db.promptModuleDao().getById(MARKDOWN_PROTOCOL_MODULE_ID) == null) {
+            db.promptModuleDao().upsert(
+                PromptModuleEntity(
+                    id = MARKDOWN_PROTOCOL_MODULE_ID,
+                    name = "OnlyChat 排版协议（GFM + Callout）",
+                    description = "告知模型客户端支持的 Markdown 与 Obsidian Callout 语法",
+                    content = """本客户端完整支持 GFM（GitHub Flavored Markdown）与 Obsidian Callout 扩展语法，请在需要结构化展示时善用以下格式，让回复更清晰易读：
+- 标题（`#` / `##` / `###`）：保持层级清晰，避免滥用加粗代替标题。
+- 表格对齐：使用 `:---`（左对齐）、`:---:`（居中）、`---:`（右对齐）。
+- 任务清单：`- [ ] 未完成` 与 `- [x] 已完成`；支持多级嵌套列表。
+- 代码块：务必在围栏开头标注语言名（如 `kotlin`、`python`、`json`）。
+- 折叠块：超长补充说明可使用 `<details><summary>展开详情</summary>…</details>`。
+- Obsidian Callout：支持 `> [!note]`、`[!abstract]`、`[!info]`、`[!todo]`、`[!tip]`、`[!success]`、`[!question]`、`[!warning]`、`[!failure]`、`[!danger]`、`[!bug]`、`[!example]`、`[!quote]`；支持自定义标题，加 `+` 默认展开，加 `-` 默认折叠（例如 `> [!tip]- 进阶说明`）。
+- 不要为了美观添加多余 Emoji，保持文字克制清晰。""",
+                    sortOrder = 3,
+                    createdAt = now,
+                    updatedAt = now
                 )
             )
         }
@@ -213,24 +245,41 @@ class ChatRepository(private val db: OnlyChatDatabase) {
         db.modelPresetDao().upsertAll(starterModels)
     }
 
+    suspend fun searchConversationsFts(
+        rawQuery: String,
+        assistantId: String? = null
+    ): Result<List<FtsSearchHit>> {
+        val indexer = searchIndexManager
+        if (indexer != null) {
+            return indexer.search(rawQuery, assistantId)
+        }
+        return runCatching { emptyList() }
+    }
+
     suspend fun searchConversationsV2(
         rawQuery: String,
         assistantId: String? = null
-    ): Result<List<dev.onlychat.app.data.db.SearchMatchRow>> = runCatching {
-        val terms = SearchQueryParser.tokenize(rawQuery)
-        if (terms.isEmpty()) return@runCatching emptyList()
-        if (terms.size == 1) {
-            val escaped = SearchQueryParser.escapeLike(terms[0])
-            db.conversationDao().searchConversationsV2(
-                pattern = "%$escaped%",
-                assistantId = assistantId
-            )
-        } else {
-            val (sql, args) = SearchQueryParser.buildRawSearchSql(terms, assistantId)
-            db.conversationDao().searchConversationsRaw(
-                androidx.sqlite.db.SimpleSQLiteQuery(sql, args)
-            )
+    ): Result<List<dev.onlychat.app.data.db.SearchMatchRow>> {
+        val indexer = searchIndexManager ?: return runCatching { emptyList() }
+        return indexer.search(rawQuery, assistantId).map { hits ->
+            hits.map { h ->
+                dev.onlychat.app.data.db.SearchMatchRow(
+                    id = h.summary.id,
+                    title = h.summary.title,
+                    preview = h.summary.preview,
+                    isPinned = h.summary.isPinned,
+                    updatedAt = h.summary.updatedAt,
+                    assistantId = h.summary.assistantId,
+                    activeProviderId = h.summary.activeProviderId,
+                    activeModelId = h.summary.activeModelId,
+                    matchedText = h.snippet
+                )
+            }
         }
+    }
+
+    suspend fun rebuildSearchIndex(): Result<Int> {
+        return searchIndexManager?.rebuildIndex() ?: Result.success(0)
     }
 
     suspend fun upsertProvider(provider: ProviderEntity) = db.providerDao().upsert(provider)
@@ -247,12 +296,14 @@ class ChatRepository(private val db: OnlyChatDatabase) {
         if (assistantId == DEFAULT_ASSISTANT_ID) return
         db.conversationDao().reassignAssistant(assistantId, DEFAULT_ASSISTANT_ID)
         db.assistantDao().deleteById(assistantId)
+        searchIndexManager?.reassignAssistant(assistantId, DEFAULT_ASSISTANT_ID)
     }
 
     suspend fun mergeAssistantInto(sourceAssistantId: String, targetAssistantId: String) {
         if (sourceAssistantId == targetAssistantId || sourceAssistantId == DEFAULT_ASSISTANT_ID) return
         db.conversationDao().reassignAssistant(sourceAssistantId, targetAssistantId)
         db.assistantDao().deleteById(sourceAssistantId)
+        searchIndexManager?.reassignAssistant(sourceAssistantId, targetAssistantId)
     }
 
     suspend fun upsertPromptModule(module: PromptModuleEntity) = db.promptModuleDao().upsert(module)
@@ -260,6 +311,7 @@ class ChatRepository(private val db: OnlyChatDatabase) {
 
     suspend fun moveConversationToAssistant(conversationId: String, assistantId: String) {
         db.conversationDao().updateAssistant(conversationId, assistantId, System.currentTimeMillis())
+        searchIndexManager?.updateConversationAssistant(conversationId, assistantId)
     }
 
     suspend fun createConversation(
@@ -281,11 +333,14 @@ class ChatRepository(private val db: OnlyChatDatabase) {
             updatedAt = now
         )
         db.conversationDao().upsert(conv)
+        searchIndexManager?.upsertConversationTitle(conv.id, conv.assistantId, conv.title)
         return conv
     }
 
     suspend fun updateConversationTitle(id: String, title: String) {
         db.conversationDao().updateTitle(id, title, System.currentTimeMillis())
+        val conv = db.conversationDao().getById(id) ?: return
+        searchIndexManager?.upsertConversationTitle(conv.id, conv.assistantId, title)
     }
 
     suspend fun updateConversationSystemPrompt(id: String, systemPrompt: String) {
@@ -305,7 +360,10 @@ class ChatRepository(private val db: OnlyChatDatabase) {
         db.conversationDao().setPinned(id, pinned)
     }
 
-    suspend fun deleteConversation(id: String) = db.conversationDao().deleteById(id)
+    suspend fun deleteConversation(id: String) {
+        db.conversationDao().deleteById(id)
+        searchIndexManager?.deleteConversation(id)
+    }
 
     suspend fun appendUserMessage(
         conversationId: String,
@@ -345,6 +403,10 @@ class ChatRepository(private val db: OnlyChatDatabase) {
         db.messageDao().insertVariant(variant)
         val preview = plain.replace('\n', ' ').take(100)
         db.conversationDao().updatePreview(conversationId, preview, now)
+        searchIndexManager?.let { indexer ->
+            val assistantId = db.conversationDao().getById(conversationId)?.assistantId.orEmpty()
+            indexer.upsertVariant(variant, assistantId)
+        }
         return node to variant
     }
 
@@ -430,13 +492,16 @@ class ChatRepository(private val db: OnlyChatDatabase) {
     suspend fun updateCompactionText(variantId: String, newText: String) {
         val existing = db.messageDao().getVariantById(variantId) ?: return
         val parts = listOf(MessagePart.Text(newText))
-        db.messageDao().updateVariant(
-            existing.copy(
-                partsJson = encodeParts(parts),
-                plainText = newText,
-                finishedAt = System.currentTimeMillis()
-            )
+        val updated = existing.copy(
+            partsJson = encodeParts(parts),
+            plainText = newText,
+            finishedAt = System.currentTimeMillis()
         )
+        db.messageDao().updateVariant(updated)
+        searchIndexManager?.let { indexer ->
+            val assistantId = db.conversationDao().getById(updated.conversationId)?.assistantId.orEmpty()
+            indexer.upsertVariant(updated, assistantId)
+        }
     }
 
     suspend fun updateVariantText(variantId: String, newText: String): MessageVariantEntity? {
@@ -450,6 +515,10 @@ class ChatRepository(private val db: OnlyChatDatabase) {
             finishedAt = System.currentTimeMillis()
         )
         db.messageDao().updateVariant(updated)
+        searchIndexManager?.let { indexer ->
+            val assistantId = db.conversationDao().getById(updated.conversationId)?.assistantId.orEmpty()
+            indexer.upsertVariant(updated, assistantId)
+        }
         return updated
     }
 
@@ -504,6 +573,11 @@ class ChatRepository(private val db: OnlyChatDatabase) {
         }
         db.messageDao().insertNodes(newNodes)
         db.messageDao().insertVariants(newVariants)
+        searchIndexManager?.indexImportBatch(
+            conversations = listOf(newConv),
+            variants = newVariants,
+            assistantIdByConv = mapOf(newConv.id to newConv.assistantId)
+        )
         return newConv
     }
 
@@ -516,16 +590,34 @@ class ChatRepository(private val db: OnlyChatDatabase) {
                 System.currentTimeMillis()
             )
         }
+        // Index finalized (non-streaming) variants so streaming chunks never hammer FTS5
+        if (variant.status != VariantStatus.STREAMING) {
+            searchIndexManager?.let { indexer ->
+                val assistantId = db.conversationDao().getById(variant.conversationId)?.assistantId.orEmpty()
+                indexer.upsertVariant(variant, assistantId)
+            }
+        }
     }
 
     suspend fun selectVariant(nodeId: String, variantIndex: Int) {
         db.messageDao().selectVariant(nodeId, variantIndex)
     }
 
-    suspend fun deleteNode(nodeId: String) = db.messageDao().deleteNode(nodeId)
+    suspend fun deleteNode(nodeId: String) {
+        db.messageDao().deleteNode(nodeId)
+        searchIndexManager?.deleteNode(nodeId)
+    }
 
     suspend fun deleteNodesAfter(conversationId: String, afterIndex: Int) {
+        val nodeIds = db.messageDao().getNodeIdsAfter(conversationId, afterIndex)
         db.messageDao().deleteNodesAfter(conversationId, afterIndex)
+        if (nodeIds.isNotEmpty()) {
+            searchIndexManager?.deleteNodes(nodeIds)
+        }
+    }
+
+    companion object {
+        const val MARKDOWN_PROTOCOL_MODULE_ID = "module-onlychat-markdown"
     }
 
     suspend fun recoverStaleStreamingVariants(): Int {

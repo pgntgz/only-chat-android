@@ -7,10 +7,10 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.RawQuery
 import androidx.room.Relation
+import androidx.room.RoomRawQuery
 import androidx.room.Transaction
 import androidx.room.Update
 import androidx.room.Upsert
-import androidx.sqlite.db.SupportSQLiteQuery
 import kotlinx.coroutines.flow.Flow
 
 data class MessageNodeWithVariants(
@@ -160,7 +160,16 @@ interface ConversationDao {
     suspend fun searchConversationsV2(pattern: String, assistantId: String?): List<SearchMatchRow>
 
     @RawQuery
-    suspend fun searchConversationsRaw(query: SupportSQLiteQuery): List<SearchMatchRow>
+    suspend fun searchConversationsRaw(query: RoomRawQuery): List<SearchMatchRow>
+
+    @Query("SELECT * FROM conversations WHERE id IN (:ids)")
+    suspend fun getByIds(ids: List<String>): List<ConversationEntity>
+
+    @Query("SELECT id, assistantId, title FROM conversations")
+    suspend fun getAllForIndex(): List<ConversationIndexRow>
+
+    @Query("SELECT COUNT(*) FROM conversations")
+    suspend fun count(): Int
 
     @Query("SELECT * FROM conversations WHERE id = :id LIMIT 1")
     fun observeById(id: String): Flow<ConversationEntity?>
@@ -262,4 +271,54 @@ interface MessageDao {
 
     @Query("UPDATE message_variants SET status = :newStatus WHERE status = 'STREAMING'")
     suspend fun recoverStaleStreamingVariants(newStatus: String = "STOPPED"): Int
+
+    @Query("SELECT COUNT(*) FROM message_variants WHERE plainText != ''")
+    suspend fun countIndexableVariants(): Int
+
+    @Query(
+        """
+        SELECT v.id AS variantId, v.nodeId AS nodeId, v.conversationId AS conversationId,
+               c.assistantId AS assistantId, v.plainText AS plainText
+        FROM message_variants v
+        INNER JOIN conversations c ON c.id = v.conversationId
+        WHERE v.plainText != ''
+          AND v.id > :afterVariantId
+        ORDER BY v.id ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getVariantsForIndexAfter(afterVariantId: String, limit: Int): List<VariantIndexRow>
+
+    @Query("SELECT id, nodeId, conversationId, plainText FROM message_variants WHERE id IN (:ids)")
+    suspend fun getVariantsByIds(ids: List<String>): List<VariantSnippetRow>
+
+    @Query("SELECT id FROM message_nodes WHERE conversationId = :conversationId AND nodeIndex > :afterIndex")
+    suspend fun getNodeIdsAfter(conversationId: String, afterIndex: Int): List<String>
+
+    @Query("SELECT id FROM message_variants WHERE nodeId = :nodeId")
+    suspend fun getVariantIdsByNode(nodeId: String): List<String>
+
+    @Query("SELECT id FROM message_variants WHERE nodeId IN (:nodeIds)")
+    suspend fun getVariantIdsByNodes(nodeIds: List<String>): List<String>
 }
+
+data class ConversationIndexRow(
+    val id: String,
+    val assistantId: String,
+    val title: String
+)
+
+data class VariantIndexRow(
+    val variantId: String,
+    val nodeId: String,
+    val conversationId: String,
+    val assistantId: String,
+    val plainText: String
+)
+
+data class VariantSnippetRow(
+    val id: String,
+    val nodeId: String,
+    val conversationId: String,
+    val plainText: String
+)

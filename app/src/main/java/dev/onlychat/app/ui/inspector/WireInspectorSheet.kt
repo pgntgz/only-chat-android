@@ -40,17 +40,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import android.content.ClipData
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import dev.onlychat.app.R
 import dev.onlychat.app.data.model.PolicyMerger
 import dev.onlychat.app.data.model.WireTrace
 import dev.onlychat.app.ui.common.rememberHaptics
-import dev.onlychat.app.ui.theme.CodeTextStyle
 import dev.onlychat.app.ui.theme.Motion
+import dev.onlychat.app.ui.theme.rememberCodeTextStyle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 
@@ -63,7 +66,9 @@ fun WireInspectorSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    val codeStyle = rememberCodeTextStyle()
     val haptics = rememberHaptics()
     var showSecrets by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -166,7 +171,7 @@ fun WireInspectorSheet(
                     SelectionContainer {
                         Text(
                             text = trace.url,
-                            style = CodeTextStyle,
+                            style = codeStyle,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
@@ -215,7 +220,9 @@ fun WireInspectorSheet(
                 TextButton(
                     onClick = {
                         haptics.confirm()
-                        clipboard.setText(AnnotatedString(currentText))
+                        scope.launch {
+                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("OnlyChat Wire", currentText)))
+                        }
                         copiedTab = selectedTab
                     }
                 ) {
@@ -247,7 +254,7 @@ fun WireInspectorSheet(
                 SelectionContainer {
                     Text(
                         text = currentText.ifEmpty { "（空）" },
-                        style = CodeTextStyle,
+                        style = codeStyle,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }

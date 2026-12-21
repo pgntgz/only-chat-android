@@ -1,8 +1,10 @@
 package dev.onlychat.app.data.repository
 
+import dev.onlychat.app.data.search.CjkSearchNormalizer
+
 /**
  * Pure Kotlin helper for multi-keyword search query tokenization,
- * SQLite LIKE escaping, snippet windowing, and highlight interval merging.
+ * snippet windowing, and Trad/Simp-aware highlight interval merging.
  */
 object SearchQueryParser {
     private const val MAX_TERMS = 6
@@ -105,15 +107,15 @@ object SearchQueryParser {
      */
     fun findHighlightRanges(text: String, terms: List<String>): List<IntRange> {
         if (text.isEmpty() || terms.isEmpty()) return emptyList()
-        val lowerText = text.lowercase()
+        val foldedText = CjkSearchNormalizer.foldForMatching(text)
         val raw = ArrayList<IntRange>()
         for (term in terms) {
             if (term.isEmpty()) continue
-            val lowerTerm = term.lowercase()
-            var idx = lowerText.indexOf(lowerTerm)
+            val foldedTerm = CjkSearchNormalizer.foldForMatching(term)
+            var idx = foldedText.indexOf(foldedTerm)
             while (idx >= 0) {
-                raw.add(idx until (idx + lowerTerm.length).coerceAtMost(text.length))
-                idx = lowerText.indexOf(lowerTerm, idx + lowerTerm.length)
+                raw.add(idx until (idx + foldedTerm.length).coerceAtMost(text.length))
+                idx = foldedText.indexOf(foldedTerm, idx + foldedTerm.length)
             }
         }
         if (raw.isEmpty()) return emptyList()
@@ -141,14 +143,15 @@ object SearchQueryParser {
     fun buildCenteredSnippet(text: String, terms: List<String>): String {
         val flat = text.replace('\n', ' ').replace(WHITESPACE, " ").trim()
         if (flat.isEmpty()) return ""
-        val lower = flat.lowercase()
+        val folded = CjkSearchNormalizer.foldForMatching(flat)
         var bestIdx = -1
         var bestLen = 0
         for (term in terms) {
-            val i = lower.indexOf(term.lowercase())
+            val foldedTerm = CjkSearchNormalizer.foldForMatching(term)
+            val i = folded.indexOf(foldedTerm)
             if (i >= 0 && (bestIdx < 0 || i < bestIdx)) {
                 bestIdx = i
-                bestLen = term.length
+                bestLen = foldedTerm.length
             }
         }
         if (bestIdx < 0) return flat.take(100)

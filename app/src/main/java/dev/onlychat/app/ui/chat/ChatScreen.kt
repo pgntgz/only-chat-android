@@ -1,5 +1,6 @@
 package dev.onlychat.app.ui.chat
 
+import android.content.ClipData
 import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -79,7 +81,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -125,6 +128,7 @@ fun ChatScreen(
     chatBackgroundDim: Float = 0.58f,
     chatBackgroundBlur: Float = 0f,
     onSelectConversation: (String) -> Unit,
+    onConsumePendingJumpNode: () -> Unit = {},
     onNewConversation: () -> Unit,
     onDeleteConversation: (String) -> Unit,
     onTogglePin: (String, Boolean) -> Unit,
@@ -170,7 +174,7 @@ fun ChatScreen(
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val haptics = rememberHaptics()
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -304,11 +308,28 @@ fun ChatScreen(
         }
     }
 
-    // When switching conversations, jump cleanly to the bottom of that conversation
+    // When switching conversations, jump cleanly to the bottom unless a search target node jump is pending
     LaunchedEffect(state.activeConversation?.id) {
-        stickToBottom = true
-        withFrameNanos {}
-        scrollToBottomExact()
+        if (state.pendingJumpNodeId == null) {
+            stickToBottom = true
+            withFrameNanos {}
+            scrollToBottomExact()
+        }
+    }
+
+    // Jump straight to a specific message node when opened from FTS5 search results
+    LaunchedEffect(state.pendingJumpNodeId, state.activeConversation?.id, state.items.size) {
+        val targetNodeId = state.pendingJumpNodeId ?: return@LaunchedEffect
+        val idxInItems = state.items.indexOfFirst { it.ownerNodeId == targetNodeId }
+        if (idxInItems >= 0) {
+            val hasHeader = state.activeConversation?.systemPrompt.orEmpty().isNotBlank()
+            val listIndex = idxInItems + if (hasHeader) 1 else 0
+            stickToBottom = false
+            highlightedNodeId = targetNodeId
+            withFrameNanos {}
+            listState.scrollToItem(listIndex)
+            onConsumePendingJumpNode()
+        }
     }
 
     val providerType = remember(state.activeProvider?.type) {
@@ -721,7 +742,9 @@ fun ChatScreen(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
+                            .widthIn(max = 680.dp)
                             .fillMaxSize()
+                            .align(Alignment.TopCenter)
                             .nestedScroll(userScrollMonitor),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -952,7 +975,11 @@ fun ChatScreen(
             onRegenerate = if (!target.isUser) ({ onRegenerateNode(target.nodeId) }) else null,
             onBranch = { onBranchFromNode(target.nodeId) },
             onToggleBookmark = { onToggleBookmark(target.nodeId, target.isBookmarked) },
-            onCopy = { clipboard.setText(AnnotatedString(target.text)) },
+            onCopy = {
+                scope.launch {
+                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("OnlyChat", target.text)))
+                }
+            },
             onShare = { shareText(target.text) },
             onInspectWire = if (!target.wireTraceJson.isNullOrBlank()) {
                 { onInspectWire(target.wireTraceJson) }

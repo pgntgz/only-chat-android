@@ -5,7 +5,8 @@ ksp = "2.1.0-1.0.29"
 composeBom = "2025.10.00"
 material3 = "1.4.0"
 profileinstaller = "1.4.1"
-room = "2.6.1"
+room = "2.7.2"
+sqlite = "2.5.2"
 navigationCompose = "2.8.3"
 lifecycle = "2.8.7"
 activityCompose = "1.10.1"
@@ -14,6 +15,8 @@ coroutines = "1.10.1"
 serializationJson = "1.7.3"
 okhttp = "4.12.0"
 commonmark = "0.24.0"
+commonsCompress = "1.27.1"
+tukaaniXz = "1.10"
 junit = "4.13.2"
 
 [libraries]
@@ -36,6 +39,8 @@ androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profi
 androidx-room-runtime = { group = "androidx.room", name = "room-runtime", version.ref = "room" }
 androidx-room-ktx = { group = "androidx.room", name = "room-ktx", version.ref = "room" }
 androidx-room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
+androidx-sqlite-bundled = { group = "androidx.sqlite", name = "sqlite-bundled", version.ref = "sqlite" }
+androidx-sqlite-bundled-jvm = { group = "androidx.sqlite", name = "sqlite-bundled-jvm", version.ref = "sqlite" }
 
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }
@@ -47,6 +52,10 @@ okhttp-sse = { group = "com.squareup.okhttp3", name = "okhttp-sse", version.ref 
 commonmark = { group = "org.commonmark", name = "commonmark", version.ref = "commonmark" }
 commonmark-ext-gfm-tables = { group = "org.commonmark", name = "commonmark-ext-gfm-tables", version.ref = "commonmark" }
 commonmark-ext-gfm-strikethrough = { group = "org.commonmark", name = "commonmark-ext-gfm-strikethrough", version.ref = "commonmark" }
+commonmark-ext-autolink = { group = "org.commonmark", name = "commonmark-ext-autolink", version.ref = "commonmark" }
+
+commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
+tukaani-xz = { group = "org.tukaani", name = "xz", version.ref = "tukaaniXz" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 

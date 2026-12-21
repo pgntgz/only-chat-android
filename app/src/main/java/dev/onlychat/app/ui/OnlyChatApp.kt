@@ -8,6 +8,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -21,9 +22,17 @@ import dev.onlychat.app.ui.chat.ChatScreen
 import dev.onlychat.app.ui.chat.ChatViewModel
 import dev.onlychat.app.ui.home.HomeScreen
 import dev.onlychat.app.ui.importer.ImportScreen
+import dev.onlychat.app.ui.onboarding.FontOnboardingScreen
 import dev.onlychat.app.ui.search.SearchScreen
+import dev.onlychat.app.ui.settings.AboutSettingsScreen
+import dev.onlychat.app.ui.settings.AppearanceSettingsScreen
+import dev.onlychat.app.ui.settings.ChatContextSettingsScreen
+import dev.onlychat.app.ui.settings.DataIndexSettingsScreen
+import dev.onlychat.app.ui.settings.DisplayDebugSettingsScreen
+import dev.onlychat.app.ui.settings.ModelsSettingsScreen
 import dev.onlychat.app.ui.settings.ProviderDetailScreen
 import dev.onlychat.app.ui.settings.ProvidersScreen
+import dev.onlychat.app.ui.settings.SettingsRoutes
 import dev.onlychat.app.ui.settings.SettingsScreen
 import dev.onlychat.app.ui.theme.Motion
 
@@ -33,12 +42,20 @@ fun OnlyChatApp(
     uiPrefs: UiPrefs
 ) {
     val navController = rememberNavController()
+    // Determine startDestination once at composition start so toggling onboarding never recreates NavHost
+    val startDestination = remember {
+        if (!uiPrefs.fontOnboardingCompleted.value && uiPrefs.customFontFile.value.isBlank()) {
+            SettingsRoutes.FONT_ONBOARDING
+        } else {
+            "home"
+        }
+    }
 
     // Intentionally do NOT collect uiState or uiPrefs above NavHost so streaming
     // chunks, search keystrokes, or setting toggles never recompose NavHost itself.
     NavHost(
         navController = navController,
-        startDestination = "home",
+        startDestination = startDestination,
         enterTransition = {
             slideInHorizontally(animationSpec = Motion.spatialDefault()) { it / 4 } +
                 fadeIn(animationSpec = Motion.effectsDefault())
@@ -58,6 +75,31 @@ fun OnlyChatApp(
                 fadeOut(animationSpec = Motion.effectsFast())
         }
     ) {
+        composable(SettingsRoutes.FONT_ONBOARDING) {
+            val uiFontId by uiPrefs.uiFontId.collectAsStateWithLifecycle()
+            val uiFontLabel by uiPrefs.uiFontLabel.collectAsStateWithLifecycle()
+            val codeFontId by uiPrefs.codeFontId.collectAsStateWithLifecycle()
+            val hasBackStack = navController.previousBackStackEntry != null
+            FontOnboardingScreen(
+                uiFontId = uiFontId,
+                uiFontLabel = uiFontLabel,
+                codeFontId = codeFontId,
+                canNavigateBack = hasBackStack,
+                onApplyUiFont = uiPrefs::setUiFont,
+                onApplyCodeFont = uiPrefs::setCodeFont,
+                onComplete = {
+                    uiPrefs.setFontOnboardingCompleted(true)
+                    if (hasBackStack) {
+                        navController.popBackStack()
+                    } else {
+                        navController.navigate("home") {
+                            popUpTo(SettingsRoutes.FONT_ONBOARDING) { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    }
+                }
+            )
+        }
         composable("home") {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val colorPreset by uiPrefs.colorPreset.collectAsStateWithLifecycle()
@@ -78,20 +120,21 @@ fun OnlyChatApp(
                     }
                 },
                 onOpenConversation = { id ->
-                    viewModel.selectConversation(id)
+                    viewModel.selectConversation(id, targetNodeId = null)
                     navController.navigate("chat") {
                         launchSingleTop = true
                     }
                 },
                 onOpenSearch = { navController.navigate("search") },
-                onOpenProviders = { navController.navigate("providers") },
-                onOpenAssistants = { navController.navigate("assistants") },
-                onOpenSettings = { navController.navigate("settings") }
+                onOpenProviders = { navController.navigate(SettingsRoutes.PROVIDERS) },
+                onOpenAssistants = { navController.navigate(SettingsRoutes.ASSISTANTS) },
+                onOpenSettings = { navController.navigate(SettingsRoutes.HUB) }
             )
         }
         composable("search") {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val searchHistory by uiPrefs.searchHistory.collectAsStateWithLifecycle()
+            val searchIndexState by viewModel.searchIndexState.collectAsStateWithLifecycle()
             SearchScreen(
                 assistants = uiState.assistants,
                 selectedAssistantId = uiState.selectedAssistantFilterId,
@@ -100,13 +143,14 @@ fun OnlyChatApp(
                 searchUiResults = uiState.searchUiResults,
                 isSearching = uiState.isSearching,
                 searchError = uiState.searchError,
+                searchIndexState = searchIndexState,
                 searchHistory = searchHistory,
                 onAddHistory = uiPrefs::addSearchHistory,
                 onRemoveHistory = uiPrefs::removeSearchHistory,
                 onClearHistory = uiPrefs::clearSearchHistory,
                 onSearch = viewModel::onSearch,
-                onSelectConversation = { id ->
-                    viewModel.selectConversation(id)
+                onSelectConversation = { id, targetNodeId ->
+                    viewModel.selectConversation(id, targetNodeId = targetNodeId)
                     navController.navigate("chat") {
                         popUpTo("home") { inclusive = false }
                         launchSingleTop = true
@@ -137,7 +181,8 @@ fun OnlyChatApp(
                 chatBackgroundImagePath = chatBackgroundImagePath,
                 chatBackgroundDim = chatBackgroundDim,
                 chatBackgroundBlur = chatBackgroundBlur,
-                onSelectConversation = viewModel::selectConversation,
+                onSelectConversation = { id -> viewModel.selectConversation(id, targetNodeId = null) },
+                onConsumePendingJumpNode = viewModel::consumePendingJumpNode,
                 onNewConversation = viewModel::newConversation,
                 onDeleteConversation = viewModel::deleteConversation,
                 onTogglePin = viewModel::togglePin,
@@ -165,15 +210,15 @@ fun OnlyChatApp(
                 onSelectAssistant = viewModel::selectAssistantFilter,
                 onEditAssistant = { id -> navController.navigate("assistant/$id") },
                 onMoveConversation = viewModel::moveConversationToAssistant,
-                onOpenAssistants = { navController.navigate("assistants") },
+                onOpenAssistants = { navController.navigate(SettingsRoutes.ASSISTANTS) },
                 onOpenSearch = { navController.navigate("search") },
                 onOpenHome = {
                     navController.popBackStack("home", inclusive = false)
                 },
-                onOpenSettings = { navController.navigate("settings") }
+                onOpenSettings = { navController.navigate(SettingsRoutes.HUB) }
             )
         }
-        composable("assistants") {
+        composable(SettingsRoutes.ASSISTANTS) {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             AssistantsScreen(
                 assistants = uiState.assistants,
@@ -231,86 +276,202 @@ fun OnlyChatApp(
                 onBack = { navController.popBackStack() }
             )
         }
-        composable("settings") {
+
+        // ---- Settings Hub (v1.0.0) ----
+        composable(SettingsRoutes.HUB) {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val themeMode by uiPrefs.themeMode.collectAsStateWithLifecycle()
-            val dynamicColor by uiPrefs.dynamicColor.collectAsStateWithLifecycle()
+            val colorPreset by uiPrefs.colorPreset.collectAsStateWithLifecycle()
+            val chatBackgroundStyle by uiPrefs.chatBackgroundStyle.collectAsStateWithLifecycle()
+            val uiFontLabel by uiPrefs.uiFontLabel.collectAsStateWithLifecycle()
+            val panguSpacingEnabled by uiPrefs.panguSpacingEnabled.collectAsStateWithLifecycle()
+            val contextTurnLimit by uiPrefs.contextTurnLimit.collectAsStateWithLifecycle()
+            val contextTokenLimit by uiPrefs.contextTokenLimit.collectAsStateWithLifecycle()
+            val showUsageBar by uiPrefs.showUsageBar.collectAsStateWithLifecycle()
+            val showDetailedMetrics by uiPrefs.showDetailedMetrics.collectAsStateWithLifecycle()
+            val searchIndexState by viewModel.searchIndexState.collectAsStateWithLifecycle()
+            val configuredProviders = remember(uiState.providers) {
+                uiState.providers.count { it.apiKey.isNotBlank() }
+            }
+            SettingsScreen(
+                providerCount = uiState.providers.size,
+                configuredProviderCount = configuredProviders,
+                modelCount = uiState.models.size,
+                assistantCount = uiState.assistants.size,
+                themeMode = themeMode,
+                colorPreset = colorPreset,
+                chatBackgroundStyle = chatBackgroundStyle,
+                uiFontLabel = uiFontLabel,
+                panguSpacingEnabled = panguSpacingEnabled,
+                contextTurnLimit = contextTurnLimit,
+                contextTokenLimit = contextTokenLimit,
+                showUsageBar = showUsageBar,
+                showDetailedMetrics = showDetailedMetrics,
+                searchIndexState = searchIndexState,
+                onNavigateRoute = { route, focusKey ->
+                    navController.navigate(SettingsRoutes.withFocus(route, focusKey))
+                },
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        // ---- 1. 模型与服务商 ----
+        composable(
+            route = "${SettingsRoutes.MODELS}?focus={focus}",
+            arguments = listOf(navArgument("focus") { type = NavType.StringType; nullable = true; defaultValue = null })
+        ) { entry ->
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val auxModelId by uiPrefs.auxModelId.collectAsStateWithLifecycle()
+            val auxThinkingMode by uiPrefs.auxThinkingMode.collectAsStateWithLifecycle()
+            ModelsSettingsScreen(
+                providers = uiState.providers,
+                models = uiState.models,
+                auxModelId = auxModelId,
+                auxThinkingMode = auxThinkingMode,
+                focusKey = entry.arguments?.getString("focus"),
+                onAuxModelIdChange = uiPrefs::setAuxModelId,
+                onAuxThinkingModeChange = uiPrefs::setAuxThinkingMode,
+                onTestAuxModel = viewModel::testAuxModel,
+                onOpenProviders = { navController.navigate(SettingsRoutes.PROVIDERS) },
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        // ---- 3. 外观与排版 ----
+        composable(
+            route = "${SettingsRoutes.APPEARANCE}?focus={focus}",
+            arguments = listOf(navArgument("focus") { type = NavType.StringType; nullable = true; defaultValue = null })
+        ) { entry ->
+            val themeMode by uiPrefs.themeMode.collectAsStateWithLifecycle()
             val colorPreset by uiPrefs.colorPreset.collectAsStateWithLifecycle()
             val pureBlack by uiPrefs.pureBlack.collectAsStateWithLifecycle()
             val chatBackgroundStyle by uiPrefs.chatBackgroundStyle.collectAsStateWithLifecycle()
             val chatBackgroundImagePath by uiPrefs.chatBackgroundImagePath.collectAsStateWithLifecycle()
             val chatBackgroundDim by uiPrefs.chatBackgroundDim.collectAsStateWithLifecycle()
             val chatBackgroundBlur by uiPrefs.chatBackgroundBlur.collectAsStateWithLifecycle()
-            val hapticsEnabled by uiPrefs.haptics.collectAsStateWithLifecycle()
+            val uiFontId by uiPrefs.uiFontId.collectAsStateWithLifecycle()
+            val uiFontLabel by uiPrefs.uiFontLabel.collectAsStateWithLifecycle()
+            val codeFontId by uiPrefs.codeFontId.collectAsStateWithLifecycle()
+            val codeFontLabel by uiPrefs.codeFontLabel.collectAsStateWithLifecycle()
             val fontScale by uiPrefs.fontScale.collectAsStateWithLifecycle()
-            val customFontFile by uiPrefs.customFontFile.collectAsStateWithLifecycle()
-            val customFontLabel by uiPrefs.customFontLabel.collectAsStateWithLifecycle()
-            val enterToSend by uiPrefs.enterToSend.collectAsStateWithLifecycle()
-            val autoScrollStreaming by uiPrefs.autoScrollStreaming.collectAsStateWithLifecycle()
-            val showUsageBar by uiPrefs.showUsageBar.collectAsStateWithLifecycle()
-            val showDetailedMetrics by uiPrefs.showDetailedMetrics.collectAsStateWithLifecycle()
-            val contextTurnLimit by uiPrefs.contextTurnLimit.collectAsStateWithLifecycle()
-            val contextTokenLimit by uiPrefs.contextTokenLimit.collectAsStateWithLifecycle()
-            val compactPrompt by uiPrefs.compactPrompt.collectAsStateWithLifecycle()
-            val auxModelId by uiPrefs.auxModelId.collectAsStateWithLifecycle()
-            val auxThinkingMode by uiPrefs.auxThinkingMode.collectAsStateWithLifecycle()
-            val autoTitleEnabled by uiPrefs.autoTitleEnabled.collectAsStateWithLifecycle()
-            SettingsScreen(
-                providers = uiState.providers,
-                models = uiState.models,
-                assistants = uiState.assistants,
+            val panguSpacingEnabled by uiPrefs.panguSpacingEnabled.collectAsStateWithLifecycle()
+            val punctCompressionEnabled by uiPrefs.punctuationCompressionEnabled.collectAsStateWithLifecycle()
+            val codeLigaturesEnabled by uiPrefs.codeLigaturesEnabled.collectAsStateWithLifecycle()
+            val hapticsEnabled by uiPrefs.haptics.collectAsStateWithLifecycle()
+            AppearanceSettingsScreen(
                 themeMode = themeMode,
-                dynamicColor = dynamicColor,
                 colorPreset = colorPreset,
                 pureBlack = pureBlack,
                 chatBackgroundStyle = chatBackgroundStyle,
                 chatBackgroundImagePath = chatBackgroundImagePath,
                 chatBackgroundDim = chatBackgroundDim,
                 chatBackgroundBlur = chatBackgroundBlur,
-                hapticsEnabled = hapticsEnabled,
+                uiFontId = uiFontId,
+                uiFontLabel = uiFontLabel,
+                codeFontId = codeFontId,
+                codeFontLabel = codeFontLabel,
                 fontScale = fontScale,
-                customFontFile = customFontFile,
-                customFontLabel = customFontLabel,
-                enterToSend = enterToSend,
-                autoScrollStreaming = autoScrollStreaming,
-                showUsageBar = showUsageBar,
-                showDetailedMetrics = showDetailedMetrics,
-                contextTurnLimit = contextTurnLimit,
-                contextTokenLimit = contextTokenLimit,
-                compactPrompt = compactPrompt,
-                auxModelId = auxModelId,
-                auxThinkingMode = auxThinkingMode,
-                autoTitleEnabled = autoTitleEnabled,
+                panguSpacingEnabled = panguSpacingEnabled,
+                punctuationCompressionEnabled = punctCompressionEnabled,
+                codeLigaturesEnabled = codeLigaturesEnabled,
+                hapticsEnabled = hapticsEnabled,
+                focusKey = entry.arguments?.getString("focus"),
                 onThemeModeChange = uiPrefs::setThemeMode,
-                onDynamicColorChange = uiPrefs::setDynamicColor,
                 onColorPresetChange = uiPrefs::setColorPreset,
-                onCustomFontChange = uiPrefs::setCustomFont,
-                onClearCustomFont = uiPrefs::clearCustomFont,
                 onPureBlackChange = uiPrefs::setPureBlack,
                 onChatBackgroundStyleChange = uiPrefs::setChatBackgroundStyle,
                 onChatBackgroundImageChange = uiPrefs::setChatBackgroundImagePath,
                 onChatBackgroundDimChange = uiPrefs::setChatBackgroundDim,
                 onChatBackgroundBlurChange = uiPrefs::setChatBackgroundBlur,
-                onHapticsChange = uiPrefs::setHaptics,
+                onUiFontChange = uiPrefs::setUiFont,
+                onCodeFontChange = uiPrefs::setCodeFont,
                 onFontScaleChange = uiPrefs::setFontScale,
-                onEnterToSendChange = uiPrefs::setEnterToSend,
-                onAutoScrollChange = uiPrefs::setAutoScrollStreaming,
-                onShowUsageBarChange = uiPrefs::setShowUsageBar,
-                onShowDetailedMetricsChange = uiPrefs::setShowDetailedMetrics,
-                onContextTurnLimitChange = uiPrefs::setContextTurnLimit,
-                onContextTokenLimitChange = uiPrefs::setContextTokenLimit,
-                onCompactPromptChange = uiPrefs::setCompactPrompt,
-                onAuxModelIdChange = uiPrefs::setAuxModelId,
-                onAuxThinkingModeChange = uiPrefs::setAuxThinkingMode,
-                onTestAuxModel = viewModel::testAuxModel,
-                onAutoTitleEnabledChange = uiPrefs::setAutoTitleEnabled,
-                onOpenProviders = { navController.navigate("providers") },
-                onOpenAssistants = { navController.navigate("assistants") },
-                onOpenImport = { navController.navigate("import") },
+                onPanguSpacingChange = uiPrefs::setPanguSpacingEnabled,
+                onPunctuationCompressionChange = uiPrefs::setPunctuationCompressionEnabled,
+                onCodeLigaturesChange = uiPrefs::setCodeLigaturesEnabled,
+                onHapticsChange = uiPrefs::setHaptics,
+                onOpenFontOnboarding = { navController.navigate(SettingsRoutes.FONT_ONBOARDING) },
                 onBack = { navController.popBackStack() }
             )
         }
-        composable("providers") {
+
+        // ---- 4. 对话与上下文 ----
+        composable(
+            route = "${SettingsRoutes.CHAT_CONTEXT}?focus={focus}",
+            arguments = listOf(navArgument("focus") { type = NavType.StringType; nullable = true; defaultValue = null })
+        ) { entry ->
+            val enterToSend by uiPrefs.enterToSend.collectAsStateWithLifecycle()
+            val autoScrollStreaming by uiPrefs.autoScrollStreaming.collectAsStateWithLifecycle()
+            val autoTitleEnabled by uiPrefs.autoTitleEnabled.collectAsStateWithLifecycle()
+            val contextTurnLimit by uiPrefs.contextTurnLimit.collectAsStateWithLifecycle()
+            val contextTokenLimit by uiPrefs.contextTokenLimit.collectAsStateWithLifecycle()
+            val compactPrompt by uiPrefs.compactPrompt.collectAsStateWithLifecycle()
+            ChatContextSettingsScreen(
+                enterToSend = enterToSend,
+                autoScrollStreaming = autoScrollStreaming,
+                autoTitleEnabled = autoTitleEnabled,
+                contextTurnLimit = contextTurnLimit,
+                contextTokenLimit = contextTokenLimit,
+                compactPrompt = compactPrompt,
+                focusKey = entry.arguments?.getString("focus"),
+                onEnterToSendChange = uiPrefs::setEnterToSend,
+                onAutoScrollChange = uiPrefs::setAutoScrollStreaming,
+                onAutoTitleEnabledChange = uiPrefs::setAutoTitleEnabled,
+                onContextTurnLimitChange = uiPrefs::setContextTurnLimit,
+                onContextTokenLimitChange = uiPrefs::setContextTokenLimit,
+                onCompactPromptChange = uiPrefs::setCompactPrompt,
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        // ---- 5. 信息与调试显示 ----
+        composable(
+            route = "${SettingsRoutes.DISPLAY_DEBUG}?focus={focus}",
+            arguments = listOf(navArgument("focus") { type = NavType.StringType; nullable = true; defaultValue = null })
+        ) { entry ->
+            val showUsageBar by uiPrefs.showUsageBar.collectAsStateWithLifecycle()
+            val showDetailedMetrics by uiPrefs.showDetailedMetrics.collectAsStateWithLifecycle()
+            DisplayDebugSettingsScreen(
+                showUsageBar = showUsageBar,
+                showDetailedMetrics = showDetailedMetrics,
+                focusKey = entry.arguments?.getString("focus"),
+                onShowUsageBarChange = uiPrefs::setShowUsageBar,
+                onShowDetailedMetricsChange = uiPrefs::setShowDetailedMetrics,
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        // ---- 6. 数据与搜索索引 ----
+        composable(
+            route = "${SettingsRoutes.DATA_INDEX}?focus={focus}",
+            arguments = listOf(navArgument("focus") { type = NavType.StringType; nullable = true; defaultValue = null })
+        ) { entry ->
+            val searchIndexState by viewModel.searchIndexState.collectAsStateWithLifecycle()
+            val uiFontId by uiPrefs.uiFontId.collectAsStateWithLifecycle()
+            val codeFontId by uiPrefs.codeFontId.collectAsStateWithLifecycle()
+            DataIndexSettingsScreen(
+                searchIndexState = searchIndexState,
+                activeUiFontId = uiFontId,
+                activeCodeFontId = codeFontId,
+                focusKey = entry.arguments?.getString("focus"),
+                onRebuildSearchIndex = viewModel::rebuildSearchIndex,
+                onOpenImport = { navController.navigate(SettingsRoutes.IMPORT) },
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        // ---- 7. 关于与许可 ----
+        composable(
+            route = "${SettingsRoutes.ABOUT}?focus={focus}",
+            arguments = listOf(navArgument("focus") { type = NavType.StringType; nullable = true; defaultValue = null })
+        ) { entry ->
+            AboutSettingsScreen(
+                focusKey = entry.arguments?.getString("focus"),
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(SettingsRoutes.PROVIDERS) {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             ProvidersScreen(
                 providers = uiState.providers,
@@ -320,7 +481,7 @@ fun OnlyChatApp(
                 onBack = { navController.popBackStack() }
             )
         }
-        composable("import") {
+        composable(SettingsRoutes.IMPORT) {
             ImportScreen(
                 onBack = { navController.popBackStack() }
             )
