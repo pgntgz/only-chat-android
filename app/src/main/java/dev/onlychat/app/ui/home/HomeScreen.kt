@@ -24,8 +24,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.onlychat.app.R
@@ -125,15 +126,26 @@ fun HomeScreen(
     val configuredProviders = remember(providers) { providers.count { it.apiKey.isNotBlank() } }
     val assistantById = remember(assistants) { assistants.associateBy { it.id } }
     val topRecents = remember(recentSummaries) {
-        recentSummaries.filter { it.preview.isNotBlank() || it.title != "新对话" }.take(2)
+        recentSummaries.filter { it.preview.isNotBlank() || it.title != "新对话" }.take(4)
     }
-    val lastConversation = topRecents.getOrNull(0)
-    val secondLastConversation = topRecents.getOrNull(1)
-    val lastRole = remember(lastConversation, assistantById, activeAssistant, assistants) {
-        lastConversation?.let { assistantById[it.assistantId] }
-            ?: activeAssistant
-            ?: assistants.firstOrNull()
+
+    // Top role row: 1x2 primary (most recently used role) + 2 secondary 1x1 role tiles
+    val recentRoles = remember(recentSummaries, assistantById, activeAssistant, assistants) {
+        val ordered = LinkedHashMap<String, AssistantEntity>()
+        for (s in recentSummaries) {
+            assistantById[s.assistantId]?.let { ordered.putIfAbsent(it.id, it) }
+            if (ordered.size >= 3) break
+        }
+        activeAssistant?.let { ordered.putIfAbsent(it.id, it) }
+        for (a in assistants) {
+            if (ordered.size >= 3) break
+            ordered.putIfAbsent(a.id, a)
+        }
+        ordered.values.take(3)
     }
+    val primaryRole = recentRoles.getOrNull(0)
+    val secondaryRole1 = recentRoles.getOrNull(1)
+    val secondaryRole2 = recentRoles.getOrNull(2)
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -188,7 +200,7 @@ fun HomeScreen(
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp)
+                verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
                 // Hero section: KISS Logo + calm greeting
                 item(key = "hero") {
@@ -247,147 +259,183 @@ fun HomeScreen(
                     }
                 }
 
-                // Bento Grid: Left 1x2 Last Role card + Right stacked 1x1 Last & Second-Last conversation cards
-                item(key = "bento_recent") {
+                // Top Role Quick-Start Row: [ 1x2 Last Role ] [ 1x1 Role 2 ] [ 1x1 Role 3 ]
+                item(key = "role_row") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(176.dp),
+                            .height(86.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // Left 1x2 tall tile: Last used role -> start new chat with that role
-                        val roleInteraction = remember { MutableInteractionSource() }
+                        val primaryInteraction = remember { MutableInteractionSource() }
                         Surface(
                             onClick = {
                                 haptics.confirm()
-                                onStartNewChatWithAssistant(lastRole?.id)
+                                onStartNewChatWithAssistant(primaryRole?.id)
                             },
-                            interactionSource = roleInteraction,
-                            shape = RoundedCornerShape(22.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
-                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                            interactionSource = primaryInteraction,
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)),
                             modifier = Modifier
-                                .weight(0.92f)
+                                .weight(2f)
                                 .fillMaxHeight()
-                                .pressScale(roleInteraction, targetScale = 0.97f)
+                                .pressScale(primaryInteraction, targetScale = 0.97f)
                         ) {
-                            Column(
+                            Row(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(14.dp),
-                                verticalArrangement = Arrangement.SpaceBetween
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.Top
+                                RoleAvatar(
+                                    name = primaryRole?.name ?: "默认助手",
+                                    avatarPath = primaryRole?.avatarPath,
+                                    size = 42.dp
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
-                                    RoleAvatar(
-                                        name = lastRole?.name ?: "默认助手",
-                                        avatarPath = lastRole?.avatarPath,
-                                        size = 44.dp
-                                    )
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                                    ) {
-                                        Text(
-                                            text = "上次角色",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                }
-
-                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Text(
-                                        text = lastRole?.name ?: "默认助手",
-                                        style = MaterialTheme.typography.titleMedium,
+                                        text = primaryRole?.name ?: "默认助手",
+                                        style = MaterialTheme.typography.titleSmall,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    Text(
-                                        text = lastRole?.description?.takeIf { it.isNotBlank() } ?: "点击开启该角色新对话",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_edit_square),
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = "新对话",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_edit_square),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = "上次角色 · 新对话",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
                         }
 
-                        // Right column: two stacked 1x1 cards (Last + Second-Last conversation)
-                        Column(
+                        SecondaryRoleTile(
+                            role = secondaryRole1,
+                            fallbackLabel = "角色",
+                            onClick = {
+                                haptics.tick()
+                                if (secondaryRole1 != null) {
+                                    onStartNewChatWithAssistant(secondaryRole1.id)
+                                } else {
+                                    onOpenAssistants()
+                                }
+                            },
                             modifier = Modifier
-                                .weight(1.08f)
-                                .fillMaxHeight(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            RecentBentoTile(
-                                badge = "上次对话",
-                                summary = lastConversation,
-                                role = lastConversation?.let { assistantById[it.assistantId] },
-                                dateFmt = dateFmt,
-                                emptyTitle = "暂无最近对话",
-                                emptySubtitle = "点击左侧角色开始聊",
-                                onClick = {
-                                    if (lastConversation != null) {
-                                        haptics.tick()
-                                        onOpenConversation(lastConversation.id)
-                                    } else {
-                                        haptics.confirm()
-                                        onStartNewChatWithAssistant(lastRole?.id)
-                                    }
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f)
-                            )
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
 
-                            RecentBentoTile(
-                                badge = "上上次",
-                                summary = secondLastConversation,
-                                role = secondLastConversation?.let { assistantById[it.assistantId] },
-                                dateFmt = dateFmt,
-                                emptyTitle = "搜索历史记录",
-                                emptySubtitle = "FTS5 秒级检索",
-                                onClick = {
-                                    haptics.tick()
-                                    if (secondLastConversation != null) {
-                                        onOpenConversation(secondLastConversation.id)
-                                    } else {
-                                        onOpenSearch()
-                                    }
-                                },
+                        SecondaryRoleTile(
+                            role = secondaryRole2,
+                            fallbackLabel = "全部",
+                            onClick = {
+                                haptics.tick()
+                                if (secondaryRole2 != null) {
+                                    onStartNewChatWithAssistant(secondaryRole2.id)
+                                } else {
+                                    onOpenAssistants()
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                    }
+                }
+
+                // Continue last / recent conversations (classic full-width stacked list)
+                if (topRecents.isNotEmpty()) {
+                    item(key = "recents_header") {
+                        Text(
+                            text = "继续上次",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    items(
+                        items = topRecents,
+                        key = { "recent:${it.id}" }
+                    ) { summary ->
+                        val role = assistantById[summary.assistantId]
+                        val roleName = role?.name
+                        val timeText = remember(summary.updatedAt) {
+                            if (summary.updatedAt > 0L) dateFmt.format(Date(summary.updatedAt)) else "更早"
+                        }
+                        Surface(
+                            onClick = {
+                                haptics.tick()
+                                onOpenConversation(summary.id)
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .weight(1f)
-                            )
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                RoleAvatar(
+                                    name = roleName ?: "对",
+                                    avatarPath = role?.avatarPath,
+                                    size = 34.dp
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = summary.title.ifBlank { "新对话" },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val meta = listOfNotNull(
+                                        roleName?.takeIf { it.isNotBlank() },
+                                        timeText
+                                    ).joinToString(" · ")
+                                    Text(
+                                        text = meta,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_chevron_right),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
 
-                // Recommended settings / shortcuts grid
+                // Shortcuts 2x2 Grid
                 item(key = "shortcuts_header") {
                     Text(
                         text = "快捷入口",
@@ -459,73 +507,51 @@ fun HomeScreen(
 }
 
 @Composable
-private fun RecentBentoTile(
-    badge: String,
-    summary: ConversationSummary?,
+private fun SecondaryRoleTile(
     role: AssistantEntity?,
-    dateFmt: SimpleDateFormat,
-    emptyTitle: String,
-    emptySubtitle: String,
+    fallbackLabel: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val timeText = remember(summary?.updatedAt) {
-        val ts = summary?.updatedAt ?: 0L
-        if (ts > 0L) dateFmt.format(Date(ts)) else ""
-    }
     Surface(
         onClick = onClick,
         interactionSource = interaction,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)),
-        modifier = modifier.pressScale(interaction, targetScale = 0.98f)
+        modifier = modifier.pressScale(interaction, targetScale = 0.96f)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = badge,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
+            if (role != null) {
+                RoleAvatar(
+                    name = role.name,
+                    avatarPath = role.avatarPath,
+                    size = 34.dp
                 )
-                if (timeText.isNotEmpty()) {
-                    Text(
-                        text = timeText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                        maxLines = 1
-                    )
-                }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = summary?.title?.ifBlank { "新对话" } ?: emptyTitle,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                val sub = if (summary != null) {
-                    summary.preview.ifBlank { role?.name.orEmpty() }
-                } else emptySubtitle
-                Text(
-                    text = sub,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            } else {
+                Icon(
+                    painter = painterResource(R.drawable.ic_person),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(26.dp)
                 )
             }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = role?.name ?: fallbackLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }
