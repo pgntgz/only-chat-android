@@ -51,6 +51,12 @@ interface ModelPresetDao {
     @Query("SELECT * FROM model_presets WHERE providerId = :providerId ORDER BY isFavorite DESC, displayName ASC")
     fun observeByProvider(providerId: String): Flow<List<ModelPresetEntity>>
 
+    @Query("SELECT * FROM model_presets ORDER BY isFavorite DESC, displayName ASC")
+    suspend fun getAll(): List<ModelPresetEntity>
+
+    @Query("SELECT * FROM model_presets WHERE providerId = :providerId ORDER BY isFavorite DESC, displayName ASC")
+    suspend fun getByProvider(providerId: String): List<ModelPresetEntity>
+
     @Query("SELECT * FROM model_presets WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): ModelPresetEntity?
 
@@ -300,6 +306,24 @@ interface MessageDao {
 
     @Query("SELECT id FROM message_variants WHERE nodeId IN (:nodeIds)")
     suspend fun getVariantIdsByNodes(nodeIds: List<String>): List<String>
+}
+
+@Dao
+interface SyncTombstoneDao {
+    @Query("SELECT * FROM sync_tombstones")
+    fun observeAll(): Flow<List<SyncTombstoneEntity>>
+
+    @Query("SELECT * FROM sync_tombstones")
+    suspend fun getAll(): List<SyncTombstoneEntity>
+
+    @Upsert
+    suspend fun upsert(tombstone: SyncTombstoneEntity)
+
+    @Query("DELETE FROM sync_tombstones WHERE entityType = :entityType AND entityId = :entityId")
+    suspend fun delete(entityType: String, entityId: String)
+
+    @Query("DELETE FROM sync_tombstones WHERE deletedAt < :cutoffMs")
+    suspend fun deleteOlderThan(cutoffMs: Long)
 }
 
 data class ConversationIndexRow(

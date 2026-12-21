@@ -289,6 +289,15 @@ object SettingsRegistry {
             focusKey = "cache_manage",
             keywords = listOf("cache", "storage", "clean", "font", "attachment", "hc", "ql", "缓存", "空间", "清理")
         ),
+        SettingsSearchEntry(
+            id = "db_vacuum",
+            title = "清理数据库残留页 (VACUUM)",
+            subtitle = "物理擦除旧版请求日志空闲页并整理数据库",
+            categoryTitle = "数据与搜索索引",
+            route = SettingsRoutes.DATA_INDEX,
+            focusKey = "db_vacuum",
+            keywords = listOf("vacuum", "sqlite", "wal", "checkpoint", "clean", "wipe", "security", "sjk", "ql", "数据库", "清理", "擦除", "残留")
+        ),
 
         // 7. 关于与许可
         SettingsSearchEntry(

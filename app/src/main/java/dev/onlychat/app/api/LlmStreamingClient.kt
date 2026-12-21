@@ -46,6 +46,40 @@ data class FetchedModel(
     val contextLength: Int? = null
 )
 
+/**
+ * WHATWG Server-Sent Events (SSE) `data:` line accumulator.
+ * Buffers consecutive `data:` lines joined with `\n` and dispatches on blank line or EOF.
+ */
+internal class SseEventAccumulator {
+    private val dataLines = mutableListOf<String>()
+
+    /** Feeds one line; returns a complete payload when a blank line terminates an event, or null otherwise. */
+    fun feedLine(line: String): String? {
+        if (line.isEmpty()) {
+            return flush()
+        }
+        if (line.startsWith(":")) {
+            return null
+        }
+        if (line.startsWith("data:")) {
+            var value = line.substring(5)
+            if (value.startsWith(" ")) {
+                value = value.substring(1)
+            }
+            dataLines += value
+        }
+        return null
+    }
+
+    /** Flushes any trailing buffered payload at EOF. */
+    fun flush(): String? {
+        if (dataLines.isEmpty()) return null
+        val payload = dataLines.joinToString("\n")
+        dataLines.clear()
+        return payload
+    }
+}
+
 class LlmStreamingClient {
 
     private val client = OkHttpClient.Builder()
@@ -61,9 +95,9 @@ class LlmStreamingClient {
         providerType: ProviderType,
         built: BuiltRequest
     ): Flow<StreamEvent> = flow {
-        // Always redact API keys and sensitive headers before exposing WireTrace for persistence
+        // Always redact API keys, URL query secrets, and sensitive headers before exposing WireTrace for persistence
         val wireTrace = WireTrace(
-            url = built.url,
+            url = PolicyMerger.redactUrlSecrets(built.url),
             method = built.method,
             requestHeaders = PolicyMerger.redactHeaders(built.headers),
             requestBody = built.bodyJson
@@ -114,16 +148,17 @@ class LlmStreamingClient {
                 }
 
                 var detectedProvider = actualProviderHeader
-                while (!source.exhausted()) {
-                    currentCoroutineContext().ensureActive()
-                    val line = source.readUtf8Line() ?: break
-                    if (line.isBlank() || line.startsWith(":")) continue
-                    if (!line.startsWith("data:")) continue
-                    val payload = line.removePrefix("data:").trim()
-                    if (payload == "[DONE]") break
-                    if (payload.isEmpty()) continue
+                val sseAccumulator = SseEventAccumulator()
+                var done = false
 
-                    val obj = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull() ?: continue
+                suspend fun dispatchPayload(rawPayload: String) {
+                    val trimmed = rawPayload.trim()
+                    if (trimmed == "[DONE]") {
+                        done = true
+                        return
+                    }
+                    if (trimmed.isEmpty()) return
+                    val obj = runCatching { json.parseToJsonElement(trimmed).jsonObject }.getOrNull() ?: return
                     val events = if (providerType == ProviderType.GOOGLE_AI_STUDIO) {
                         parseGeminiChunk(obj, detectedProvider)
                     } else {
@@ -135,6 +170,18 @@ class LlmStreamingClient {
                         }
                         emit(ev)
                     }
+                }
+
+                while (!done && !source.exhausted()) {
+                    currentCoroutineContext().ensureActive()
+                    val line = source.readUtf8Line() ?: break
+                    val payload = sseAccumulator.feedLine(line)
+                    if (payload != null) {
+                        dispatchPayload(payload)
+                    }
+                }
+                if (!done) {
+                    sseAccumulator.flush()?.let { dispatchPayload(it) }
                 }
                 emit(StreamEvent.Completed(code))
             }

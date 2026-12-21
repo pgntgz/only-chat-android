@@ -13,8 +13,12 @@ import dev.onlychat.app.data.model.MessagePart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
+import java.security.DigestInputStream
+import java.security.DigestOutputStream
+import java.security.MessageDigest
 import java.util.UUID
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -52,6 +56,7 @@ object AttachmentStorage {
                 val ext = rawName.substringAfterLast('.', "").lowercase()
                 val isImage = mime.startsWith("image/") || ext in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
 
+                val targetDir = dir(context)
                 if (isImage) {
                     val decoded = resolver.openInputStream(uri)?.use { stream ->
                         BitmapFactory.decodeStream(stream)
@@ -70,14 +75,19 @@ object AttachmentStorage {
                     val isPng = mime == "image/png" || ext == "png"
                     val outExt = if (isPng) "png" else "jpg"
                     val outMime = if (isPng) "image/png" else "image/jpeg"
-                    val outFile = File(dir(context), "img_${UUID.randomUUID()}.$outExt")
-                    FileOutputStream(outFile).use { fos ->
-                        if (isPng) {
-                            finalBmp.compress(Bitmap.CompressFormat.PNG, 92, fos)
-                        } else {
-                            finalBmp.compress(Bitmap.CompressFormat.JPEG, 86, fos)
+                    val tmpFile = File(targetDir, ".tmp_${UUID.randomUUID()}.$outExt")
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    FileOutputStream(tmpFile).use { fos ->
+                        DigestOutputStream(fos, digest).use { dos ->
+                            if (isPng) {
+                                finalBmp.compress(Bitmap.CompressFormat.PNG, 92, dos)
+                            } else {
+                                finalBmp.compress(Bitmap.CompressFormat.JPEG, 86, dos)
+                            }
                         }
                     }
+                    val sha256 = toHex(digest.digest())
+                    val outFile = commitContentAddressed(tmpFile, File(targetDir, "$sha256.$outExt"))
                     thumbCache.put(outFile.absolutePath, finalBmp.asImageBitmap())
                     if (finalBmp !== decoded) decoded.recycle()
 
@@ -90,13 +100,18 @@ object AttachmentStorage {
                     )
                 } else {
                     val safeExt = ext.takeIf { it.isNotBlank() && it.length <= 10 }?.let { ".$it" }.orEmpty()
-                    val outFile = File(dir(context), "file_${UUID.randomUUID()}$safeExt")
+                    val tmpFile = File(targetDir, ".tmp_${UUID.randomUUID()}$safeExt")
+                    val digest = MessageDigest.getInstance("SHA-256")
                     resolver.openInputStream(uri)?.use { input ->
-                        FileOutputStream(outFile).use { output ->
-                            input.copyTo(output)
+                        FileOutputStream(tmpFile).use { output ->
+                            DigestOutputStream(output, digest).use { dos ->
+                                input.copyTo(dos)
+                            }
                         }
                     } ?: error("无法读取文件「$rawName」")
 
+                    val sha256 = toHex(digest.digest())
+                    val outFile = commitContentAddressed(tmpFile, File(targetDir, "$sha256$safeExt"))
                     val resolvedMime = mime.ifBlank { guessMime(ext) }
                     MessagePart.Attachment(
                         uriPath = outFile.absolutePath,
@@ -173,6 +188,30 @@ object AttachmentStorage {
         "xml" -> "application/xml"
         "html", "htm" -> "text/html"
         else -> if (ext in TEXT_EXTENSIONS) "text/plain" else "application/octet-stream"
+    }
+
+    private fun commitContentAddressed(tmpFile: File, targetFile: File): File {
+        if (targetFile.exists() && targetFile.length() == tmpFile.length()) {
+            tmpFile.delete()
+            return targetFile
+        }
+        if (tmpFile.renameTo(targetFile)) {
+            return targetFile
+        }
+        tmpFile.copyTo(targetFile, overwrite = true)
+        tmpFile.delete()
+        return targetFile
+    }
+
+    private fun toHex(bytes: ByteArray): String {
+        val hex = "0123456789abcdef"
+        val out = CharArray(bytes.size * 2)
+        for (i in bytes.indices) {
+            val v = bytes[i].toInt() and 0xFF
+            out[i * 2] = hex[v ushr 4]
+            out[i * 2 + 1] = hex[v and 0x0F]
+        }
+        return String(out)
     }
 
     private fun queryDisplayName(context: Context, uri: Uri): String? = runCatching {

@@ -9,6 +9,7 @@ import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
 import dev.onlychat.app.data.model.DEFAULT_ASSISTANT_ID
+import dev.onlychat.app.data.model.PolicyMerger
 import kotlinx.coroutines.Dispatchers
 
 @Database(
@@ -19,9 +20,10 @@ import kotlinx.coroutines.Dispatchers
         ModelPresetEntity::class,
         ConversationEntity::class,
         MessageNodeEntity::class,
-        MessageVariantEntity::class
+        MessageVariantEntity::class,
+        SyncTombstoneEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = true
 )
 abstract class OnlyChatDatabase : RoomDatabase() {
@@ -31,6 +33,7 @@ abstract class OnlyChatDatabase : RoomDatabase() {
     abstract fun modelPresetDao(): ModelPresetDao
     abstract fun conversationDao(): ConversationDao
     abstract fun messageDao(): MessageDao
+    abstract fun syncTombstoneDao(): SyncTombstoneDao
 
     companion object {
         const val FTS_TABLE_NAME = "message_search_fts"
@@ -163,6 +166,177 @@ abstract class OnlyChatDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(connection: SQLiteConnection) {
+                // Step A: In-place redaction of historical wireTraceJson rows
+                val traceUpdates = mutableListOf<Pair<String, String>>()
+                val traceStmt = connection.prepare(
+                    "SELECT `id`, `wireTraceJson` FROM `message_variants` WHERE `wireTraceJson` IS NOT NULL AND `wireTraceJson` != ''"
+                )
+                try {
+                    while (traceStmt.step()) {
+                        val id = traceStmt.getText(0)
+                        val raw = traceStmt.getText(1)
+                        val redacted = PolicyMerger.redactWireTraceJson(raw)
+                        if (redacted != raw) {
+                            traceUpdates += id to redacted
+                        }
+                    }
+                } finally {
+                    traceStmt.close()
+                }
+                if (traceUpdates.isNotEmpty()) {
+                    val upd = connection.prepare("UPDATE `message_variants` SET `wireTraceJson` = ? WHERE `id` = ?")
+                    try {
+                        for ((id, redacted) in traceUpdates) {
+                            upd.bindText(1, redacted)
+                            upd.bindText(2, id)
+                            upd.step()
+                            upd.reset()
+                        }
+                    } finally {
+                        upd.close()
+                    }
+                }
+
+                // Step B: Deduplicate model_presets by (providerId, baseModelId) and remap references
+                data class RawModelRow(
+                    val id: String,
+                    val providerId: String,
+                    val baseModelId: String,
+                    val isFavorite: Boolean,
+                    val hasPolicy: Boolean
+                )
+
+                val refCounts = mutableMapOf<String, Int>()
+                val convRefStmt = connection.prepare(
+                    "SELECT `activeModelId`, COUNT(*) FROM `conversations` WHERE `activeModelId` IS NOT NULL GROUP BY `activeModelId`"
+                )
+                try {
+                    while (convRefStmt.step()) {
+                        val mid = convRefStmt.getText(0)
+                        refCounts[mid] = (refCounts[mid] ?: 0) + convRefStmt.getLong(1).toInt()
+                    }
+                } finally {
+                    convRefStmt.close()
+                }
+                val asstRefStmt = connection.prepare(
+                    "SELECT `defaultModelId`, COUNT(*) FROM `assistants` WHERE `defaultModelId` IS NOT NULL GROUP BY `defaultModelId`"
+                )
+                try {
+                    while (asstRefStmt.step()) {
+                        val mid = asstRefStmt.getText(0)
+                        refCounts[mid] = (refCounts[mid] ?: 0) + asstRefStmt.getLong(1).toInt()
+                    }
+                } finally {
+                    asstRefStmt.close()
+                }
+
+                val allModels = mutableListOf<RawModelRow>()
+                val modelStmt = connection.prepare(
+                    "SELECT `id`, `providerId`, `baseModelId`, `isFavorite`, `defaultPolicyJson` FROM `model_presets`"
+                )
+                try {
+                    while (modelStmt.step()) {
+                        val id = modelStmt.getText(0)
+                        val providerId = modelStmt.getText(1)
+                        val baseModelId = modelStmt.getText(2)
+                        val isFav = modelStmt.getLong(3) != 0L
+                        val policy = modelStmt.getText(4).trim()
+                        allModels += RawModelRow(
+                            id = id,
+                            providerId = providerId,
+                            baseModelId = baseModelId,
+                            isFavorite = isFav,
+                            hasPolicy = policy.isNotEmpty() && policy != "{}"
+                        )
+                    }
+                } finally {
+                    modelStmt.close()
+                }
+
+                val remaps = mutableListOf<Pair<String, String>>() // loserId -> survivorId
+                allModels.groupBy { it.providerId to it.baseModelId }.values
+                    .filter { it.size > 1 }
+                    .forEach { group ->
+                        val sorted = group.sortedWith(
+                            compareByDescending<RawModelRow> { it.isFavorite }
+                                .thenByDescending { it.hasPolicy }
+                                .thenByDescending { refCounts[it.id] ?: 0 }
+                                .thenBy { it.id }
+                        )
+                        val survivor = sorted.first()
+                        for (loser in sorted.drop(1)) {
+                            remaps += loser.id to survivor.id
+                        }
+                    }
+
+                if (remaps.isNotEmpty()) {
+                    val remapConv = connection.prepare("UPDATE `conversations` SET `activeModelId` = ? WHERE `activeModelId` = ?")
+                    try {
+                        for ((loserId, survivorId) in remaps) {
+                            remapConv.bindText(1, survivorId)
+                            remapConv.bindText(2, loserId)
+                            remapConv.step()
+                            remapConv.reset()
+                        }
+                    } finally {
+                        remapConv.close()
+                    }
+                    val remapAsst = connection.prepare("UPDATE `assistants` SET `defaultModelId` = ? WHERE `defaultModelId` = ?")
+                    try {
+                        for ((loserId, survivorId) in remaps) {
+                            remapAsst.bindText(1, survivorId)
+                            remapAsst.bindText(2, loserId)
+                            remapAsst.step()
+                            remapAsst.reset()
+                        }
+                    } finally {
+                        remapAsst.close()
+                    }
+                    val delModel = connection.prepare("DELETE FROM `model_presets` WHERE `id` = ?")
+                    try {
+                        for ((loserId, _) in remaps) {
+                            delModel.bindText(1, loserId)
+                            delModel.step()
+                            delModel.reset()
+                        }
+                    } finally {
+                        delModel.close()
+                    }
+                }
+
+                connection.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_model_presets_providerId_baseModelId` ON `model_presets` (`providerId`, `baseModelId`)"
+                )
+
+                // Step C: Sync timestamps and tombstones table
+                val now = System.currentTimeMillis()
+                connection.execSQL(
+                    "ALTER TABLE `providers` ADD COLUMN `updatedAt` INTEGER NOT NULL DEFAULT 0"
+                )
+                connection.execSQL(
+                    "UPDATE `providers` SET `updatedAt` = $now WHERE `updatedAt` = 0"
+                )
+                connection.execSQL(
+                    "ALTER TABLE `model_presets` ADD COLUMN `updatedAt` INTEGER NOT NULL DEFAULT 0"
+                )
+                connection.execSQL(
+                    "UPDATE `model_presets` SET `updatedAt` = $now WHERE `updatedAt` = 0"
+                )
+                connection.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `sync_tombstones` (
+                        `entityType` TEXT NOT NULL,
+                        `entityId` TEXT NOT NULL,
+                        `deletedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`entityType`, `entityId`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: OnlyChatDatabase? = null
 
@@ -181,7 +355,8 @@ abstract class OnlyChatDatabase : RoomDatabase() {
                         MIGRATION_2_3,
                         MIGRATION_3_4,
                         MIGRATION_4_5,
-                        MIGRATION_5_6
+                        MIGRATION_5_6,
+                        MIGRATION_6_7
                     )
                     .build()
                     .also { INSTANCE = it }

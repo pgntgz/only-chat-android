@@ -3,6 +3,7 @@ package dev.onlychat.app.data.importer
 import dev.onlychat.app.data.db.ModelPresetEntity
 import dev.onlychat.app.data.db.OnlyChatDatabase
 import dev.onlychat.app.data.db.ProviderEntity
+import dev.onlychat.app.data.model.ModelIdGenerator
 import dev.onlychat.app.data.model.ProviderType
 import java.util.UUID
 
@@ -68,11 +69,12 @@ object ProviderRestoreHelper {
                     val existing = db.modelPresetDao().findByProviderAndModel(targetProvider.id, cleanId)
                     if (existing != null) return@mapNotNull null
                     ModelPresetEntity(
-                        id = "model-${targetProvider.id}-${cleanId.hashCode()}",
+                        id = ModelIdGenerator.deterministicModelId(targetProvider.id, cleanId),
                         providerId = targetProvider.id,
                         baseModelId = cleanId,
                         displayName = rm.displayName.ifBlank { cleanId.substringAfterLast('/') },
-                        contextLength = rm.contextLength
+                        contextLength = rm.contextLength,
+                        updatedAt = System.currentTimeMillis()
                     )
                 }
                 if (modelEntities.isNotEmpty()) {

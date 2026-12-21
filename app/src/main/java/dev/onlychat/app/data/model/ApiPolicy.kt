@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 @Serializable
 enum class ProviderType(val label: String, val defaultBaseUrl: String, val description: String) {
@@ -306,17 +307,35 @@ object PolicyMerger {
         return if (value.length <= 10) "••••••" else "${value.take(6)}••••${value.takeLast(4)}"
     }
 
+    private val exactSensitiveHeaders = setOf(
+        "authorization",
+        "proxy-authorization",
+        "x-goog-api-key",
+        "api-key",
+        "x-api-key",
+        "cookie",
+        "set-cookie"
+    )
+
+    private val sensitiveHeaderSubstrings = listOf(
+        "auth", "key", "token", "secret", "cookie"
+    )
+
+    private val sensitiveUrlParamRegex = Regex(
+        pattern = """([?&](?:key|api_key|apikey|token|access_token)=)([^&#]*)""",
+        option = RegexOption.IGNORE_CASE
+    )
+
+    private val wireTraceJson = Json { ignoreUnknownKeys = true; encodeDefaults = false; isLenient = true }
+
     fun redactHeaders(headers: Map<String, String>): Map<String, String> =
         headers.mapValues { (k, v) ->
             val lower = k.lowercase()
-            if (lower == "authorization" ||
-                lower == "proxy-authorization" ||
-                lower == "x-goog-api-key" ||
-                lower == "api-key" ||
-                lower == "cookie"
-            ) {
+            val isSensitive = lower in exactSensitiveHeaders ||
+                sensitiveHeaderSubstrings.any { lower.contains(it) }
+            if (isSensitive) {
                 if (v.startsWith("Bearer ", ignoreCase = true)) {
-                    "Bearer ${maskSecret(v.removePrefix("Bearer ").removePrefix("bearer "))}"
+                    "Bearer ${maskSecret(v.substring(7))}"
                 } else {
                     maskSecret(v)
                 }
@@ -324,4 +343,57 @@ object PolicyMerger {
                 v
             }
         }
+
+    fun redactUrlSecrets(url: String): String {
+        if (url.isBlank() || !url.contains('=')) return url
+        return sensitiveUrlParamRegex.replace(url) { match ->
+            val prefix = match.groupValues[1]
+            val value = match.groupValues[2]
+            if (value.isBlank()) match.value else "$prefix${maskSecret(value)}"
+        }
+    }
+
+    fun redactWireTraceJson(rawJson: String): String {
+        if (rawJson.isBlank()) return rawJson
+        runCatching {
+            val trace = wireTraceJson.decodeFromString<WireTrace>(rawJson)
+            val redacted = trace.copy(
+                url = redactUrlSecrets(trace.url),
+                requestHeaders = redactHeaders(trace.requestHeaders)
+            )
+            if (redacted == trace) return rawJson
+            return wireTraceJson.encodeToString(WireTrace.serializer(), redacted)
+        }
+        return runCatching {
+            val el = json.parseToJsonElement(rawJson)
+            if (el !is JsonObject) return rawJson
+            val map = el.toMutableMap()
+            var changed = false
+
+            val urlVal = map["url"]?.let { el -> runCatching { el.jsonPrimitive.content }.getOrNull() }
+            if (urlVal != null) {
+                val redactedUrl = redactUrlSecrets(urlVal)
+                if (redactedUrl != urlVal) {
+                    map["url"] = JsonPrimitive(redactedUrl)
+                    changed = true
+                }
+            }
+
+            val headersEl = map["requestHeaders"]
+            if (headersEl is JsonObject) {
+                val rawMap = headersEl.mapValues { (_, v) ->
+                    runCatching { v.jsonPrimitive.content }.getOrDefault(v.toString())
+                }
+                val redactedMap = redactHeaders(rawMap)
+                if (redactedMap != rawMap) {
+                    map["requestHeaders"] = JsonObject(
+                        redactedMap.mapValues { (_, v) -> JsonPrimitive(v) }
+                    )
+                    changed = true
+                }
+            }
+
+            if (!changed) rawJson else JsonObject(map).toString()
+        }.getOrDefault(rawJson)
+    }
 }

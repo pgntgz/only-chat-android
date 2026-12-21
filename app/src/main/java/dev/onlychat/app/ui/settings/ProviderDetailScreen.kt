@@ -59,12 +59,13 @@ import dev.onlychat.app.R
 import dev.onlychat.app.api.FetchedModel
 import dev.onlychat.app.data.db.ModelPresetEntity
 import dev.onlychat.app.data.db.ProviderEntity
+import dev.onlychat.app.data.model.ModelIdGenerator
 import dev.onlychat.app.data.model.ProviderType
 import dev.onlychat.app.ui.common.BrandBadge
 import dev.onlychat.app.ui.common.SegmentedChoice
 import dev.onlychat.app.ui.common.SettingsGroup
 import dev.onlychat.app.ui.common.rememberHaptics
-import dev.onlychat.app.ui.theme.CodeTextStyle
+import dev.onlychat.app.ui.theme.rememberCodeTextStyle
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -199,7 +200,7 @@ fun ProviderDetailScreen(
                                 onValueChange = { baseUrl = it },
                                 label = { Text("Base URL") },
                                 singleLine = true,
-                                textStyle = CodeTextStyle,
+                                textStyle = rememberCodeTextStyle(),
                                 modifier = Modifier.fillMaxWidth()
                             )
                             OutlinedTextField(
@@ -207,7 +208,7 @@ fun ProviderDetailScreen(
                                 onValueChange = { apiKey = it },
                                 label = { Text("API Key") },
                                 singleLine = true,
-                                textStyle = CodeTextStyle,
+                                textStyle = rememberCodeTextStyle(),
                                 visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
                                 trailingIcon = {
                                     IconButton(onClick = { showKey = !showKey }) {
@@ -298,7 +299,7 @@ fun ProviderDetailScreen(
                                         onValueChange = { newModelId = it },
                                         label = { Text("手动添加 Base Model ID") },
                                         singleLine = true,
-                                        textStyle = CodeTextStyle,
+                                        textStyle = rememberCodeTextStyle(),
                                         modifier = Modifier.weight(1f)
                                     )
                                     IconButton(
@@ -308,10 +309,11 @@ fun ProviderDetailScreen(
                                             val clean = newModelId.trim()
                                             onSaveModel(
                                                 ModelPresetEntity(
-                                                    id = "model-${initial.id}-${clean.hashCode()}",
+                                                    id = ModelIdGenerator.deterministicModelId(initial.id, clean),
                                                     providerId = initial.id,
                                                     baseModelId = clean,
-                                                    displayName = clean.substringAfterLast('/')
+                                                    displayName = clean.substringAfterLast('/'),
+                                                    updatedAt = System.currentTimeMillis()
                                                 )
                                             )
                                             newModelId = ""
@@ -341,7 +343,7 @@ fun ProviderDetailScreen(
                                     headlineContent = {
                                         Text(
                                             text = m.baseModelId,
-                                            style = CodeTextStyle,
+                                            style = rememberCodeTextStyle(),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -609,7 +611,7 @@ private fun FetchedModelsPickerSheet(
                         supportingContent = {
                             Text(
                                 text = m.id,
-                                style = CodeTextStyle,
+                                style = rememberCodeTextStyle(),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

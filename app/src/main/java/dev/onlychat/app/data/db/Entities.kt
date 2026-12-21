@@ -50,7 +50,8 @@ data class ProviderEntity(
     val apiKey: String = "",
     val defaultPolicyJson: String = "{}",
     val enabled: Boolean = true,
-    val sortOrder: Int = 0
+    val sortOrder: Int = 0,
+    val updatedAt: Long = System.currentTimeMillis()
 )
 
 @Entity(
@@ -63,7 +64,10 @@ data class ProviderEntity(
             onDelete = ForeignKey.CASCADE
         )
     ],
-    indices = [Index("providerId")]
+    indices = [
+        Index("providerId"),
+        Index(value = ["providerId", "baseModelId"], unique = true)
+    ]
 )
 data class ModelPresetEntity(
     @PrimaryKey val id: String,
@@ -72,7 +76,18 @@ data class ModelPresetEntity(
     val displayName: String,
     val defaultPolicyJson: String = "{}",
     val contextLength: Int? = null,
-    val isFavorite: Boolean = false
+    val isFavorite: Boolean = false,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "sync_tombstones",
+    primaryKeys = ["entityType", "entityId"]
+)
+data class SyncTombstoneEntity(
+    val entityType: String,
+    val entityId: String,
+    val deletedAt: Long = System.currentTimeMillis()
 )
 
 @Entity(

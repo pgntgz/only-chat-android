@@ -9,12 +9,15 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import dev.onlychat.app.data.db.DatabaseMaintenanceCoordinator
 import dev.onlychat.app.data.prefs.UiPrefs
 import dev.onlychat.app.ui.assistants.AssistantDetailScreen
 import dev.onlychat.app.ui.assistants.AssistantsScreen
@@ -39,7 +42,8 @@ import dev.onlychat.app.ui.theme.Motion
 @Composable
 fun OnlyChatApp(
     viewModel: ChatViewModel,
-    uiPrefs: UiPrefs
+    uiPrefs: UiPrefs,
+    maintenanceCoordinator: DatabaseMaintenanceCoordinator? = null
 ) {
     val navController = rememberNavController()
     // Determine startDestination once at composition start so toggling onboarding never recreates NavHost
@@ -450,12 +454,27 @@ fun OnlyChatApp(
             val searchIndexState by viewModel.searchIndexState.collectAsStateWithLifecycle()
             val uiFontId by uiPrefs.uiFontId.collectAsStateWithLifecycle()
             val codeFontId by uiPrefs.codeFontId.collectAsStateWithLifecycle()
+            val coroutineScope = rememberCoroutineScope()
+            val maintenanceState by (maintenanceCoordinator?.state
+                ?: remember { kotlinx.coroutines.flow.MutableStateFlow<dev.onlychat.app.data.db.MaintenanceState>(dev.onlychat.app.data.db.MaintenanceState.Idle) }
+            ).collectAsStateWithLifecycle()
             DataIndexSettingsScreen(
                 searchIndexState = searchIndexState,
+                maintenanceState = maintenanceState,
                 activeUiFontId = uiFontId,
                 activeCodeFontId = codeFontId,
                 focusKey = entry.arguments?.getString("focus"),
                 onRebuildSearchIndex = viewModel::rebuildSearchIndex,
+                onRunVacuumMaintenance = { onDone ->
+                    val coord = maintenanceCoordinator
+                    if (coord == null) {
+                        onDone(Result.success(false))
+                    } else {
+                        coroutineScope.launch {
+                            onDone(coord.runPendingMaintenanceIfNeeded(force = true))
+                        }
+                    }
+                },
                 onOpenImport = { navController.navigate(SettingsRoutes.IMPORT) },
                 onBack = { navController.popBackStack() }
             )

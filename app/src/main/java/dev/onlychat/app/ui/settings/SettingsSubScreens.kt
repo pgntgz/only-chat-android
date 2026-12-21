@@ -1515,10 +1515,12 @@ fun DisplayDebugSettingsScreen(
 @Composable
 fun DataIndexSettingsScreen(
     searchIndexState: SearchIndexState,
+    maintenanceState: dev.onlychat.app.data.db.MaintenanceState = dev.onlychat.app.data.db.MaintenanceState.Idle,
     activeUiFontId: String,
     activeCodeFontId: String,
     focusKey: String?,
     onRebuildSearchIndex: (onComplete: (Result<Int>) -> Unit) -> Unit,
+    onRunVacuumMaintenance: (onComplete: (Result<Boolean>) -> Unit) -> Unit = {},
     onOpenImport: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -1688,6 +1690,65 @@ fun DataIndexSettingsScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text("清理未使用的字体缓存")
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        HighlightableSettingBox("db_vacuum", focusKey) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "数据库空闲页物理擦除 (VACUUM)",
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                                val desc = when (maintenanceState) {
+                                    is dev.onlychat.app.data.db.MaintenanceState.NeedsFreeSpace ->
+                                        "可用空间不足：需要约 ${formatBytes(maintenanceState.requiredBytes)}，当前可用 ${formatBytes(maintenanceState.availableBytes)}"
+                                    is dev.onlychat.app.data.db.MaintenanceState.Running ->
+                                        maintenanceState.message
+                                    is dev.onlychat.app.data.db.MaintenanceState.Failed ->
+                                        "上次整理失败：${maintenanceState.message}"
+                                    dev.onlychat.app.data.db.MaintenanceState.Idle ->
+                                        "执行 wal_checkpoint(TRUNCATE) + VACUUM，物理擦除旧版请求日志残留并回收碎片空间"
+                                }
+                                Text(
+                                    text = desc,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (maintenanceState is dev.onlychat.app.data.db.MaintenanceState.NeedsFreeSpace ||
+                                        maintenanceState is dev.onlychat.app.data.db.MaintenanceState.Failed
+                                    ) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                OutlinedButton(
+                                    enabled = maintenanceState !is dev.onlychat.app.data.db.MaintenanceState.Running,
+                                    onClick = {
+                                        haptics.tick()
+                                        onRunVacuumMaintenance { res ->
+                                            scope.launch {
+                                                res.onSuccess { ran ->
+                                                    if (ran) {
+                                                        haptics.confirm()
+                                                        snackbarHostState.showSnackbar("数据库清理与残留页擦除完成")
+                                                    } else {
+                                                        snackbarHostState.showSnackbar("当前已有维护任务在运行")
+                                                    }
+                                                }.onFailure { err ->
+                                                    haptics.reject()
+                                                    snackbarHostState.showSnackbar(err.message ?: "数据库整理失败")
+                                                }
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        if (maintenanceState is dev.onlychat.app.data.db.MaintenanceState.Running)
+                                            "正在整理数据库…" else "清理数据库残留页 (VACUUM)"
+                                    )
                                 }
                             }
                         }
