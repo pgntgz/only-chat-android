@@ -7,6 +7,8 @@
 ## 0. 上下文压缩快速交接卡片 (Handoff Checkpoint)
 
 * **当前版本**：`v0.15.0` (`versionCode = 15`)，Git Tag `v0.15.0`
+* **远端仓库**：`https://github.com/pgntgz/only-chat-android`（`origin/master`）
+* **下一大版本计划**：[`docs/V1_0_0_PLAN.md`](docs/V1_0_0_PLAN.md)（`v1.0.0`：`Room 2.7 + sqlite-bundled` 原生 FTS5 分级检索、现代双轨真字重字体与中文排版规范、完整 GFM + Obsidian Callout + 排版协议模块、设置页 7 大分类重构与即时搜索）
 * **许可证**：`GNU AGPL-3.0-or-later`（根目录 [`LICENSE`](LICENSE)）
 * **稳定 APK 输出目录**：`releases/`（已列入 `.gitignore`）
   * **Release（推荐日常使用）**：`releases/OnlyChat-v0.15.0-release.apk`（R8 混淆压缩 + Baseline Profile，包名 `dev.onlychat.app`）
@@ -104,3 +106,10 @@
   * `versionCode = 15` / `versionName = "0.15.0"`；完整 Gradle 构建与单元测试一次通过（`2m 20s`，含新增 `SearchEngineTest`），导出 `releases/OnlyChat-v0.15.0-{debug,release}.apk`。
   * 安装至 `00152151L001330` 的 `dev.onlychat.app.debug`（未动正式包），真机截图确认 OpenRouter / NanoGPT / Google AI Studio / ZhiPu / OpenAI / Grok / Mistral Logo 全部完整清晰、`添加附件` MD3 底部面板美观可用、`SearchScreen` 高亮与加载条正常；`logcat` 零 OnlyChat 崩溃。
 * **备注/待微调**：`SettingsScreen` 中「聊天阅读背景」预览卡片宽度（`92.dp`）下「纸墨高对比」略截断为「纸墨高对」，后续可随小版本顺手放宽至 `100.dp`。
+
+### 2026-12-21 — Session #19 (上云备份与 `v1.0.0` 架构定稿)
+* **完成内容**：
+  1. 全面审计 Git 历史与追踪文件，确认零私人聊天备份、零 APK、零 API Key 泄露。
+  2. 创建公开远端仓库 `https://github.com/pgntgz/only-chat-android` 并推送改造前完整基线（`master` 与 `v0.1.0`–`v0.15.0` 全部 15 个 Tag）。
+  3. 编写 [`docs/V1_0_0_PLAN.md`](docs/V1_0_0_PLAN.md)，固化现状审计、FTS5 防伪命中 + 三层模糊检索架构、现代双轨真字重字体（更纱/思源/文泉驿）与首次引导、中文排版规范与纯视觉盘古之白、完整 GFM + Obsidian Callout + 排版协议模块、以及设置页分类重构 + 设置搜索的 4 阶段实施步骤。
+* **下一步**：用户执行 `/compact` 后，按 `docs/V1_0_0_PLAN.md` 从 Phase 1 开始逐步落地 `v1.0.0`。
