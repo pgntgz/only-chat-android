@@ -246,8 +246,12 @@ class ChatViewModel(
 
     private var activeStreamJob: Job? = null
     private val streamSeqCounter = java.util.concurrent.atomic.AtomicLong(0L)
-    private val markdownCache = HashMap<Pair<String, Int>, List<MarkdownBlock>>()
+    private val markdownCache = android.util.LruCache<String, List<MarkdownBlock>>(256)
     private val variantItemsCache = LinkedHashMap<VariantCacheKey, List<ChatListItem>>(256, 0.75f, true)
+    // Frozen prefix cache for smooth incremental streaming Markdown parsing
+    private var streamingCacheVariantId: String? = null
+    private var streamingFrozenCharLen: Int = 0
+    private var streamingFrozenBlocks: List<MarkdownBlock> = emptyList()
     private var lastTimelineNodesRef: List<MessageNodeWithVariants>? = null
     private var cachedTimelineEntries: List<TimelineEntry> = emptyList()
     private var cachedActiveContextTurns: Int = 0
@@ -280,10 +284,6 @@ class ChatViewModel(
 
     init {
         StreamKeepAliveService.onStopRequested = { stopStreaming() }
-        viewModelScope.launch {
-            repository.seedDefaultsIfNeeded()
-            repository.recoverStaleStreamingVariants()
-        }
 
         // Auto-select latest conversation if none active
         viewModelScope.launch {
@@ -606,11 +606,11 @@ class ChatViewModel(
 
         if (bodyText.isNotEmpty()) {
             val blocks = if (isThisStreaming) {
-                MarkdownParser.parse(bodyText, isStreaming = true)
+                parseStreamingMarkdownIncremental(variant.id, bodyText)
             } else {
-                val key = variant.id to bodyText.hashCode()
-                markdownCache.getOrPut(key) {
-                    MarkdownParser.parse(bodyText, isStreaming = false)
+                val key = "${variant.id}:${bodyText.length}:${bodyText.hashCode()}"
+                markdownCache.get(key) ?: MarkdownParser.parse(bodyText, isStreaming = false).also {
+                    markdownCache.put(key, it)
                 }
             }
             blocks.forEachIndexed { idx, block ->
@@ -646,6 +646,96 @@ class ChatViewModel(
             wireTraceJson = variant.wireTraceJson
         )
         return out
+    }
+
+    /**
+     * Incrementally parses streaming Markdown by freezing completed prefix blocks separated
+     * by a blank line outside fenced code blocks and `<details>` blocks.
+     * Prevents re-parsing 3,000+ chars on every 32ms frame and keeps earlier block references
+     * stable so Compose skips recomposing them (silky scrolling & zero anchor jitter).
+     */
+    private fun parseStreamingMarkdownIncremental(variantId: String, bodyText: String): List<MarkdownBlock> {
+        if (streamingCacheVariantId != variantId || bodyText.length < streamingFrozenCharLen) {
+            streamingCacheVariantId = variantId
+            streamingFrozenCharLen = 0
+            streamingFrozenBlocks = emptyList()
+        }
+        val safeSplit = findSafeStreamingSplit(bodyText, streamingFrozenCharLen)
+        if (safeSplit > streamingFrozenCharLen) {
+            val newlyClosedChunk = bodyText.substring(streamingFrozenCharLen, safeSplit)
+            val closedBlocks = MarkdownParser.parse(newlyClosedChunk, isStreaming = false)
+            if (closedBlocks.isNotEmpty()) {
+                streamingFrozenBlocks = streamingFrozenBlocks + closedBlocks
+                streamingFrozenCharLen = safeSplit
+            }
+        }
+        val tail = bodyText.substring(streamingFrozenCharLen)
+        val tailBlocks = if (tail.isNotEmpty()) {
+            MarkdownParser.parse(tail, isStreaming = true)
+        } else {
+            emptyList()
+        }
+        return if (streamingFrozenBlocks.isEmpty()) tailBlocks else streamingFrozenBlocks + tailBlocks
+    }
+
+    private fun findSafeStreamingSplit(text: String, fromIndex: Int): Int {
+        // Only freeze when we are well past the last blank line and not inside code/details/quote/table
+        var inFence = false
+        var fenceChar = '`'
+        var fenceLen = 0
+        var detailsDepth = 0
+        var lastSafe = fromIndex
+        var idx = 0
+        val len = text.length
+        while (idx < len) {
+            val nl = text.indexOf('\n', idx)
+            val lineEnd = if (nl >= 0) nl else len
+            val line = text.substring(idx, lineEnd)
+            val trim = line.trimStart()
+            if (!inFence) {
+                val marker = when {
+                    trim.startsWith("```") -> '`'
+                    trim.startsWith("~~~") -> '~'
+                    else -> null
+                }
+                if (marker != null) {
+                    val count = trim.takeWhile { it == marker }.length
+                    if (count >= 3) {
+                        inFence = true
+                        fenceChar = marker
+                        fenceLen = count
+                    }
+                } else {
+                    if (trim.startsWith("<details", ignoreCase = true)) detailsDepth++
+                    else if (trim.startsWith("</details", ignoreCase = true) && detailsDepth > 0) detailsDepth--
+                }
+            } else {
+                val count = trim.takeWhile { it == fenceChar }.length
+                if (count >= fenceLen && trim.drop(count).isBlank()) {
+                    inFence = false
+                }
+            }
+
+            if (!inFence && detailsDepth == 0 && nl >= 0 && line.isBlank() && nl + 1 > fromIndex) {
+                // Peek next line: avoid splitting inside consecutive blockquote/callout or table
+                val nextStart = nl + 1
+                if (nextStart < len) {
+                    val nextChar = text[nextStart]
+                    if (nextChar != '>' && nextChar != '|' && nextChar != ' ' && nextChar != '\t') {
+                        lastSafe = nextStart
+                    }
+                }
+            }
+            if (nl < 0) break
+            idx = nl + 1
+        }
+        return lastSafe
+    }
+
+    private fun clearStreamingMarkdownCache() {
+        streamingCacheVariantId = null
+        streamingFrozenCharLen = 0
+        streamingFrozenBlocks = emptyList()
     }
 
     private fun formatDetailedMetrics(usage: MessageUsage?): String? {
@@ -953,6 +1043,17 @@ class ChatViewModel(
             repository.updateVariantText(variantId, newText)
             repository.deleteNodesAfter(convId, node.nodeIndex)
             generateAssistantReply(convId, existingNodeId = null)
+        }
+    }
+
+    fun branchAndEditUserMessageAndResend(nodeId: String, newText: String) {
+        if (activeStreamJob?.isActive == true) return
+        val convId = activeConvId.value ?: return
+        viewModelScope.launch {
+            val newConv = repository.branchConversationAndEditUser(convId, nodeId, newText) ?: return@launch
+            activeConvId.value = newConv.id
+            statusBanner.value = "已在新分支「${newConv.title}」重发"
+            generateAssistantReply(newConv.id, existingNodeId = null)
         }
     }
 
@@ -1326,7 +1427,7 @@ class ChatViewModel(
 
                         val now = System.currentTimeMillis()
                         val isContentEvent = ev is StreamEvent.TextDelta || ev is StreamEvent.ReasoningDelta
-                        if ((isContentEvent && (lastUiEmit == 0L || now - lastUiEmit >= 40L)) ||
+                        if ((isContentEvent && (lastUiEmit == 0L || now - lastUiEmit >= 32L)) ||
                             ev is StreamEvent.Completed ||
                             ev is StreamEvent.Error
                         ) {
@@ -1406,6 +1507,7 @@ class ChatViewModel(
                     if (streamingOverlay.value?.variantId == placeholder.id) {
                         streamingOverlay.value = null
                     }
+                    clearStreamingMarkdownCache()
                     if (activeStreamJob === thisJob) {
                         activeStreamJob = null
                         StreamKeepAliveService.stop(appContext)
@@ -1745,6 +1847,7 @@ class ChatViewModel(
                     if (streamingOverlay.value?.variantId == placeholder.id) {
                         streamingOverlay.value = null
                     }
+                    clearStreamingMarkdownCache()
                     if (activeStreamJob === thisJob) {
                         activeStreamJob = null
                         StreamKeepAliveService.stop(appContext)

@@ -141,6 +141,7 @@ fun ChatScreen(
     onSwitchVariant: (String, Int) -> Unit,
     onEditMessage: (variantId: String, newText: String) -> Unit,
     onEditUserAndResend: (nodeId: String, variantId: String, newText: String) -> Unit,
+    onBranchAndEditUser: (nodeId: String, newText: String) -> Unit = { _, _ -> },
     onToggleBookmark: (nodeId: String, currentBookmarked: Boolean) -> Unit,
     onBranchFromNode: (nodeId: String) -> Unit,
     onDeleteNode: (String) -> Unit,
@@ -223,10 +224,10 @@ fun ChatScreen(
         }
     }
 
-    // Smart bottom-pinned auto-follow:
-    // - Keeps viewport pinned to the exact bottom while streaming content grows upward.
-    // - Immediately yields if the user manually scrolls up.
-    // - Re-anchors to the bottom when streaming finishes so finalizing Markdown never bounces to top.
+    // Smart visual-anchor bottom follow:
+    // - Yields IMMEDIATELY on any upward user drag or scroll away from bottom (zero yank-back).
+    // - Single-pass exact bottom offset pinning avoids `Int.MAX_VALUE / 4` layout clamp bounce.
+    // - Only re-enables bottom-pinning once the user actively settles at the bottom edge.
     val isAtBottom by remember {
         derivedStateOf {
             !listState.canScrollForward
@@ -237,31 +238,44 @@ fun ChatScreen(
     val userScrollMonitor = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput) {
-                    // available.y > 0 means dragging finger down = scrolling UP toward older messages
-                    if (available.y > 2f) {
-                        stickToBottom = false
-                    }
+                if (source == NestedScrollSource.UserInput && available.y > 0.5f) {
+                    stickToBottom = false
                 }
                 return Offset.Zero
             }
         }
     }
 
-    LaunchedEffect(isAtBottom, listState.isScrollInProgress) {
-        if (isAtBottom && !listState.isScrollInProgress) {
-            stickToBottom = true
-        }
+    LaunchedEffect(listState) {
+        snapshotFlow { Triple(listState.isScrollInProgress, listState.canScrollForward, listState.firstVisibleItemIndex) }
+            .collect { (scrolling, canGoForward, _) ->
+                if (scrolling && canGoForward) {
+                    stickToBottom = false
+                } else if (!scrolling && !canGoForward) {
+                    stickToBottom = true
+                }
+            }
     }
 
     val scrollToBottomExact: suspend () -> Unit = {
-        val total = listState.layoutInfo.totalItemsCount
+        val info = listState.layoutInfo
+        val total = info.totalItemsCount
         if (total > 0) {
-            listState.scrollToItem(index = total - 1, scrollOffset = Int.MAX_VALUE / 4)
+            val lastIdx = total - 1
+            val lastVisible = info.visibleItemsInfo.lastOrNull()
+            if (lastVisible != null && lastVisible.index == lastIdx) {
+                val viewportHeight = info.viewportEndOffset - info.viewportStartOffset
+                val desiredOffset = (lastVisible.size - viewportHeight + info.afterContentPadding).coerceAtLeast(0)
+                if (listState.firstVisibleItemIndex != lastIdx || listState.firstVisibleItemScrollOffset != desiredOffset) {
+                    listState.scrollToItem(index = lastIdx, scrollOffset = desiredOffset)
+                }
+            } else {
+                listState.scrollToItem(index = lastIdx, scrollOffset = Int.MAX_VALUE / 4)
+            }
         }
     }
 
-    // Track streaming completion/error transitions for haptics & final bottom anchor
+    // Track streaming completion/error transitions for haptics & single clean final anchor
     var wasStreaming by remember { mutableStateOf(false) }
     var hadErrorCount by remember { mutableStateOf(0) }
     val errorCount = state.errorCount
@@ -269,16 +283,13 @@ fun ChatScreen(
     LaunchedEffect(state.isStreaming) {
         if (state.isStreaming && !wasStreaming && stickToBottom && autoScrollStreaming) {
             withFrameNanos {}
-            scrollToBottomExact()
+            if (stickToBottom) scrollToBottomExact()
         }
         if (wasStreaming && !state.isStreaming) {
             if (errorCount > hadErrorCount) haptics.reject() else haptics.tick()
             if (stickToBottom && autoScrollStreaming) {
-                // Anchor after final persisted Markdown blocks finish layout so we never bounce to top
                 withFrameNanos {}
-                scrollToBottomExact()
-                withFrameNanos {}
-                scrollToBottomExact()
+                if (stickToBottom) scrollToBottomExact()
             }
         }
         wasStreaming = state.isStreaming
@@ -292,8 +303,7 @@ fun ChatScreen(
         }
     }
 
-    // Single unified bottom-pinning collector: reacts to streaming sequence ticks,
-    // new items, and measured height growth of the last visible item (line wrapping / code blocks).
+    // Single bottom-pinning collector during streaming: yields immediately if user drags up
     LaunchedEffect(autoScrollStreaming, state.isStreaming) {
         if (!autoScrollStreaming || !state.isStreaming) return@LaunchedEffect
         snapshotFlow {
@@ -301,9 +311,11 @@ fun ChatScreen(
             val last = info.visibleItemsInfo.lastOrNull()
             Triple(info.totalItemsCount, last?.index ?: -1, last?.size ?: 0)
         }.collect { (total, _, _) ->
-            if (stickToBottom && total > 0) {
+            if (stickToBottom && !listState.isScrollInProgress && total > 0) {
                 withFrameNanos {}
-                scrollToBottomExact()
+                if (stickToBottom && !listState.isScrollInProgress) {
+                    scrollToBottomExact()
+                }
             }
         }
     }
@@ -739,6 +751,9 @@ fun ChatScreen(
                         onOpenPolicy = { showPolicySheet = true }
                     )
                 } else {
+                    val lastUserNodeId = remember(state.items) {
+                        state.items.lastOrNull { it is ChatListItem.UserBubble }?.ownerNodeId
+                    }
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
@@ -785,17 +800,8 @@ fun ChatScreen(
                             key = { it.stableKey },
                             contentType = { it.contentType }
                         ) { item ->
-                            // Only animate top-level user/compaction bubbles; skip animateItem on assistant
-                            // parts so variant switches, regenerations, and streaming completion never overlap.
-                            val itemMod = when (item) {
-                                is ChatListItem.UserBubble,
-                                is ChatListItem.CompactionBlock -> Modifier.animateItem(
-                                    fadeInSpec = Motion.effectsDefault(),
-                                    placementSpec = Motion.spatialDefault(),
-                                    fadeOutSpec = Motion.effectsFast()
-                                )
-                                else -> Modifier
-                            }
+                            // Avoid animateItem placement animations so reading scroll anchors never drift
+                            val itemMod = Modifier
                             val isHighlighted = highlightedNodeId != null && item.ownerNodeId == highlightedNodeId
                             when (item) {
                                 is ChatListItem.UserBubble -> UserBubbleView(
@@ -803,13 +809,25 @@ fun ChatScreen(
                                     attachments = item.attachments,
                                     isBookmarked = item.isBookmarked,
                                     highlighted = isHighlighted,
+                                    showQuickEdit = item.nodeId == lastUserNodeId && !state.isStreaming,
+                                    onQuickEdit = {
+                                        editingTarget = MessageActionTarget(
+                                            nodeId = item.nodeId,
+                                            variantId = item.variantId,
+                                            isUser = true,
+                                            text = item.text,
+                                            isBookmarked = item.isBookmarked,
+                                            attachmentCount = item.attachments.size
+                                        )
+                                    },
                                     onLongClick = {
                                         actionTarget = MessageActionTarget(
                                             nodeId = item.nodeId,
                                             variantId = item.variantId,
                                             isUser = true,
                                             text = item.text,
-                                            isBookmarked = item.isBookmarked
+                                            isBookmarked = item.isBookmarked,
+                                            attachmentCount = item.attachments.size
                                         )
                                     },
                                     modifier = itemMod
@@ -995,6 +1013,7 @@ fun ChatScreen(
             isAnyStreaming = state.isStreaming,
             onSaveOnly = { updated -> onEditMessage(target.variantId, updated) },
             onSaveAndResend = { updated -> onEditUserAndResend(target.nodeId, target.variantId, updated) },
+            onBranchAndResend = { updated -> onBranchAndEditUser(target.nodeId, updated) },
             onDismiss = { editingTarget = null }
         )
     }
