@@ -740,6 +740,9 @@ fun ChatScreen(
                 if (state.items.isEmpty()) {
                     EmptyChatState(
                         modifier = Modifier.fillMaxSize(),
+                        assistantName = state.activeAssistant?.name ?: "默认助手",
+                        assistantDescription = state.activeAssistant?.description.orEmpty(),
+                        assistantAvatarPath = state.activeAssistant?.avatarPath,
                         modelName = state.activeModel?.displayName ?: "选择模型",
                         modelId = state.activeModel?.baseModelId,
                         providerType = providerType,

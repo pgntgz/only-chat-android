@@ -198,9 +198,10 @@ fun ConversationDrawerContent(
                             }
                         ) {
                             Icon(
-                                painter = painterResource(R.drawable.ic_edit),
-                                contentDescription = "编辑当前角色",
-                                modifier = Modifier.size(22.dp)
+                                painter = painterResource(R.drawable.ic_settings),
+                                contentDescription = "配置当前角色",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
