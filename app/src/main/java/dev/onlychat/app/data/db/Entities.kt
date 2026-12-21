@@ -1,9 +1,7 @@
 package dev.onlychat.app.data.db
 
-import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
-import androidx.room.Fts4
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import dev.onlychat.app.data.model.DEFAULT_ASSISTANT_ID
@@ -153,13 +151,6 @@ data class MessageVariantEntity(
     val isContextCheckpoint: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val finishedAt: Long? = null
-)
-
-@Fts4(contentEntity = MessageVariantEntity::class)
-@Entity(tableName = "message_variants_fts")
-data class MessageVariantFtsEntity(
-    @ColumnInfo(name = "plainText")
-    val plainText: String
 )
 
 data class ConversationSummary(

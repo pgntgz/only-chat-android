@@ -108,8 +108,12 @@ class MarkdownParserTest {
         val para = blocks[0] as MarkdownBlock.Paragraph
         assertTrue(para.spans.any { it is InlineSpan.Text && it.text == "\n" })
         val list = blocks[1] as MarkdownBlock.ListBlock
-        assertTrue((list.items[0].first() as InlineSpan.Text).text.startsWith("☑ "))
-        assertTrue((list.items[1].first() as InlineSpan.Text).text.startsWith("☐ "))
+        assertEquals(true, list.items[0].taskChecked)
+        assertEquals(false, list.items[1].taskChecked)
+        val firstItemText = ((list.items[0].blocks.first() as MarkdownBlock.Paragraph).spans.first() as InlineSpan.Text).text
+        val secondItemText = ((list.items[1].blocks.first() as MarkdownBlock.Paragraph).spans.first() as InlineSpan.Text).text
+        assertEquals("已完成", firstItemText)
+        assertEquals("待办", secondItemText)
         val code = blocks[2] as MarkdownBlock.CodeBlock
         assertEquals("val s = \"**（不要改）**\"", code.code)
     }

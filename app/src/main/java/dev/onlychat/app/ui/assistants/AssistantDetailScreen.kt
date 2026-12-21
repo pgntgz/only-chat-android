@@ -852,21 +852,14 @@ fun AssistantDetailScreen(
                                         border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                haptics.confirm()
+                                                attachedIds = attachedIds + mod.id
+                                            }
                                             .dragAndDropSource(
-                                                block = {
-                                                    detectTapGestures(
-                                                        onTap = {
-                                                            haptics.confirm()
-                                                            attachedIds = attachedIds + mod.id
-                                                        },
-                                                        onLongPress = {
-                                                            haptics.longPress()
-                                                            startTransfer(
-                                                                DragAndDropTransferData(
-                                                                    clipData = ClipData.newPlainText("module_id", mod.id)
-                                                                )
-                                                            )
-                                                        }
+                                                transferData = {
+                                                    DragAndDropTransferData(
+                                                        clipData = ClipData.newPlainText("module_id", mod.id)
                                                     )
                                                 }
                                             )

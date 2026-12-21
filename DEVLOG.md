@@ -6,17 +6,17 @@
 
 ## 0. 上下文压缩快速交接卡片 (Handoff Checkpoint)
 
-* **当前版本**：`v0.15.0` (`versionCode = 15`)，Git Tag `v0.15.0`
+* **当前版本**：`v1.0.0` (`versionCode = 100`)，Git Tag `v1.0.0`
 * **远端仓库**：`https://github.com/pgntgz/only-chat-android`（`origin/master`）
-* **下一大版本计划**：[`docs/V1_0_0_PLAN.md`](docs/V1_0_0_PLAN.md)（`v1.0.0`：`Room 2.7 + sqlite-bundled` 原生 FTS5 分级检索、现代双轨真字重字体与中文排版规范、完整 GFM + Obsidian Callout + 排版协议模块、设置页 7 大分类重构与即时搜索）
+* **关键架构文档**：[`docs/V1_0_0_PLAN.md`](docs/V1_0_0_PLAN.md)、[`docs/TYPOGRAPHY_SPEC.md`](docs/TYPOGRAPHY_SPEC.md)
 * **许可证**：`GNU AGPL-3.0-or-later`（根目录 [`LICENSE`](LICENSE)）
 * **稳定 APK 输出目录**：`releases/`（已列入 `.gitignore`）
-  * **Release（推荐日常使用）**：`releases/OnlyChat-v0.15.0-release.apk`（R8 混淆压缩 + Baseline Profile，包名 `dev.onlychat.app`）
-  * **Debug**：`releases/OnlyChat-v0.15.0-debug.apk`（包名 `dev.onlychat.app.debug`，可与 Release 并存、数据独立）
-* **工具链**：AGP `8.10.1`、`compileSdk = 36`、`minSdk = 29`、`targetSdk = 35`、Compose BOM `2025.10.00`、`material3 = 1.4.0`、`profileinstaller = 1.4.1`。
+  * **Release（推荐日常使用）**：`releases/OnlyChat-v1.0.0-release.apk`（R8 混淆压缩 + Baseline Profile，包名 `dev.onlychat.app`）
+  * **Debug**：`releases/OnlyChat-v1.0.0-debug.apk`（包名 `dev.onlychat.app.debug`，可与 Release 并存、数据独立）
+* **工具链**：AGP `8.10.1`、`compileSdk = 36`、`minSdk = 29`、`targetSdk = 35`、Compose BOM `2025.10.00`、`material3 = 1.4.0`、`Room = 2.7.2` + `androidx.sqlite:sqlite-bundled:2.5.2`、`commonmark = 0.24.0`（含 `tables` / `strikethrough` / `autolink`）、`commons-compress = 1.27.1` + `xz = 1.10`、`profileinstaller = 1.4.1`。
 * **本机已验证构建命令**（需 `BypassSandbox: true`）：
   ```bash
-  /home/archuser/.gradle/wrapper/dists/gradle-8.11.1-bin/bpt9gzteqjrbo1mjrsomdt32c/gradle-8.11.1/bin/gradle testDebugUnitTest assembleDebug assembleRelease exportDebugApk exportReleaseApk --no-daemon
+  /home/archuser/.gradle/wrapper/dists/gradle-8.11.1-bin/bpt9gzteqjrbo1mjrsomdt32c/gradle-8.11.1/bin/gradle -Djdk.tls.client.protocols=TLSv1.2 testDebugUnitTest assembleDebug assembleRelease exportDebugApk exportReleaseApk --no-daemon
   ```
 * **不可违背红线（Invariants）**：
   1. **严禁读取工作区内私人备份压缩包**（`cherry-studio.*.zip`、`rikkahub_backup_*.zip`）的任何聊天正文内容；绝不可提交进 Git。
@@ -25,16 +25,16 @@
   4. **ADB 安全**：`dev.onlychat.app`（正式）与 `dev.onlychat.app.debug`（调试）严格分离，未经允许不覆盖正式包。
 * **核心模块地图 (`app/src/main/java/dev/onlychat/app/`)**：
   * `data/model/`：`ApiPolicy.kt`、`ThinkingCapabilityRegistry.kt`、`MessageModels.kt`、`PromptAssembler.kt`
-  * `data/db/`：`Entities.kt`、`Daos.kt`（全 `@Upsert` 防级联误删 + 单词 `LIKE`/`IN` + 多词 `@RawQuery` 参数化 AND 搜索）、`OnlyChatDatabase.kt`（Room v5 + 无损迁移 1→2→3→4→5）
-  * `data/importer/`：`StreamingJsonReader.kt`、`CherryStudioImporter.kt`、`RikkaHubImporter.kt`、`ProviderRestoreHelper.kt`、`TavernCardParser.kt`（PNG `ccv3`/`chara` + JSON V1/V2/V3，忽略世界书）
-  * `data/prefs/`：`UiPrefs.kt`（主题/字体/阅读背景与自定义图片/搜索历史/上下文轮数与估算 Token 上限/辅助模型与思考档位）、`FontManager.kt`（思源/文泉驿一键下载 + 本地导入，`Font(file)` 正常合成粗体）、`BackgroundStorage.kt`（自定义背景图缩放缓存）
-  * `data/repository/`：`ChatRepository.kt`、`SearchQueryParser.kt`（多关键词分词/转义/SQL 构建/重叠高亮合并/居中摘要）
-  * `api/`：`RequestBuilder.kt`、`LlmStreamingClient.kt`（OkHttp SSE + 取消即 `call.cancel()`）
-  * `service/`：`StreamKeepAliveService.kt`（流式期间 `dataSync` 前台保活 + 通知栏停止）
-  * `ui/markdown/`：`MarkdownBlock.kt`、`MarkdownParser.kt`（CommonMark GFM + CJK 标点加粗归一化 + `<br>` + 任务列表）、`CodeHighlighter.kt`、`MarkdownBlockViews.kt`（`FontWeight.Bold` + 可点击 URL + 等列宽表格）
-  * `ui/chat/`：`ChatViewModel.kt`（LRU 扁平化缓存 + `NonCancellable` 取消落盘 + `appScope` 流式 + 统一 `runAuxPrompt` + Token 预算裁剪）、`ChatScreen.kt`（贴底随行数上推 + 结束防弹顶）、`ChatComponents.kt`、`Composer.kt`、`ConversationDrawer.kt`、`TimelineSheet.kt`、`CompactionSheet.kt`、`ModelPickerSheet.kt`
-  * `ui/assistants/`：`AssistantsScreen.kt`（角色/模块双页签 + 酒馆卡导入 + 重复角色一键合并）、`AssistantDetailScreen.kt`（折叠核心提示词 + AI 简介生成 + 默认模型与策略预设 + 拖拽/长按模块动效）
-  * `ui/home/`、`ui/search/`、`ui/settings/`、`ui/policy/`、`ui/inspector/`、`ui/common/`（含 `RoleAvatar.kt` 内存 LRU 缓存）
+  * `data/db/`：`Entities.kt`、`Daos.kt`（全 `@Upsert` 防级联误删 + `RoomRawQuery` + 键集分页索引回填）、`OnlyChatDatabase.kt`（Room **v6** + `BundledSQLiteDriver` + 迁移 1→6 + 独立原生 SQL `message_search_fts` FTS5 虚表，已彻底移除僵尸 `message_variants_fts`）
+  * `data/search/`：`CjkSearchNormalizer.kt`（NFKC + 轻量简繁折叠 + CJK 单字位置拆分）、`FtsQueryCompiler.kt`（短语防伪命中 + 2-gram 重叠模糊兜底）、`SearchIndexManager.kt`（事务同步 + 分批后台回填 + L1/L2/L3 三层检索漏斗）
+  * `data/importer/`：`StreamingJsonReader.kt`、`CherryStudioImporter.kt`、`RikkaHubImporter.kt`、`ProviderRestoreHelper.kt`、`TavernCardParser.kt`（使用 `useWriterConnection { immediateTransaction }` + 导入批量建 FTS5 索引）
+  * `data/prefs/`：`UiPrefs.kt`（双轨字体/排版开关/引导状态/FTS5 版本）、`FontManager.kt`（双轨真多字重 Regular+Bold，严格官方 GitHub 源 + `SevenZFile` 解包清理）、`BackgroundStorage.kt`
+  * `data/repository/`：`ChatRepository.kt`（FTS5 事务同步 + 预置「OnlyChat 排版协议（GFM + Callout）」模块）、`SearchQueryParser.kt`（简繁折叠高亮定位与居中摘要）
+  * `api/`、`service/`：`RequestBuilder.kt`、`LlmStreamingClient.kt`、`StreamKeepAliveService.kt`
+  * `ui/markdown/`：`MarkdownBlock.kt`、`MarkdownParser.kt`（完整 GFM 含 Autolink / 表格对齐 / 真嵌套列表 / 矢量任务清单 / `<details>` / 13 类 Obsidian Callout）、`PanguVisualSpacing.kt`（纯视觉 `letterSpacing`，零字符插入不污染复制）、`CodeHighlighter.kt`、`MarkdownBlockViews.kt`
+  * `ui/onboarding/`：`FontOnboardingScreen.kt`（现代中文排版预览 + 官方套装下载 + 跳过系统字体）
+  * `ui/settings/`：`SettingsRegistry.kt`（内存即时搜索注册表，中英/别名/拼音首字母）、`SettingsScreen.kt`（7 大分类主页）、`SettingsSubScreens.kt`（6 个独立二级页 + 脉冲高亮定位 + FTS5 状态/重建 + 缓存管理）
+  * `ui/chat/`、`ui/home/`、`ui/search/`、`ui/assistants/`、`ui/policy/`、`ui/inspector/`、`ui/common/`
 
 ---
 
@@ -113,3 +113,22 @@
   2. 创建公开远端仓库 `https://github.com/pgntgz/only-chat-android` 并推送改造前完整基线（`master` 与 `v0.1.0`–`v0.15.0` 全部 15 个 Tag）。
   3. 编写 [`docs/V1_0_0_PLAN.md`](docs/V1_0_0_PLAN.md)，固化现状审计、FTS5 防伪命中 + 三层模糊检索架构、现代双轨真字重字体（更纱/思源/文泉驿）与首次引导、中文排版规范与纯视觉盘古之白、完整 GFM + Obsidian Callout + 排版协议模块、以及设置页分类重构 + 设置搜索的 4 阶段实施步骤。
 * **下一步**：用户执行 `/compact` 后，按 `docs/V1_0_0_PLAN.md` 从 Phase 1 开始逐步落地 `v1.0.0`。
+
+### 2026-12-21 — Session #20 (`v1.0.0` 大版本架构改造落地)
+* **完成内容**：
+  1. **排版规范与 Room 2.7 / 原生 SQLite FTS5 地基** (`docs/TYPOGRAPHY_SPEC.md`, `gradle/libs.versions.toml`, `Entities.kt`, `OnlyChatDatabase.kt`, `Daos.kt`, `Migration5To6Test.kt`)：
+     * 固化 `docs/TYPOGRAPHY_SPEC.md`（中文文案规范、1.68×~1.69× 行高、标题亲密性、`LocaleList("zh-CN")`、`LineBreak.Paragraph`、OpenType 特性、纯视觉盘古之白、13 类 Callout 语义色板）。
+     * 升级至 `Room 2.7.2` + `androidx.sqlite:sqlite-bundled:2.5.2`，数据库升至 **v6**（`MIGRATION_5_6`）；移除僵尸 `MessageVariantFtsEntity` 并清理旧 FTS4 表/触发器；原生 SQL 创建独立 `message_search_fts` FTS5 虚表；导入器切换至 `useWriterConnection { immediateTransaction }`。
+  2. **FTS5 精准防伪命中 + 三层模糊检索与直达定位** (`CjkSearchNormalizer.kt`, `FtsQueryCompiler.kt`, `SearchIndexManager.kt`, `SearchScreen.kt`, `ChatScreen.kt`, `ChatViewModel.kt`, `FtsSearchEngineTest.kt`)：
+     * 实现 NFKC + 轻量简繁折叠 + CJK 单字位置拆分 + 短语邻接查询（彻底拦截单字伪命中）；实现 L1 单消息多词 BM25 / L2 同对话跨轮次交集 / L3 重叠 2-gram 模糊兜底。
+     * 搜索结果分级展示「精准匹配 / 跨轮次命中 / 模糊相关」；点击结果携带 `targetNodeId` 直达历史消息并短时脉冲高亮。
+  3. **双轨真多字重字体、首次引导与 GFM + Obsidian Callout** (`FontManager.kt`, `FontOnboardingScreen.kt`, `Type.kt`, `Theme.kt`, `MainActivity.kt`, `MarkdownBlock.kt`, `MarkdownParser.kt`, `PanguVisualSpacing.kt`, `MarkdownBlockViews.kt`, `MarkdownV2ParserTest.kt`)：
+     * 仅使用 **GitHub 官方上游源**（不切第三方镜像），支持更纱黑体 UI/Mono `v1.0.44`（`.7z` 自动解压 Regular+Bold 后删包，含全等宽切换）、思源黑体/等宽 Regular+Bold、文泉驿与本地导入；新增首次/可重入字体与排版引导页。
+     * 完整升级 GFM（Autolink、表格对齐 + `tnum` + 横滚渐变提示、真嵌套列表、矢量任务清单、`<details><summary>`）、13 类 Obsidian Callout（含别名与 `+/-` 折叠，零 Emoji）及纯视觉层「盘古之白」（零字符插入、跳过代码/链接、不污染复制）；预置「OnlyChat 排版协议（GFM + Callout）」提示词模块。
+  4. **设置页 7 大分类重构、即时搜索与遗留清理** (`SettingsRegistry.kt`, `SettingsScreen.kt`, `SettingsSubScreens.kt`, `OnlyChatApp.kt`, `SettingsRegistryTest.kt`)：
+     * 拆分为 7 大分类入口 + 6 个独立二级页，顶部常驻设置搜索栏（中英/别名/拼音首字母）支持跨页直达、脉冲高亮并自动收起键盘。
+     * 修复背景预览卡片宽度 `92.dp → 100.dp` 防截断，清理全部 4 处 `LocalClipboardManager` 与 1 处 `dragAndDropSource` 弃用调用。
+* **验证结果**：
+  * `versionCode = 100` / `versionName = "1.0.0"`；完整 Gradle 构建、R8 Release 压缩与全量单元测试（含新增 4 套测试）一次通过，导出 `releases/OnlyChat-v1.0.0-debug.apk`（45 MB）与 `releases/OnlyChat-v1.0.0-release.apk`（12 MB）。
+  * 安装至 `00152151L001330` 的 `dev.onlychat.app.debug`（未动正式包），`MIGRATION_5_6` 无损升级并在数秒内完成 **30,314 条**历史记录 FTS5 索引构建；实测 `openrouter` 秒搜、`pgzb` 拼音首字母直达高亮与键盘收起、字体引导与外观设置截图复核零崩溃零截断。
+* **下一步**：请用户体验 `v1.0.0`；如需将稳定版 Release APK 同步覆盖安装至正式包 `dev.onlychat.app`，请明确告知后执行。

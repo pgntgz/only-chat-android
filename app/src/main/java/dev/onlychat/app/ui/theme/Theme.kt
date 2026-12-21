@@ -11,6 +11,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -246,6 +247,8 @@ fun OnlyChatTheme(
     colorPreset: AppColorPreset = AppColorPreset.DYNAMIC,
     pureBlack: Boolean = false,
     fontFamily: FontFamily = FontFamily.Default,
+    codeFontFamily: FontFamily = FontFamily.Monospace,
+    typographyOptions: TypographyOptions = TypographyOptions(),
     content: @Composable () -> Unit
 ) {
     val darkTheme = resolveDarkTheme(themeMode)
@@ -265,12 +268,19 @@ fun OnlyChatTheme(
         AppColorPreset.DUSK_ROSE -> if (darkTheme) DuskRoseDarkColors else DuskRoseLightColors
     }
     val colorScheme = if (darkTheme && pureBlack) baseScheme.withPureBlack() else baseScheme
-    val typography = remember(fontFamily) { buildOnlyChatTypography(fontFamily) }
+    val typography = remember(fontFamily, typographyOptions.punctuationCompression) {
+        buildOnlyChatTypography(fontFamily, typographyOptions)
+    }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = typography,
-        shapes = OnlyChatShapes,
-        content = content
-    )
+    CompositionLocalProvider(
+        LocalCodeFontFamily provides codeFontFamily,
+        LocalTypographyOptions provides typographyOptions
+    ) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = typography,
+            shapes = OnlyChatShapes,
+            content = content
+        )
+    }
 }

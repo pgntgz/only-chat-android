@@ -36,6 +36,8 @@ import dev.onlychat.app.data.prefs.AuxThinkingMode
 import dev.onlychat.app.data.prefs.UiPrefs
 import dev.onlychat.app.data.repository.ChatRepository
 import dev.onlychat.app.data.repository.SearchQueryParser
+import dev.onlychat.app.data.search.SearchIndexState
+import dev.onlychat.app.data.search.SearchMatchTier
 import dev.onlychat.app.ui.markdown.MarkdownBlock
 import dev.onlychat.app.ui.markdown.MarkdownParser
 import kotlinx.coroutines.CoroutineScope
@@ -166,7 +168,11 @@ data class StreamingSnapshot(
 @Immutable
 data class SearchUiResult(
     val summary: ConversationSummary,
-    val snippet: String? = null
+    val snippet: String? = null,
+    val targetNodeId: String? = null,
+    val matchTier: SearchMatchTier = SearchMatchTier.EXACT,
+    val isCrossMessage: Boolean = false,
+    val matchedTerms: List<String> = emptyList()
 )
 
 @Immutable
@@ -198,7 +204,8 @@ data class ChatUiState(
     val streamingVariantId: String? = null,
     val streamingSeq: Long = 0L,
     val inspectingWireTrace: WireTrace? = null,
-    val statusBanner: String? = null
+    val statusBanner: String? = null,
+    val pendingJumpNodeId: String? = null
 )
 
 private data class VariantCacheKey(
@@ -233,6 +240,9 @@ class ChatViewModel(
     private var searchJob: Job? = null
     private val inspectingWireTrace = MutableStateFlow<WireTrace?>(null)
     private val statusBanner = MutableStateFlow<String?>(null)
+    private val pendingJumpNodeId = MutableStateFlow<String?>(null)
+
+    val searchIndexState: StateFlow<SearchIndexState> = repository.searchIndexState
 
     private var activeStreamJob: Job? = null
     private val streamSeqCounter = java.util.concurrent.atomic.AtomicLong(0L)
@@ -388,7 +398,8 @@ class ChatViewModel(
                     streamingVariantId = streamSnap?.variantId,
                     streamingSeq = streamSnap?.seq ?: 0L,
                     inspectingWireTrace = wire,
-                    statusBanner = banner
+                    statusBanner = banner,
+                    pendingJumpNodeId = pendingJumpNodeId.value
                 )
             }.collect { state ->
                 _uiState.value = state
@@ -647,13 +658,31 @@ class ChatViewModel(
         return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
     }
 
-    fun selectConversation(id: String) {
+    fun selectConversation(id: String, targetNodeId: String? = null) {
+        pendingJumpNodeId.value = targetNodeId
         if (activeConvId.value != id) {
             stopStreaming()
             activeConvId.value = id
             summaries.value.firstOrNull { it.id == id }?.let { sum ->
                 selectedAssistantFilterId.value = sum.assistantId
             }
+        } else if (targetNodeId != null) {
+            // Re-emit uiState so ChatScreen triggers the jump even within the same conversation
+            _uiState.value = _uiState.value.copy(pendingJumpNodeId = targetNodeId)
+        }
+    }
+
+    fun consumePendingJumpNode() {
+        pendingJumpNodeId.value = null
+        if (_uiState.value.pendingJumpNodeId != null) {
+            _uiState.value = _uiState.value.copy(pendingJumpNodeId = null)
+        }
+    }
+
+    fun rebuildSearchIndex(onComplete: ((Result<Int>) -> Unit)? = null) {
+        viewModelScope.launch {
+            val res = repository.rebuildSearchIndex()
+            onComplete?.invoke(res)
         }
     }
 
@@ -786,24 +815,21 @@ class ChatViewModel(
         isSearching.value = true
         searchJob = viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                repository.searchConversationsV2(cleaned, assistantId)
+                repository.searchConversationsFts(cleaned, assistantId)
             }
             if (searchQuery.value != cleaned) return@launch
-            result.onSuccess { rows ->
-                val terms = SearchQueryParser.tokenize(cleaned)
-                val uiList = rows.map { row ->
-                    val summary = ConversationSummary(
-                        id = row.id,
-                        title = row.title,
-                        preview = row.preview,
-                        isPinned = row.isPinned,
-                        updatedAt = row.updatedAt,
-                        assistantId = row.assistantId,
-                        activeProviderId = row.activeProviderId,
-                        activeModelId = row.activeModelId
+            result.onSuccess { hits ->
+                val uiList = hits.map { hit ->
+                    val terms = hit.matchedTerms.ifEmpty { SearchQueryParser.tokenize(cleaned) }
+                    val snippet = hit.snippet?.let { SearchQueryParser.buildCenteredSnippet(it, terms) }
+                    SearchUiResult(
+                        summary = hit.summary,
+                        snippet = snippet,
+                        targetNodeId = hit.targetNodeId,
+                        matchTier = hit.matchTier,
+                        isCrossMessage = hit.isCrossMessage,
+                        matchedTerms = terms
                     )
-                    val snippet = row.matchedText?.let { SearchQueryParser.buildCenteredSnippet(it, terms) }
-                    SearchUiResult(summary = summary, snippet = snippet)
                 }
                 searchResults.value = uiList.map { it.summary }
                 searchUiResults.value = uiList

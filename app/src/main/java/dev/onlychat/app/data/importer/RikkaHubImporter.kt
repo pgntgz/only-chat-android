@@ -1,12 +1,14 @@
 package dev.onlychat.app.data.importer
 
 import android.database.sqlite.SQLiteDatabase
-import androidx.room.withTransaction
+import androidx.room.immediateTransaction
+import androidx.room.useWriterConnection
 import dev.onlychat.app.data.db.AssistantEntity
 import dev.onlychat.app.data.db.ConversationEntity
 import dev.onlychat.app.data.db.MessageNodeEntity
 import dev.onlychat.app.data.db.MessageVariantEntity
 import dev.onlychat.app.data.db.OnlyChatDatabase
+import dev.onlychat.app.data.search.SearchIndexManager
 import dev.onlychat.app.data.model.MessagePart
 import dev.onlychat.app.data.model.MessageRole
 import dev.onlychat.app.data.model.MessageUsage
@@ -43,7 +45,8 @@ internal data class ParsedRikkaVariant(
 
 class RikkaHubImporter(
     private val db: OnlyChatDatabase,
-    private val cacheDir: File
+    private val cacheDir: File,
+    private val searchIndexManager: SearchIndexManager? = null
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = false }
 
@@ -297,15 +300,22 @@ class RikkaHubImporter(
                     }
 
                     if (convBatch.isNotEmpty() || overwriteConvIds.isNotEmpty()) {
-                        db.withTransaction {
-                            for (cid in overwriteConvIds) {
-                                db.messageDao().deleteAllNodesForConversation(cid)
+                        db.useWriterConnection { transactor ->
+                            transactor.immediateTransaction {
+                                for (cid in overwriteConvIds) {
+                                    db.messageDao().deleteAllNodesForConversation(cid)
+                                }
+                                for (conv in convBatch) {
+                                    db.conversationDao().upsert(conv)
+                                }
+                                if (nodeBatch.isNotEmpty()) db.messageDao().insertNodes(nodeBatch)
+                                if (variantBatch.isNotEmpty()) db.messageDao().insertVariants(variantBatch)
                             }
-                            for (conv in convBatch) {
-                                db.conversationDao().upsert(conv)
-                            }
-                            if (nodeBatch.isNotEmpty()) db.messageDao().insertNodes(nodeBatch)
-                            if (variantBatch.isNotEmpty()) db.messageDao().insertVariants(variantBatch)
+                        }
+                        searchIndexManager?.let { indexer ->
+                            for (cid in overwriteConvIds) indexer.deleteConversation(cid)
+                            val assistantMap = convBatch.associate { it.id to it.assistantId }
+                            indexer.indexImportBatch(convBatch.toList(), variantBatch.toList(), assistantMap)
                         }
                     }
 

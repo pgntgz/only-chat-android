@@ -66,6 +66,8 @@ import dev.onlychat.app.R
 import dev.onlychat.app.data.db.AssistantEntity
 import dev.onlychat.app.data.db.ConversationSummary
 import dev.onlychat.app.data.repository.SearchQueryParser
+import dev.onlychat.app.data.search.SearchIndexState
+import dev.onlychat.app.data.search.SearchMatchTier
 import dev.onlychat.app.ui.chat.SearchUiResult
 import dev.onlychat.app.ui.common.RoleAvatar
 import dev.onlychat.app.ui.common.rememberHaptics
@@ -85,12 +87,13 @@ fun SearchScreen(
     searchUiResults: List<SearchUiResult>,
     isSearching: Boolean,
     searchError: String?,
+    searchIndexState: SearchIndexState = SearchIndexState(isReady = true),
     searchHistory: List<String> = emptyList(),
     onAddHistory: (String) -> Unit = {},
     onRemoveHistory: (String) -> Unit = {},
     onClearHistory: () -> Unit = {},
     onSearch: (query: String, assistantId: String?) -> Unit,
-    onSelectConversation: (String) -> Unit,
+    onSelectConversation: (conversationId: String, targetNodeId: String?) -> Unit,
     onBack: () -> Unit
 ) {
     val haptics = rememberHaptics()
@@ -388,6 +391,34 @@ fun SearchScreen(
                 }
             }
 
+            if (searchIndexState.isIndexing) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val progress = if (searchIndexState.totalCount > 0) {
+                            (searchIndexState.indexedCount.toFloat() / searchIndexState.totalCount.toFloat()).coerceIn(0f, 1f)
+                        } else 0f
+                        Text(
+                            text = "正在建立 FTS5 搜索索引（${searchIndexState.indexedCount} / ${searchIndexState.totalCount}）…",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.fillMaxWidth().height(3.dp)
+                        )
+                    }
+                }
+            }
+
             if (!searchError.isNullOrBlank()) {
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer,
@@ -439,27 +470,33 @@ fun SearchScreen(
                         }
                     }
                 }
+                val exactItems = displayItems.filter { it.matchTier == SearchMatchTier.EXACT }
+                val fuzzyItems = displayItems.filter { it.matchTier == SearchMatchTier.FUZZY }
+                val showTierHeaders = queryTerms.isNotEmpty() && fuzzyItems.isNotEmpty()
+
+                if (showTierHeaders && exactItems.isNotEmpty()) {
+                    item(key = "header_exact", contentType = "header") {
+                        Text(
+                            text = "精准匹配（${exactItems.size}）",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 2.dp)
+                        )
+                    }
+                }
+
                 items(
-                    items = displayItems,
+                    items = if (showTierHeaders) exactItems else displayItems,
                     key = { it.summary.id },
                     contentType = { "result" }
                 ) { item ->
-                    val summary = item.summary
-                    val role = assistantById[summary.assistantId]
-                    val roleName = role?.name
-                    val timeText = remember(summary.updatedAt) {
-                        if (summary.updatedAt > 0L) dateFmt.format(Date(summary.updatedAt)) else "更早"
-                    }
-                    val titleAnnotated = remember(summary.title, queryTerms, highlightBg, highlightFg) {
-                        highlightText(summary.title.ifBlank { "新对话" }, queryTerms, highlightBg, highlightFg)
-                    }
-                    val snippetRaw = item.snippet?.takeIf { it.isNotBlank() } ?: summary.preview
-                    val snippetAnnotated = remember(snippetRaw, queryTerms, highlightBg, highlightFg) {
-                        highlightText(snippetRaw, queryTerms, highlightBg, highlightFg)
-                    }
-                    val interaction = remember { MutableInteractionSource() }
-
-                    Surface(
+                    SearchResultCard(
+                        item = item,
+                        role = assistantById[item.summary.assistantId],
+                        queryTerms = queryTerms,
+                        dateFmt = dateFmt,
+                        highlightBg = highlightBg,
+                        highlightFg = highlightFg,
                         onClick = {
                             haptics.tick()
                             if (trimmedQuery.isNotEmpty()) {
@@ -467,76 +504,173 @@ fun SearchScreen(
                             }
                             focusManager.clearFocus()
                             keyboardController?.hide()
-                            onSelectConversation(summary.id)
-                        },
-                        interactionSource = interaction,
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.26f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .animateItem(
-                                fadeInSpec = Motion.effectsDefault(),
-                                placementSpec = Motion.spatialDefault(),
-                                fadeOutSpec = Motion.effectsFast()
-                            )
-                            .pressScale(interaction, targetScale = 0.98f)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = titleAnnotated,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = timeText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
-                                )
-                            }
-                            if (snippetRaw.isNotBlank()) {
-                                Text(
-                                    text = snippetAnnotated,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (!roleName.isNullOrBlank()) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    RoleAvatar(
-                                        name = roleName,
-                                        avatarPath = role?.avatarPath,
-                                        size = 16.dp
-                                    )
-                                    Text(
-                                        text = roleName,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
+                            onSelectConversation(item.summary.id, item.targetNodeId)
                         }
+                    )
+                }
+
+                if (showTierHeaders) {
+                    item(key = "header_fuzzy", contentType = "header") {
+                        Text(
+                            text = "模糊相关（${fuzzyItems.size}）· 基于 2-gram 重叠召回",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 4.dp, top = 12.dp, bottom = 2.dp)
+                        )
                     }
+                    items(
+                        items = fuzzyItems,
+                        key = { "fz_${it.summary.id}" },
+                        contentType = { "result" }
+                    ) { item ->
+                        SearchResultCard(
+                            item = item,
+                            role = assistantById[item.summary.assistantId],
+                            queryTerms = item.matchedTerms.ifEmpty { queryTerms },
+                            dateFmt = dateFmt,
+                            highlightBg = MaterialTheme.colorScheme.secondaryContainer,
+                            highlightFg = MaterialTheme.colorScheme.onSecondaryContainer,
+                            onClick = {
+                                haptics.tick()
+                                if (trimmedQuery.isNotEmpty()) {
+                                    onAddHistory(trimmedQuery)
+                                }
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                                onSelectConversation(item.summary.id, item.targetNodeId)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchResultCard(
+    item: SearchUiResult,
+    role: AssistantEntity?,
+    queryTerms: List<String>,
+    dateFmt: SimpleDateFormat,
+    highlightBg: Color,
+    highlightFg: Color,
+    onClick: () -> Unit
+) {
+    val summary = item.summary
+    val roleName = role?.name
+    val effectiveTerms = item.matchedTerms.ifEmpty { queryTerms }
+    val timeText = remember(summary.updatedAt) {
+        if (summary.updatedAt > 0L) dateFmt.format(Date(summary.updatedAt)) else "更早"
+    }
+    val titleAnnotated = remember(summary.title, effectiveTerms, highlightBg, highlightFg) {
+        highlightText(summary.title.ifBlank { "新对话" }, effectiveTerms, highlightBg, highlightFg)
+    }
+    val snippetRaw = item.snippet?.takeIf { it.isNotBlank() } ?: summary.preview
+    val snippetAnnotated = remember(snippetRaw, effectiveTerms, highlightBg, highlightFg) {
+        highlightText(snippetRaw, effectiveTerms, highlightBg, highlightFg)
+    }
+    val interaction = remember { MutableInteractionSource() }
+
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.26f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .pressScale(interaction, targetScale = 0.98f)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = titleAnnotated,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = timeText,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                )
+            }
+            if (snippetRaw.isNotBlank()) {
+                Text(
+                    text = snippetAnnotated,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (!roleName.isNullOrBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        RoleAvatar(
+                            name = roleName,
+                            avatarPath = role?.avatarPath,
+                            size = 16.dp
+                        )
+                        Text(
+                            text = roleName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                if (item.isCrossMessage) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = "跨轮次命中",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
+                } else if (item.matchTier == SearchMatchTier.FUZZY) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = "模糊相关",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
+                } else if (item.targetNodeId != null) {
+                    Text(
+                        text = "直达消息",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                    )
                 }
             }
         }

@@ -12,15 +12,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Density
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.onlychat.app.data.prefs.FontManager
+import dev.onlychat.app.data.prefs.FontTrack
 import dev.onlychat.app.ui.OnlyChatApp
 import dev.onlychat.app.ui.chat.ChatViewModel
 import dev.onlychat.app.ui.common.LocalHapticsEnabled
 import dev.onlychat.app.ui.theme.OnlyChatTheme
+import dev.onlychat.app.ui.theme.TypographyOptions
 import dev.onlychat.app.ui.theme.resolveDarkTheme
 
 class MainActivity : ComponentActivity() {
@@ -34,11 +35,25 @@ class MainActivity : ComponentActivity() {
             val pureBlack by app.uiPrefs.pureBlack.collectAsStateWithLifecycle()
             val hapticsEnabled by app.uiPrefs.haptics.collectAsStateWithLifecycle()
             val fontScale by app.uiPrefs.fontScale.collectAsStateWithLifecycle()
-            val customFontFile by app.uiPrefs.customFontFile.collectAsStateWithLifecycle()
+            val uiFontId by app.uiPrefs.uiFontId.collectAsStateWithLifecycle()
+            val codeFontId by app.uiPrefs.codeFontId.collectAsStateWithLifecycle()
+            val panguSpacing by app.uiPrefs.panguSpacingEnabled.collectAsStateWithLifecycle()
+            val punctCompression by app.uiPrefs.punctuationCompressionEnabled.collectAsStateWithLifecycle()
+            val codeLigatures by app.uiPrefs.codeLigaturesEnabled.collectAsStateWithLifecycle()
+
             val context = LocalContext.current
-            val appFontFamily = remember(customFontFile) {
-                if (customFontFile.isBlank()) FontFamily.Default
-                else FontManager.loadFontFamily(context, customFontFile)
+            val uiFontFamily = remember(uiFontId) {
+                FontManager.loadFontFamilyForId(context, uiFontId, FontTrack.UI)
+            }
+            val codeFontFamily = remember(codeFontId) {
+                FontManager.loadFontFamilyForId(context, codeFontId, FontTrack.CODE)
+            }
+            val typographyOptions = remember(panguSpacing, punctCompression, codeLigatures) {
+                TypographyOptions(
+                    panguSpacing = panguSpacing,
+                    punctuationCompression = punctCompression,
+                    codeLigatures = codeLigatures
+                )
             }
             val darkTheme = resolveDarkTheme(themeMode)
             val baseDensity = LocalDensity.current
@@ -70,7 +85,9 @@ class MainActivity : ComponentActivity() {
                     themeMode = themeMode,
                     colorPreset = colorPreset,
                     pureBlack = pureBlack,
-                    fontFamily = appFontFamily
+                    fontFamily = uiFontFamily,
+                    codeFontFamily = codeFontFamily,
+                    typographyOptions = typographyOptions
                 ) {
                     val vm: ChatViewModel = viewModel(
                         factory = ChatViewModel.Factory(

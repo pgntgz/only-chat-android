@@ -120,6 +120,46 @@ class UiPrefs(context: Context) {
     private val _customFontLabel = MutableStateFlow(prefs.getString(KEY_CUSTOM_FONT_LABEL, "").orEmpty())
     val customFontLabel: StateFlow<String> = _customFontLabel.asStateFlow()
 
+    // v1.0.0 dual-track font & modern Chinese typography prefs
+    private val _uiFontId = MutableStateFlow(
+        prefs.getString(KEY_UI_FONT_ID, null)?.takeIf { it.isNotBlank() }
+            ?: prefs.getString(KEY_CUSTOM_FONT_FILE, "").orEmpty().let { legacy ->
+                if (legacy.isNotBlank()) "custom:$legacy" else "system"
+            }
+    )
+    val uiFontId: StateFlow<String> = _uiFontId.asStateFlow()
+
+    private val _uiFontLabel = MutableStateFlow(
+        prefs.getString(KEY_UI_FONT_LABEL, null)?.takeIf { it.isNotBlank() }
+            ?: prefs.getString(KEY_CUSTOM_FONT_LABEL, "").orEmpty().ifBlank { "系统默认" }
+    )
+    val uiFontLabel: StateFlow<String> = _uiFontLabel.asStateFlow()
+
+    private val _codeFontId = MutableStateFlow(
+        prefs.getString(KEY_CODE_FONT_ID, "system_mono").orEmpty().ifBlank { "system_mono" }
+    )
+    val codeFontId: StateFlow<String> = _codeFontId.asStateFlow()
+
+    private val _codeFontLabel = MutableStateFlow(
+        prefs.getString(KEY_CODE_FONT_LABEL, "系统等宽").orEmpty().ifBlank { "系统等宽" }
+    )
+    val codeFontLabel: StateFlow<String> = _codeFontLabel.asStateFlow()
+
+    private val _panguSpacingEnabled = MutableStateFlow(prefs.getBoolean(KEY_PANGU_SPACING, true))
+    val panguSpacingEnabled: StateFlow<Boolean> = _panguSpacingEnabled.asStateFlow()
+
+    private val _punctuationCompressionEnabled = MutableStateFlow(prefs.getBoolean(KEY_PUNCT_COMPRESSION, true))
+    val punctuationCompressionEnabled: StateFlow<Boolean> = _punctuationCompressionEnabled.asStateFlow()
+
+    private val _codeLigaturesEnabled = MutableStateFlow(prefs.getBoolean(KEY_CODE_LIGATURES, true))
+    val codeLigaturesEnabled: StateFlow<Boolean> = _codeLigaturesEnabled.asStateFlow()
+
+    private val _fontOnboardingCompleted = MutableStateFlow(prefs.getBoolean(KEY_FONT_ONBOARDING_DONE, false))
+    val fontOnboardingCompleted: StateFlow<Boolean> = _fontOnboardingCompleted.asStateFlow()
+
+    private val _ftsIndexVersion = MutableStateFlow(prefs.getInt(KEY_FTS_INDEX_VERSION, 0))
+    val ftsIndexVersion: StateFlow<Int> = _ftsIndexVersion.asStateFlow()
+
     private val _pureBlack = MutableStateFlow(prefs.getBoolean(KEY_PURE_BLACK, false))
     val pureBlack: StateFlow<Boolean> = _pureBlack.asStateFlow()
 
@@ -238,19 +278,87 @@ class UiPrefs(context: Context) {
     fun setCustomFont(fileName: String, label: String) {
         _customFontFile.value = fileName
         _customFontLabel.value = label
+        val id = if (fileName.isNotBlank()) "custom:$fileName" else "system"
+        _uiFontId.value = id
+        _uiFontLabel.value = label.ifBlank { "系统默认" }
         prefs.edit()
             .putString(KEY_CUSTOM_FONT_FILE, fileName)
             .putString(KEY_CUSTOM_FONT_LABEL, label)
+            .putString(KEY_UI_FONT_ID, id)
+            .putString(KEY_UI_FONT_LABEL, label.ifBlank { "系统默认" })
             .apply()
     }
 
     fun clearCustomFont() {
         _customFontFile.value = ""
         _customFontLabel.value = ""
+        _uiFontId.value = "system"
+        _uiFontLabel.value = "系统默认"
         prefs.edit()
             .remove(KEY_CUSTOM_FONT_FILE)
             .remove(KEY_CUSTOM_FONT_LABEL)
+            .putString(KEY_UI_FONT_ID, "system")
+            .putString(KEY_UI_FONT_LABEL, "系统默认")
             .apply()
+    }
+
+    fun setUiFont(fontId: String, label: String) {
+        val cleanId = fontId.ifBlank { "system" }
+        val cleanLabel = label.ifBlank { "系统默认" }
+        _uiFontId.value = cleanId
+        _uiFontLabel.value = cleanLabel
+        val editor = prefs.edit()
+            .putString(KEY_UI_FONT_ID, cleanId)
+            .putString(KEY_UI_FONT_LABEL, cleanLabel)
+        if (cleanId.startsWith("custom:")) {
+            val file = cleanId.removePrefix("custom:")
+            _customFontFile.value = file
+            _customFontLabel.value = cleanLabel
+            editor.putString(KEY_CUSTOM_FONT_FILE, file)
+            editor.putString(KEY_CUSTOM_FONT_LABEL, cleanLabel)
+        } else {
+            _customFontFile.value = ""
+            _customFontLabel.value = ""
+            editor.remove(KEY_CUSTOM_FONT_FILE)
+            editor.remove(KEY_CUSTOM_FONT_LABEL)
+        }
+        editor.apply()
+    }
+
+    fun setCodeFont(fontId: String, label: String) {
+        val cleanId = fontId.ifBlank { "system_mono" }
+        val cleanLabel = label.ifBlank { "系统等宽" }
+        _codeFontId.value = cleanId
+        _codeFontLabel.value = cleanLabel
+        prefs.edit()
+            .putString(KEY_CODE_FONT_ID, cleanId)
+            .putString(KEY_CODE_FONT_LABEL, cleanLabel)
+            .apply()
+    }
+
+    fun setPanguSpacingEnabled(enabled: Boolean) {
+        _panguSpacingEnabled.value = enabled
+        prefs.edit().putBoolean(KEY_PANGU_SPACING, enabled).apply()
+    }
+
+    fun setPunctuationCompressionEnabled(enabled: Boolean) {
+        _punctuationCompressionEnabled.value = enabled
+        prefs.edit().putBoolean(KEY_PUNCT_COMPRESSION, enabled).apply()
+    }
+
+    fun setCodeLigaturesEnabled(enabled: Boolean) {
+        _codeLigaturesEnabled.value = enabled
+        prefs.edit().putBoolean(KEY_CODE_LIGATURES, enabled).apply()
+    }
+
+    fun setFontOnboardingCompleted(completed: Boolean) {
+        _fontOnboardingCompleted.value = completed
+        prefs.edit().putBoolean(KEY_FONT_ONBOARDING_DONE, completed).apply()
+    }
+
+    fun setFtsIndexVersion(version: Int) {
+        _ftsIndexVersion.value = version
+        prefs.edit().putInt(KEY_FTS_INDEX_VERSION, version).apply()
     }
 
     fun setPureBlack(enabled: Boolean) {
@@ -366,6 +474,15 @@ class UiPrefs(context: Context) {
         const val KEY_COLOR_PRESET = "color_preset"
         const val KEY_CUSTOM_FONT_FILE = "custom_font_file"
         const val KEY_CUSTOM_FONT_LABEL = "custom_font_label"
+        const val KEY_UI_FONT_ID = "ui_font_id"
+        const val KEY_UI_FONT_LABEL = "ui_font_label"
+        const val KEY_CODE_FONT_ID = "code_font_id"
+        const val KEY_CODE_FONT_LABEL = "code_font_label"
+        const val KEY_PANGU_SPACING = "pangu_spacing_enabled"
+        const val KEY_PUNCT_COMPRESSION = "punctuation_compression_enabled"
+        const val KEY_CODE_LIGATURES = "code_ligatures_enabled"
+        const val KEY_FONT_ONBOARDING_DONE = "font_onboarding_completed"
+        const val KEY_FTS_INDEX_VERSION = "fts_index_version"
         const val KEY_PURE_BLACK = "pure_black"
         const val KEY_HAPTICS = "haptics"
         const val KEY_FONT_SCALE = "font_scale"

@@ -371,10 +371,10 @@ fun ImportScreen(
                                 val res = runCatching {
                                     when (scan.source) {
                                         BackupSource.CHERRY_STUDIO ->
-                                            CherryStudioImporter(app.database, context.cacheDir)
+                                            CherryStudioImporter(app.database, context.cacheDir, app.searchIndexManager)
                                                 .import(file, conflictStrategy, restoreProviders) { p -> progress = p }
                                         BackupSource.RIKKAHUB ->
-                                            RikkaHubImporter(app.database, context.cacheDir)
+                                            RikkaHubImporter(app.database, context.cacheDir, app.searchIndexManager)
                                                 .import(file, conflictStrategy, restoreProviders) { p -> progress = p }
                                     }
                                 }
