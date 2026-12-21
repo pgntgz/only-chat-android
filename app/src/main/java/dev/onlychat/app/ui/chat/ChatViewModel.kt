@@ -1155,17 +1155,8 @@ class ChatViewModel(
 
     fun importFetchedModels(providerId: String, fetched: List<FetchedModel>) {
         viewModelScope.launch {
-            val presets = fetched.map { m ->
-                ModelPresetEntity(
-                    id = "model-${providerId}-${m.id.hashCode()}",
-                    providerId = providerId,
-                    baseModelId = m.id,
-                    displayName = m.displayName,
-                    contextLength = m.contextLength
-                )
-            }
-            repository.upsertModels(presets)
-            statusBanner.value = "已导入 ${presets.size} 个模型"
+            val presets = repository.upsertModelsByNaturalKey(providerId, fetched)
+            statusBanner.value = "已同步 ${presets.size} 个模型"
         }
     }
 
@@ -1318,7 +1309,7 @@ class ChatViewModel(
         )
 
         val autoFallbackChain: List<MinThinkingSpec?> = if (s.effectivePolicy.autoMinThinking == true) {
-            ThinkingCapabilityRegistry.fallbackChain(providerType, model.baseModelId)
+            ThinkingCapabilityRegistry.fallbackChain(providerType, model.baseModelId, provider.id)
         } else {
             listOf(null)
         }
@@ -1331,7 +1322,8 @@ class ChatViewModel(
             systemPrompt = effectivePrompt,
             turns = turns,
             policy = s.effectivePolicy,
-            minThinkingOverride = autoFallbackChain.first()
+            minThinkingOverride = autoFallbackChain.first(),
+            providerId = provider.id
         )
 
         val snapshot = ModelSnapshot(
@@ -1459,7 +1451,7 @@ class ChatViewModel(
                         errorMessage = attemptError
                     } else if (spec != null) {
                         // Remember working minimum thinking level for future requests
-                        ThinkingCapabilityRegistry.recordWorkingSpec(providerType, model.baseModelId, spec)
+                        ThinkingCapabilityRegistry.recordWorkingSpec(providerType, model.baseModelId, spec, provider.id)
                         if (attemptIdx > 0) {
                             statusBanner.value = "已自动适配最低思考档位：${spec.shortLabel()}"
                         }
@@ -1585,7 +1577,7 @@ class ChatViewModel(
                     temperature = 0.3,
                     autoMinThinking = true
                 )
-                specs = ThinkingCapabilityRegistry.fallbackChain(providerType, model.baseModelId)
+                specs = ThinkingCapabilityRegistry.fallbackChain(providerType, model.baseModelId, provider.id)
             }
             AuxThinkingMode.OFF -> {
                 val offSpec = when (providerType) {
@@ -1673,7 +1665,7 @@ class ChatViewModel(
                 continue
             }
             if (lastError == null && buf.isNotBlank() && mode == AuxThinkingMode.AUTO_MIN) {
-                ThinkingCapabilityRegistry.recordWorkingSpec(providerType, model.baseModelId, spec)
+                ThinkingCapabilityRegistry.recordWorkingSpec(providerType, model.baseModelId, spec, provider.id)
             }
             break
         }

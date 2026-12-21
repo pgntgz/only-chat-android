@@ -39,7 +39,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.onlychat.app.R
-import dev.onlychat.app.ui.theme.CodeTextStyle
+import dev.onlychat.app.ui.theme.rememberCodeTextStyle
 import dev.onlychat.app.ui.theme.Motion
 import kotlin.math.roundToInt
 
@@ -125,7 +125,7 @@ fun SwitchItem(
                     if (wireName != null) {
                         Text(
                             text = wireName,
-                            style = CodeTextStyle.copy(color = MaterialTheme.colorScheme.outline)
+                            style = rememberCodeTextStyle().copy(color = MaterialTheme.colorScheme.outline)
                         )
                     }
                 }
@@ -223,7 +223,7 @@ fun ChoiceItem(
                 ) {
                     Text(
                         text = badge,
-                        style = CodeTextStyle,
+                        style = rememberCodeTextStyle(),
                         color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                     )
@@ -335,7 +335,7 @@ fun SliderItem(
                     } else {
                         defaultLabel
                     },
-                    style = if (isCustom) CodeTextStyle.copy(color = MaterialTheme.colorScheme.primary) else MaterialTheme.typography.bodySmall,
+                    style = if (isCustom) rememberCodeTextStyle().copy(color = MaterialTheme.colorScheme.primary) else MaterialTheme.typography.bodySmall,
                     color = if (isCustom) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }

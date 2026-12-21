@@ -160,6 +160,14 @@ class UiPrefs(context: Context) {
     private val _ftsIndexVersion = MutableStateFlow(prefs.getInt(KEY_FTS_INDEX_VERSION, 0))
     val ftsIndexVersion: StateFlow<Int> = _ftsIndexVersion.asStateFlow()
 
+    private val _wireTraceVacuumVersion = MutableStateFlow(prefs.getInt(KEY_WIRE_TRACE_VACUUM_VERSION, 0))
+    val wireTraceVacuumVersion: StateFlow<Int> = _wireTraceVacuumVersion.asStateFlow()
+
+    private val _learnedThinkingCacheJson = MutableStateFlow(
+        prefs.getString(KEY_LEARNED_THINKING_CACHE, "").orEmpty()
+    )
+    val learnedThinkingCacheJson: StateFlow<String> = _learnedThinkingCacheJson.asStateFlow()
+
     private val _pureBlack = MutableStateFlow(prefs.getBoolean(KEY_PURE_BLACK, false))
     val pureBlack: StateFlow<Boolean> = _pureBlack.asStateFlow()
 
@@ -467,6 +475,18 @@ class UiPrefs(context: Context) {
         saveSearchHistory(emptyList())
     }
 
+    fun setWireTraceVacuumVersion(version: Int) {
+        _wireTraceVacuumVersion.value = version
+        prefs.edit().putInt(KEY_WIRE_TRACE_VACUUM_VERSION, version).apply()
+    }
+
+    fun getLearnedThinkingCacheJson(): String = _learnedThinkingCacheJson.value
+
+    fun setLearnedThinkingCacheJson(json: String) {
+        _learnedThinkingCacheJson.value = json
+        prefs.edit().putString(KEY_LEARNED_THINKING_CACHE, json).apply()
+    }
+
     private companion object {
         const val MAX_SEARCH_HISTORY = 10
         const val KEY_THEME_MODE = "theme_mode"
@@ -483,6 +503,8 @@ class UiPrefs(context: Context) {
         const val KEY_CODE_LIGATURES = "code_ligatures_enabled"
         const val KEY_FONT_ONBOARDING_DONE = "font_onboarding_completed"
         const val KEY_FTS_INDEX_VERSION = "fts_index_version"
+        const val KEY_WIRE_TRACE_VACUUM_VERSION = "wire_trace_vacuum_version"
+        const val KEY_LEARNED_THINKING_CACHE = "learned_thinking_cache_json"
         const val KEY_PURE_BLACK = "pure_black"
         const val KEY_HAPTICS = "haptics"
         const val KEY_FONT_SCALE = "font_scale"

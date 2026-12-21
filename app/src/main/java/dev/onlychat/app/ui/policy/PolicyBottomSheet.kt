@@ -69,7 +69,7 @@ import dev.onlychat.app.ui.common.SettingsGroup
 import dev.onlychat.app.ui.common.SliderItem
 import dev.onlychat.app.ui.common.SwitchItem
 import dev.onlychat.app.ui.common.rememberHaptics
-import dev.onlychat.app.ui.theme.CodeTextStyle
+import dev.onlychat.app.ui.theme.rememberCodeTextStyle
 import dev.onlychat.app.ui.theme.Motion
 import kotlinx.coroutines.launch
 
@@ -243,7 +243,7 @@ fun PolicyBottomSheet(
                         ) { modelId ->
                             Text(
                                 text = modelId,
-                                style = CodeTextStyle,
+                                style = rememberCodeTextStyle(),
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
                             )
                         }
@@ -456,7 +456,7 @@ private fun RoutingTabContent(
                             )
                             Text(
                                 text = "provider.sort",
-                                style = CodeTextStyle.copy(color = MaterialTheme.colorScheme.outline)
+                                style = rememberCodeTextStyle().copy(color = MaterialTheme.colorScheme.outline)
                             )
                         }
                     }
@@ -563,7 +563,7 @@ private fun RoutingTabContent(
                             )
                             Text(
                                 text = "provider.data_collection",
-                                style = CodeTextStyle.copy(color = MaterialTheme.colorScheme.outline)
+                                style = rememberCodeTextStyle().copy(color = MaterialTheme.colorScheme.outline)
                             )
                         }
                     }
@@ -771,7 +771,7 @@ private fun RoutingTabContent(
                             )
                             Text(
                                 text = "safetySettings",
-                                style = CodeTextStyle.copy(color = MaterialTheme.colorScheme.outline)
+                                style = rememberCodeTextStyle().copy(color = MaterialTheme.colorScheme.outline)
                             )
                         }
                     }
@@ -990,7 +990,7 @@ private fun GenerationTabContent(
                         )
                         Text(
                             text = ":reasoning-effort & body",
-                            style = CodeTextStyle.copy(color = MaterialTheme.colorScheme.outline)
+                            style = rememberCodeTextStyle().copy(color = MaterialTheme.colorScheme.outline)
                         )
                     }
                 }
@@ -1053,7 +1053,7 @@ private fun AdvancedTabContent(
                                 Text("JSON 格式无效，请检查括号与引号")
                             }
                         },
-                        textStyle = CodeTextStyle,
+                        textStyle = rememberCodeTextStyle(),
                         minLines = 6,
                         maxLines = 12,
                         modifier = Modifier.fillMaxWidth()
@@ -1063,7 +1063,7 @@ private fun AdvancedTabContent(
                         onValueChange = onHeadersChange,
                         label = { Text("自定义请求头 (每行 Key: Value)") },
                         placeholder = { Text("HTTP-Referer: https://example.com") },
-                        textStyle = CodeTextStyle,
+                        textStyle = rememberCodeTextStyle(),
                         minLines = 6,
                         maxLines = 10,
                         modifier = Modifier.fillMaxWidth()

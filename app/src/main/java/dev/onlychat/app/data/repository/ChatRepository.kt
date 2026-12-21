@@ -10,13 +10,17 @@ import dev.onlychat.app.data.db.ModelPresetEntity
 import dev.onlychat.app.data.db.OnlyChatDatabase
 import dev.onlychat.app.data.db.PromptModuleEntity
 import dev.onlychat.app.data.db.ProviderEntity
+import dev.onlychat.app.data.db.SyncTombstoneEntity
 import dev.onlychat.app.data.model.ApiPolicy
 import dev.onlychat.app.data.model.DEFAULT_ASSISTANT_ID
 import dev.onlychat.app.data.model.MessagePart
 import dev.onlychat.app.data.model.MessageRole
+import dev.onlychat.app.data.model.ModelIdGenerator
 import dev.onlychat.app.data.model.ModelSnapshot
 import dev.onlychat.app.data.model.ProviderType
+import dev.onlychat.app.data.model.ThinkingCapabilityRegistry
 import dev.onlychat.app.data.model.VariantStatus
+import dev.onlychat.app.api.FetchedModel
 import dev.onlychat.app.data.search.FtsSearchHit
 import dev.onlychat.app.data.search.SearchIndexManager
 import dev.onlychat.app.data.search.SearchIndexState
@@ -282,20 +286,167 @@ class ChatRepository(
         return searchIndexManager?.rebuildIndex() ?: Result.success(0)
     }
 
-    suspend fun upsertProvider(provider: ProviderEntity) = db.providerDao().upsert(provider)
-    suspend fun deleteProvider(id: String) = db.providerDao().deleteById(id)
+    suspend fun upsertProvider(provider: ProviderEntity) {
+        val now = System.currentTimeMillis()
+        val prev = db.providerDao().getById(provider.id)
+        db.providerDao().upsert(provider.copy(updatedAt = now))
+        db.syncTombstoneDao().delete(ENTITY_PROVIDER, provider.id)
+        if (prev != null && (prev.baseUrl != provider.baseUrl || prev.type != provider.type)) {
+            ThinkingCapabilityRegistry.invalidateForProvider(provider.id)
+        }
+    }
 
-    suspend fun upsertModel(model: ModelPresetEntity) = db.modelPresetDao().upsert(model)
-    suspend fun upsertModels(models: List<ModelPresetEntity>) = db.modelPresetDao().upsertAll(models)
-    suspend fun setModelFavorite(id: String, favorite: Boolean) = db.modelPresetDao().setFavorite(id, favorite)
-    suspend fun deleteModel(id: String) = db.modelPresetDao().deleteById(id)
+    suspend fun deleteProvider(id: String) {
+        val now = System.currentTimeMillis()
+        db.providerDao().deleteById(id)
+        db.syncTombstoneDao().upsert(SyncTombstoneEntity(ENTITY_PROVIDER, id, now))
+        ThinkingCapabilityRegistry.invalidateForProvider(id)
+    }
 
-    suspend fun upsertAssistant(assistant: AssistantEntity) = db.assistantDao().upsert(assistant)
+    suspend fun upsertModel(model: ModelPresetEntity) {
+        val now = System.currentTimeMillis()
+        val cleanBaseId = model.baseModelId.trim()
+        val existingByNatural = db.modelPresetDao().findByProviderAndModel(model.providerId, cleanBaseId)
+        val existingById = db.modelPresetDao().getById(model.id)
+        val target = when {
+            existingByNatural != null && existingByNatural.id != model.id -> existingByNatural.copy(
+                displayName = model.displayName.ifBlank { existingByNatural.displayName },
+                defaultPolicyJson = if (model.defaultPolicyJson != "{}") model.defaultPolicyJson else existingByNatural.defaultPolicyJson,
+                contextLength = model.contextLength ?: existingByNatural.contextLength,
+                isFavorite = existingByNatural.isFavorite || model.isFavorite,
+                updatedAt = now
+            )
+            else -> model.copy(baseModelId = cleanBaseId, updatedAt = now)
+        }
+        db.modelPresetDao().upsert(target)
+        db.syncTombstoneDao().delete(ENTITY_MODEL, target.id)
+        if (existingById != null || existingByNatural != null) {
+            ThinkingCapabilityRegistry.invalidateForModel(target.providerId, target.baseModelId)
+        }
+    }
+
+    suspend fun upsertModelByNaturalKey(
+        providerId: String,
+        baseModelId: String,
+        displayName: String = baseModelId.trim().substringAfterLast('/'),
+        contextLength: Int? = null,
+        isFavorite: Boolean = false,
+        defaultPolicyJson: String = "{}"
+    ): ModelPresetEntity {
+        val now = System.currentTimeMillis()
+        val cleanId = baseModelId.trim()
+        val existing = db.modelPresetDao().findByProviderAndModel(providerId, cleanId)
+        val target = if (existing != null) {
+            existing.copy(
+                contextLength = contextLength ?: existing.contextLength,
+                updatedAt = now
+            )
+        } else {
+            ModelPresetEntity(
+                id = ModelIdGenerator.deterministicModelId(providerId, cleanId),
+                providerId = providerId,
+                baseModelId = cleanId,
+                displayName = displayName.ifBlank { cleanId.substringAfterLast('/') },
+                defaultPolicyJson = defaultPolicyJson,
+                contextLength = contextLength,
+                isFavorite = isFavorite,
+                updatedAt = now
+            )
+        }
+        db.modelPresetDao().upsert(target)
+        db.syncTombstoneDao().delete(ENTITY_MODEL, target.id)
+        return target
+    }
+
+    suspend fun upsertModelsByNaturalKey(
+        providerId: String,
+        fetched: List<FetchedModel>
+    ): List<ModelPresetEntity> {
+        if (fetched.isEmpty()) return emptyList()
+        val now = System.currentTimeMillis()
+        val existingByBase = db.modelPresetDao().getByProvider(providerId)
+            .associateBy { it.baseModelId }
+        val toUpsert = fetched.mapNotNull { m ->
+            val cleanId = m.id.trim()
+            if (cleanId.isEmpty()) return@mapNotNull null
+            val existing = existingByBase[cleanId]
+            if (existing != null) {
+                existing.copy(
+                    contextLength = m.contextLength ?: existing.contextLength,
+                    updatedAt = now
+                )
+            } else {
+                ModelPresetEntity(
+                    id = ModelIdGenerator.deterministicModelId(providerId, cleanId),
+                    providerId = providerId,
+                    baseModelId = cleanId,
+                    displayName = m.displayName.ifBlank { cleanId.substringAfterLast('/') },
+                    contextLength = m.contextLength,
+                    updatedAt = now
+                )
+            }
+        }.distinctBy { it.baseModelId }
+        if (toUpsert.isNotEmpty()) {
+            db.modelPresetDao().upsertAll(toUpsert)
+            toUpsert.forEach { db.syncTombstoneDao().delete(ENTITY_MODEL, it.id) }
+        }
+        return toUpsert
+    }
+
+    suspend fun upsertModels(models: List<ModelPresetEntity>) {
+        if (models.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val merged = mutableListOf<ModelPresetEntity>()
+        for (m in models) {
+            val cleanBase = m.baseModelId.trim()
+            if (cleanBase.isEmpty()) continue
+            val existing = db.modelPresetDao().findByProviderAndModel(m.providerId, cleanBase)
+            merged += if (existing != null) {
+                existing.copy(
+                    contextLength = m.contextLength ?: existing.contextLength,
+                    updatedAt = now
+                )
+            } else {
+                m.copy(
+                    id = if (m.id.isBlank()) ModelIdGenerator.deterministicModelId(m.providerId, cleanBase) else m.id,
+                    baseModelId = cleanBase,
+                    updatedAt = now
+                )
+            }
+        }
+        if (merged.isNotEmpty()) {
+            db.modelPresetDao().upsertAll(merged)
+            merged.forEach { db.syncTombstoneDao().delete(ENTITY_MODEL, it.id) }
+        }
+    }
+
+    suspend fun setModelFavorite(id: String, favorite: Boolean) {
+        db.modelPresetDao().setFavorite(id, favorite)
+        val updated = db.modelPresetDao().getById(id)
+        if (updated != null) {
+            db.modelPresetDao().upsert(updated.copy(updatedAt = System.currentTimeMillis()))
+        }
+    }
+
+    suspend fun deleteModel(id: String) {
+        val prev = db.modelPresetDao().getById(id)
+        db.modelPresetDao().deleteById(id)
+        db.syncTombstoneDao().upsert(SyncTombstoneEntity(ENTITY_MODEL, id, System.currentTimeMillis()))
+        if (prev != null) {
+            ThinkingCapabilityRegistry.invalidateForModel(prev.providerId, prev.baseModelId)
+        }
+    }
+
+    suspend fun upsertAssistant(assistant: AssistantEntity) {
+        db.assistantDao().upsert(assistant.copy(updatedAt = System.currentTimeMillis()))
+        db.syncTombstoneDao().delete(ENTITY_ASSISTANT, assistant.id)
+    }
 
     suspend fun deleteAssistantSafely(assistantId: String) {
         if (assistantId == DEFAULT_ASSISTANT_ID) return
         db.conversationDao().reassignAssistant(assistantId, DEFAULT_ASSISTANT_ID)
         db.assistantDao().deleteById(assistantId)
+        db.syncTombstoneDao().upsert(SyncTombstoneEntity(ENTITY_ASSISTANT, assistantId, System.currentTimeMillis()))
         searchIndexManager?.reassignAssistant(assistantId, DEFAULT_ASSISTANT_ID)
     }
 
@@ -303,11 +454,19 @@ class ChatRepository(
         if (sourceAssistantId == targetAssistantId || sourceAssistantId == DEFAULT_ASSISTANT_ID) return
         db.conversationDao().reassignAssistant(sourceAssistantId, targetAssistantId)
         db.assistantDao().deleteById(sourceAssistantId)
+        db.syncTombstoneDao().upsert(SyncTombstoneEntity(ENTITY_ASSISTANT, sourceAssistantId, System.currentTimeMillis()))
         searchIndexManager?.reassignAssistant(sourceAssistantId, targetAssistantId)
     }
 
-    suspend fun upsertPromptModule(module: PromptModuleEntity) = db.promptModuleDao().upsert(module)
-    suspend fun deletePromptModule(id: String) = db.promptModuleDao().deleteById(id)
+    suspend fun upsertPromptModule(module: PromptModuleEntity) {
+        db.promptModuleDao().upsert(module.copy(updatedAt = System.currentTimeMillis()))
+        db.syncTombstoneDao().delete(ENTITY_PROMPT_MODULE, module.id)
+    }
+
+    suspend fun deletePromptModule(id: String) {
+        db.promptModuleDao().deleteById(id)
+        db.syncTombstoneDao().upsert(SyncTombstoneEntity(ENTITY_PROMPT_MODULE, id, System.currentTimeMillis()))
+    }
 
     suspend fun moveConversationToAssistant(conversationId: String, assistantId: String) {
         db.conversationDao().updateAssistant(conversationId, assistantId, System.currentTimeMillis())
@@ -362,6 +521,7 @@ class ChatRepository(
 
     suspend fun deleteConversation(id: String) {
         db.conversationDao().deleteById(id)
+        db.syncTombstoneDao().upsert(SyncTombstoneEntity(ENTITY_CONVERSATION, id, System.currentTimeMillis()))
         searchIndexManager?.deleteConversation(id)
     }
 
@@ -697,6 +857,11 @@ class ChatRepository(
 
     companion object {
         const val MARKDOWN_PROTOCOL_MODULE_ID = "module-onlychat-markdown"
+        const val ENTITY_CONVERSATION = "conversation"
+        const val ENTITY_ASSISTANT = "assistant"
+        const val ENTITY_PROMPT_MODULE = "prompt_module"
+        const val ENTITY_PROVIDER = "provider"
+        const val ENTITY_MODEL = "model_preset"
     }
 
     suspend fun recoverStaleStreamingVariants(): Int {

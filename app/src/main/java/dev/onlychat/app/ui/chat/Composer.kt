@@ -81,7 +81,7 @@ import dev.onlychat.app.data.model.ProviderType
 import dev.onlychat.app.data.model.ThinkingCapabilityRegistry
 import dev.onlychat.app.ui.common.BrandBadge
 import dev.onlychat.app.ui.common.rememberHaptics
-import dev.onlychat.app.ui.theme.CodeTextStyle
+import dev.onlychat.app.ui.theme.rememberCodeTextStyle
 import dev.onlychat.app.ui.theme.Motion
 import dev.onlychat.app.ui.theme.pressScale
 import kotlin.math.roundToInt
@@ -1239,7 +1239,7 @@ private fun ThinkingSliderPanel(
                                 )
                                 Text(
                                     text = wire,
-                                    style = CodeTextStyle,
+                                    style = rememberCodeTextStyle(),
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
@@ -1255,7 +1255,7 @@ private fun ThinkingSliderPanel(
                         label = { Text("自定义参数值") },
                         placeholder = { Text(inputHint) },
                         singleLine = true,
-                        textStyle = CodeTextStyle,
+                        textStyle = rememberCodeTextStyle(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }

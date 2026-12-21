@@ -51,7 +51,7 @@ import dev.onlychat.app.data.model.PolicyMerger
 import dev.onlychat.app.data.model.ProviderType
 import dev.onlychat.app.ui.common.BrandBadge
 import dev.onlychat.app.ui.common.rememberHaptics
-import dev.onlychat.app.ui.theme.CodeTextStyle
+import dev.onlychat.app.ui.theme.rememberCodeTextStyle
 import dev.onlychat.app.ui.theme.Motion
 import dev.onlychat.app.ui.theme.pressScale
 
@@ -275,7 +275,7 @@ fun ProvidersScreen(
                                         ) {
                                             Text(
                                                 text = compactKey,
-                                                style = CodeTextStyle,
+                                                style = rememberCodeTextStyle(),
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                             )

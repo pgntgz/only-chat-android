@@ -48,7 +48,7 @@ import dev.onlychat.app.data.model.ProviderType
 import dev.onlychat.app.ui.common.BrandBadge
 import dev.onlychat.app.ui.common.groupItemShape
 import dev.onlychat.app.ui.common.rememberHaptics
-import dev.onlychat.app.ui.theme.CodeTextStyle
+import dev.onlychat.app.ui.theme.rememberCodeTextStyle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -235,7 +235,7 @@ fun ModelPickerSheet(
                                 supportingContent = {
                                     Text(
                                         text = "${prov.name} · ${model.baseModelId}",
-                                        style = CodeTextStyle,
+                                        style = rememberCodeTextStyle(),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -350,7 +350,7 @@ fun ModelPickerSheet(
                                     {
                                         Text(
                                             text = model.baseModelId,
-                                            style = CodeTextStyle,
+                                            style = rememberCodeTextStyle(),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant

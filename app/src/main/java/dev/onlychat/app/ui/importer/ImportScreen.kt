@@ -56,7 +56,7 @@ import dev.onlychat.app.ui.common.ChoiceItem
 import dev.onlychat.app.ui.common.SegmentedChoice
 import dev.onlychat.app.ui.common.SettingsGroup
 import dev.onlychat.app.ui.common.rememberHaptics
-import dev.onlychat.app.ui.theme.CodeTextStyle
+import dev.onlychat.app.ui.theme.rememberCodeTextStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -276,7 +276,7 @@ fun ImportScreen(
                                 headlineContent = { Text("可还原服务商") },
                                 supportingContent = { Text("仅提取已填写 API Key 或已启用的服务商及其模型") },
                                 trailingContent = {
-                                    Text("${scan.providerCount}", style = CodeTextStyle)
+                                    Text("${scan.providerCount}", style = rememberCodeTextStyle())
                                 },
                                 colors = ListItemDefaults.colors(containerColor = Color.Transparent)
                             )
@@ -285,7 +285,7 @@ fun ImportScreen(
                             ListItem(
                                 headlineContent = { Text("角色 / 助手") },
                                 trailingContent = {
-                                    Text("${scan.assistantCount}", style = CodeTextStyle)
+                                    Text("${scan.assistantCount}", style = rememberCodeTextStyle())
                                 },
                                 colors = ListItemDefaults.colors(containerColor = Color.Transparent)
                             )
@@ -297,7 +297,7 @@ fun ImportScreen(
                                     { Text("含 ${scan.orphanTopicCount} 个未归属角色的历史 Topic（将自动归档）") }
                                 } else null,
                                 trailingContent = {
-                                    Text("${scan.conversationCount}", style = CodeTextStyle)
+                                    Text("${scan.conversationCount}", style = rememberCodeTextStyle())
                                 },
                                 colors = ListItemDefaults.colors(containerColor = Color.Transparent)
                             )
@@ -306,7 +306,7 @@ fun ImportScreen(
                             ListItem(
                                 headlineContent = { Text("消息节点 / 变体") },
                                 trailingContent = {
-                                    Text("${scan.nodeCount} / ${scan.variantCount}", style = CodeTextStyle)
+                                    Text("${scan.nodeCount} / ${scan.variantCount}", style = rememberCodeTextStyle())
                                 },
                                 colors = ListItemDefaults.colors(containerColor = Color.Transparent)
                             )
@@ -317,7 +317,7 @@ fun ImportScreen(
                                 trailingContent = {
                                     Text(
                                         text = "${scan.conflictCount}",
-                                        style = CodeTextStyle,
+                                        style = rememberCodeTextStyle(),
                                         color = if (scan.conflictCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                                     )
                                 },

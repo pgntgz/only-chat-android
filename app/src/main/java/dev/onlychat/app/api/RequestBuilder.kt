@@ -55,7 +55,8 @@ object RequestBuilder {
         systemPrompt: String,
         turns: List<ChatTurn>,
         policy: ApiPolicy,
-        minThinkingOverride: MinThinkingSpec? = null
+        minThinkingOverride: MinThinkingSpec? = null,
+        providerId: String = providerType.name
     ): BuiltRequest {
         return when (providerType) {
             ProviderType.GOOGLE_AI_STUDIO -> buildGeminiNativeRequest(
@@ -65,7 +66,8 @@ object RequestBuilder {
                 systemPrompt = systemPrompt,
                 turns = turns,
                 policy = policy,
-                minThinkingOverride = minThinkingOverride
+                minThinkingOverride = minThinkingOverride,
+                providerId = providerId
             )
             ProviderType.OPENROUTER,
             ProviderType.NANOGPT,
@@ -77,7 +79,8 @@ object RequestBuilder {
                 systemPrompt = systemPrompt,
                 turns = turns,
                 policy = policy,
-                minThinkingOverride = minThinkingOverride
+                minThinkingOverride = minThinkingOverride,
+                providerId = providerId
             )
         }
     }
@@ -86,7 +89,8 @@ object RequestBuilder {
         providerType: ProviderType,
         baseModelId: String,
         policy: ApiPolicy,
-        minThinkingOverride: MinThinkingSpec? = null
+        minThinkingOverride: MinThinkingSpec? = null,
+        providerId: String = providerType.name
     ): String {
         val cleanBase = baseModelId.trim()
         return when (providerType) {
@@ -106,7 +110,7 @@ object RequestBuilder {
                     append(ng.routingSuffix.wire)
                 }
                 if (policy.autoMinThinking == true) {
-                    val spec = minThinkingOverride ?: ThinkingCapabilityRegistry.resolveMinThinking(ProviderType.NANOGPT, cleanBase)
+                    val spec = minThinkingOverride ?: ThinkingCapabilityRegistry.resolveMinThinking(ProviderType.NANOGPT, cleanBase, providerId)
                     if (spec is MinThinkingSpec.NanoGptEffort) {
                         append(":reasoning-effort/${spec.effort}")
                     }
@@ -137,10 +141,11 @@ object RequestBuilder {
         systemPrompt: String,
         turns: List<ChatTurn>,
         policy: ApiPolicy,
-        minThinkingOverride: MinThinkingSpec? = null
+        minThinkingOverride: MinThinkingSpec? = null,
+        providerId: String = providerType.name
     ): BuiltRequest {
         val isStreaming = policy.stream ?: true
-        val effectiveModelId = computeEffectiveModelId(providerType, baseModelId, policy, minThinkingOverride)
+        val effectiveModelId = computeEffectiveModelId(providerType, baseModelId, policy, minThinkingOverride, providerId)
 
         val trimmedBase = baseUrl.trim().trimEnd('/')
         val url = when (providerType) {
@@ -283,7 +288,7 @@ object RequestBuilder {
 
                 val reasoningObj = buildJsonObject {
                     if (policy.autoMinThinking == true) {
-                        val spec = minThinkingOverride ?: ThinkingCapabilityRegistry.resolveMinThinking(ProviderType.OPENROUTER, baseModelId)
+                        val spec = minThinkingOverride ?: ThinkingCapabilityRegistry.resolveMinThinking(ProviderType.OPENROUTER, baseModelId, providerId)
                         if (spec is MinThinkingSpec.OpenRouterEffort) {
                             put("effort", spec.effort)
                         }
@@ -307,7 +312,7 @@ object RequestBuilder {
 
             if (providerType == ProviderType.NANOGPT) {
                 val effort = if (policy.autoMinThinking == true) {
-                    val spec = minThinkingOverride ?: ThinkingCapabilityRegistry.resolveMinThinking(ProviderType.NANOGPT, baseModelId)
+                    val spec = minThinkingOverride ?: ThinkingCapabilityRegistry.resolveMinThinking(ProviderType.NANOGPT, baseModelId, providerId)
                     (spec as? MinThinkingSpec.NanoGptEffort)?.effort
                 } else {
                     policy.nanoGpt.reasoningEffort
@@ -319,7 +324,7 @@ object RequestBuilder {
 
             if (providerType == ProviderType.OPENAI_COMPAT) {
                 val effort = if (policy.autoMinThinking == true) {
-                    val spec = minThinkingOverride ?: ThinkingCapabilityRegistry.resolveMinThinking(ProviderType.OPENAI_COMPAT, baseModelId)
+                    val spec = minThinkingOverride ?: ThinkingCapabilityRegistry.resolveMinThinking(ProviderType.OPENAI_COMPAT, baseModelId, providerId)
                     (spec as? MinThinkingSpec.OpenRouterEffort)?.effort
                 } else {
                     policy.openRouter.reasoningEffort
@@ -349,7 +354,8 @@ object RequestBuilder {
         systemPrompt: String,
         turns: List<ChatTurn>,
         policy: ApiPolicy,
-        minThinkingOverride: MinThinkingSpec? = null
+        minThinkingOverride: MinThinkingSpec? = null,
+        providerId: String = ProviderType.GOOGLE_AI_STUDIO.name
     ): BuiltRequest {
         val isStreaming = policy.stream ?: true
         val cleanModel = baseModelId.trim().removePrefix("models/")
@@ -455,7 +461,7 @@ object RequestBuilder {
                 g.responseMimeType?.takeIf { it.isNotBlank() }?.let { put("responseMimeType", it) }
 
                 if (policy.autoMinThinking == true) {
-                    val spec = minThinkingOverride ?: ThinkingCapabilityRegistry.resolveMinThinking(ProviderType.GOOGLE_AI_STUDIO, cleanModel)
+                    val spec = minThinkingOverride ?: ThinkingCapabilityRegistry.resolveMinThinking(ProviderType.GOOGLE_AI_STUDIO, cleanModel, providerId)
                     when (spec) {
                         is MinThinkingSpec.GeminiBudget -> {
                             put("thinkingConfig", buildJsonObject {
