@@ -1,6 +1,9 @@
 # Private chat backups & databases (NEVER commit)
 *.zip
-*backup*
+*.ocbe
+*backup*.json
+*backup*.db
+*backup*.sqlite*
 cherry-studio*
 rikkahub*
 *.db

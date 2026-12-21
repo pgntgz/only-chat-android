@@ -14,3 +14,6 @@
 -keepclasseswithmembers class dev.onlychat.app.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+
+# BouncyCastle (Argon2id only): strip unused providers/modules cleanly
+-dontwarn org.bouncycastle.**

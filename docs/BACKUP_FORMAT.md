@@ -1,64 +1,105 @@
-# OnlyChat Backup Format Specification (OCB v2)
+# OnlyChat Backup Format Specification (OCB v2 + OCBE v1)
 
-> **File extension**: `.onlychat.zip` (standard ZIP container, UTF-8, forward-compatible JSONL layout).
-> **Status**: Specification finalized for implementation (supersedes OCB v1 draft from `v0.6.0`).
-> **Design goal**: Zero data loss across 10+ years of app evolution, constant-memory streaming on mobile, strict secret hygiene, and verifiable integrity before mutating the local database.
-
----
-
-## 1. Why OCB v2 (Lessons from Cherry Studio & RikkaHub PTSD)
-
-| Pitfall Observed | Impact | How OCB v2 Guarantees Safety |
-| --- | --- | --- |
-| Monolithic single `data.json` with all messages | OOM crashes on mobile for 1+ year histories | **Streaming JSONL** (one record per line, constant RAM for both export and import) |
-| Unversioned schema & missing reader gate | Silent breakage across upgrades | Mandatory `manifest.json` with `formatVersion`, `minReaderVersion`, `dbSchemaVersion` |
-| Missing or mixed-unit timestamps (`0`, s vs ms) | Old conversations wrongly sorted as "today" | Strict UTC **epoch milliseconds** (`int64`); `null` explicitly allowed when unknown (never replaced with `now()`) |
-| Providers/keys/policies dropped on restore | Restored app is unusable without manual reconfiguration | Dedicated `providers.jsonl` + `models.jsonl`, explicit opt-in `includeSecrets` |
-| Binary attachments / custom avatars missing | Restored chats show broken image/file cards | Self-contained `attachments/` and `avatars/` directories indexed by **content-addressed SHA-256** |
-| Raw `Authorization` / `x-goog-api-key` leaked inside `wireTrace` | Secret leak even when `includeSecrets = false` | `wireTrace.requestHeaders` is **always redacted** at write time and re-sanitized during export |
-| Partial / failed import corrupts live DB | Half-merged duplicates or broken FKs | **Stage → Verify SHA-256 → Atomic commit** + automatic post-import FTS5 rebuild |
-| Flat message arrays drop branches / thinking / checkpoints | Loses regeneration variants, reasoning, compaction, bookmarks | Full `MessageNode` → `MessageVariant[]` graph + `isBookmarked` + `isContextCheckpoint` |
+> **File extensions**:
+> - `.onlychat.zip` — Unencrypted standard ZIP container (UTF-8, LF, forward-compatible JSONL layout).
+> - `.onlychat.ocbe` — Encrypted container wrapping the exact same ZIP stream inside the **OCBE v1** chunked `AES-256-GCM-STREAM` + `Argon2id` envelope.
+> **Status**: Implemented in `v1.1.0` (DB schema `version = 7`).
+> **Design goal**: Zero data loss across years of upgrades, $O(1)$ streaming memory on mobile, zero plaintext `.zip` disk spill, strict secret hygiene, and true single-transaction ACID restore.
 
 ---
 
-## 2. Archive Layout
+## 1. Container & Archive Layout
 
 ```text
-onlychat-backup-2026-12-21.onlychat.zip
-├── manifest.json              # Format metadata, entity counts, SHA-256 map, feature flags
-├── prompt_modules.jsonl       # Reusable prompt modules (including custom modules)
-├── assistants.jsonl           # Roles, core prompts, moduleIds[], avatarRef (SHA-256), default policies
-├── providers.jsonl            # Providers (apiKey & sensitive headers stripped unless includeSecrets=true)
-├── models.jsonl               # Model presets, favorites, contextLength, per-model default policies
-├── conversations.jsonl        # Conversation headers, assistantId, active model, policyOverride, contentHash
-├── messages.jsonl             # One MessageNode per line with embedded sorted variants[]
+onlychat-backup-2026-12-21.onlychat.zip (or encrypted .onlychat.ocbe)
+├── prompt_modules.jsonl       # Canonical order: sortOrder ASC, id ASC
+├── providers.jsonl            # Canonical order: sortOrder ASC, id ASC (secrets stripped unless includeSecrets=true)
+├── models.jsonl               # Canonical order: providerId ASC, baseModelId ASC, id ASC
+├── assistants.jsonl           # Canonical order: isDefault DESC, sortOrder ASC, id ASC
+├── conversations.jsonl        # Canonical order: id ASC
+├── messages.jsonl             # Canonical order: conversationId ASC, nodeIndex ASC, id ASC (variants sorted variantIndex ASC, id ASC)
 ├── prefs.json                 # Non-secret UI, context limit, dual-track font & typography settings
-├── attachments/               # Optional (when includeAttachments=true), named <sha256>.<ext>
+├── sync_config.json           # Optional (only when includeSecrets=true && includeSyncConfig=true)
+├── attachments/               # Optional (when includeAttachments=true), content-addressed <sha256>.<ext>
 │   └── 9f86d081...png
-└── avatars/                   # Optional (when includeAvatars=true), named <sha256>.<ext>
-    └── a1b2c3d4...jpg
+├── avatars/                   # Optional (when includeAvatars=true), content-addressed <sha256>.<ext>
+│   └── a1b2c3d4...jpg
+└── manifest.json              # ALWAYS written as the LAST ZIP entry (formatVersion, counts, sha256, mediaIndex)
 ```
 
-* **Derived data is intentionally excluded**: SQLite `message_search_fts` (FTS5 index) is NEVER stored in the archive. Importers trigger `SearchIndexManager.rebuildIndex()` (or stream-index batches during import) so index format upgrades never break old backups.
-* **Unknown entries & fields**: Readers MUST ignore unknown JSON keys (`ignoreUnknownKeys = true`) and skip unrecognized ZIP paths for seamless forward compatibility.
+* **Derived data excluded**: FTS5 (`message_search_fts`) is never stored; importers trigger a background FTS5 rebuild after commit.
+* **Unknown keys/entries**: Readers MUST ignore unknown JSON fields (`ignoreUnknownKeys = true`) and skip unrecognized ZIP paths.
+* **Wire traces**: `includeWireTraces` defaults to `false`. Even when enabled, the exporter **unconditionally** runs `PolicyMerger.redactWireTraceJson` (headers + URL query secrets) regardless of `includeSecrets`.
+* **Timestamps**: Strict UTC epoch milliseconds (`Long`). Unknown timestamps are serialized as `null`, never fabricated with `now()`.
 
 ---
 
-## 3. `manifest.json` Schema
+## 2. OCBE v1 Streaming Encryption Envelope (`.onlychat.ocbe`)
+
+44-byte fixed header:
+
+| Offset | Length | Field | Value / Notes |
+| --- | --- | --- | --- |
+| 0 | 4B | `Magic` | ASCII `"OCBE"` (`4F 43 42 45`) |
+| 4 | 1B | `Version` | `0x01` |
+| 5 | 1B | `Cipher` | `0x01` (`AES-256-GCM-STREAM`, 64 KiB plaintext chunks) |
+| 6 | 1B | `KDF` | `0x02` (`Argon2id`) or `0x01` (`PBKDF2-HMAC-SHA256`) |
+| 7 | 1B | `Flags` | `0x00` (reserved) |
+| 8 | 12B | `KDF Params` | Big-endian 3×`u32`: Argon2id `(memKiB, iterations, parallelism)` or PBKDF2 `(iterations, 0, 0)` |
+| 20 | 16B | `Salt` | CSPRNG salt |
+| 36 | 7B | `NoncePrefix` | CSPRNG prefix |
+| 43 | 1B | `Reserved` | `0x00` |
+
+* **Default Argon2id params**: `memKiB = 32768` (32 MiB), `iterations = 3`, `parallelism = 1` (tuned for Android ART heap and `<1.5s` unlock).
+* **Decryptor DoS bounds**: Argon2id rejects `memKiB` outside `1024..131072`, `iterations` outside `1..16`, `parallelism` outside `1..4`; PBKDF2 rejects `iterations` outside `10_000..2_000_000`.
+* **Chunk framing**: Each plaintext chunk (up to 65,536 bytes) is encrypted with:
+  * Nonce (12B): `noncePrefix[0..6] || u32_be(chunkIndex) || isFinalByte(0x00/0x01)`
+  * AAD (49B): `header[0..43] || u32_be(chunkIndex) || isFinalByte(0x00/0x01)`
+  * Wire frame: `u32_be(ciphertextWithTagLen) || ciphertextWithTag`
+* **Truncation & reorder detection**: The final frame (including empty 0-byte streams) MUST decrypt with `isFinal = 0x01`, and `chunkIndex` monotonically increments from `0`. Any tampering, reordering, or premature EOF fails GCM authentication immediately.
+
+---
+
+## 3. Streaming Zero-Plaintext-ZIP Pipeline & True ACID Restore
+
+### Export
+```text
+JSONL / Media streams → ZipOutputStream → [optional OcbEncryptOutputStream] → SAF OutputStream
+```
+`manifest.json` is written as the final ZIP entry in a single pass. Zero temporary `.zip` files touch disk.
+
+### Import
+```text
+1. Stream unpack   → SAF InputStream → [auto-detect OCBE → OcbDecryptInputStream] → ZipInputStream → cacheDir/ocb_staging/<jobId>/
+                     (Zip Slip canonical path check + 2 GiB unpack cap + streaming SHA-256 per entry)
+2. Verify manifest → Check format == "onlychat-backup", minReaderVersion <= 2, and every sha256 / mediaIndex entry.
+                     Abort & wipe staging with zero DB writes on any mismatch.
+3. Dry-run preview → Read-only diff returning new / conflicting / skipped counts; user picks conflict strategy:
+                     SKIP_EXISTING | KEEP_NEWER | OVERWRITE_LOCAL | IMPORT_AS_COPY
+4. Media commit    → Idempotently copy verified media to filesDir/attachments/<sha256>.<ext> & filesDir/avatars/<sha256>.<ext>.
+5. Single ACID tx  → Acquire DatabaseMaintenanceMutex, open ONE SQLite WAL immediateTransaction, stream JSONL line-by-line
+                     (O(1) heap) in dependency order (prompt_modules → providers → models[natural-key dedup] → assistants → conversations → messages).
+6. Post-commit     → Apply optional prefs.json / sync_config.json, reset ftsIndexVersion = 0 for background FTS5 rebuild, wipe staging in finally.
+```
+
+---
+
+## 4. `manifest.json` Schema
 
 ```json
 {
   "format": "onlychat-backup",
   "formatVersion": 2,
   "minReaderVersion": 2,
-  "appVersion": "1.0.1",
-  "dbSchemaVersion": 6,
+  "appVersion": "1.1.0",
+  "dbSchemaVersion": 7,
   "createdAtMs": 1797848000000,
   "includeSecrets": false,
   "includeWireTraces": false,
   "includeAttachments": true,
   "includeAvatars": true,
-  "encrypted": false,
+  "includeSyncConfig": false,
+  "encrypted": true,
   "counts": {
     "promptModules": 5,
     "assistants": 43,
@@ -72,9 +113,9 @@ onlychat-backup-2026-12-21.onlychat.zip
   },
   "sha256": {
     "prompt_modules.jsonl": "...",
-    "assistants.jsonl": "...",
     "providers.jsonl": "...",
     "models.jsonl": "...",
+    "assistants.jsonl": "...",
     "conversations.jsonl": "...",
     "messages.jsonl": "...",
     "prefs.json": "..."
@@ -89,41 +130,3 @@ onlychat-backup-2026-12-21.onlychat.zip
   }
 }
 ```
-
-### Encryption Option (When `includeSecrets = true`)
-* By default, `includeSecrets = false` strips `apiKey` and sensitive headers (`Authorization`, `x-goog-api-key`, `api-key`, `Cookie`).
-* Recommended future extension for personal full backups: wrap the archive payload (or ZIP entries) with **AES-256-GCM + Argon2id / PBKDF2-HMAC-SHA256** user passphrase so encrypted `.onlychat.enc` files can safely live in cloud storage.
-
----
-
-## 4. Record Stability & Round-Trip Rules
-
-1. **Deterministic IDs**: Every entity preserves its primary UUID `id` (`assistantId`, `providerId`, `modelId`, `conversationId`, `nodeId`, `variantId`). Legacy `hashCode()` model IDs will be migrated to deterministic SHA-256-short IDs (e.g. `model-<providerId>-<sha256_12>`) on new creation while preserving existing IDs on restore.
-2. **Exact Part Preservation**: Each `MessageVariant` preserves `parts[]` (`text`, `reasoning` + `metadataJson` such as OpenRouter `reasoning_details` / Gemini `thoughtSignature`, `error`, `attachment` pointing to content-addressed `mediaPath`), `status` (strictly lowercase `success`/`stopped`/`error`), `modelSnapshot`, `usage`, `isContextCheckpoint`, `createdAtMs`, `finishedAtMs`.
-3. **Never Fabricate Timestamps**: Unknown timestamps MUST be serialized as `null`, never `System.currentTimeMillis()`.
-4. **Media Path Remapping**: On import, `attachments/<sha256>.<ext>` is copied into `filesDir/attachments/<sha256>.<ext>` (deduplicated automatically — zero duplicates on repeated imports!) and `MessagePart.Attachment.uriPath` is rewritten to the local path on the target device. Same for `avatars/`.
-5. **Conflict Resolution Strategies**:
-   - `SKIP_EXISTING` (default): match by UUID `id`, then `(sourceApp, externalId)`, then `contentHash`.
-   - `OVERWRITE_LOCAL` / `KEEP_NEWER`: update only when incoming `updatedAtMs > local.updatedAtMs` (or explicit force overwrite), atomically deleting old downstream nodes before inserting incoming ones.
-   - `IMPORT_AS_COPY`: mint fresh UUIDs for conflicting conversations/nodes/variants and append `（导入副本）` to the conversation title.
-
----
-
-## 5. Safe Import Pipeline (Zero-Corruption Contract)
-
-```text
-1. Pre-flight check  -> Read manifest.json, verify format == "onlychat-backup" and minReaderVersion <= appSupportedVersion.
-2. Integrity check   -> Stream every JSONL entry & media file into cacheDir staging, computing SHA-256 and comparing against manifest.sha256. Abort with zero DB writes if any checksum fails.
-3. Dry-run preview   -> Compute exact counts of new / conflicting / skipped entities + missing media warnings, present confirmation sheet to user.
-4. Batched commit    -> Insert in dependency order (prompt_modules -> providers -> models -> assistants -> conversations -> messages) in 50-conversation transactions via BundledSQLiteDriver immediateTransaction.
-5. Index rebuild     -> Stream-index imported batches into message_search_fts (FTS5).
-6. Cleanup           -> Delete staging directory in finally block.
-```
-
----
-
-## 6. Recommended Next Implementation Milestone (`v1.1.0`)
-
-1. Implement `OcbBackupModels.kt`, `OcbBackupExporter.kt`, `OcbBackupImporter.kt` (100% pure Kotlin + `kotlinx.serialization` + `java.util.zip`, zero extra dependencies).
-2. Add **「导出 OnlyChat 备份（.onlychat.zip）」** and **「恢复 OnlyChat 备份」** in `Settings → 数据与搜索索引` (plus integrate `.onlychat.zip` into `ImportScreen`).
-3. Add round-trip unit tests verifying exact preservation of branches, variants, reasoning metadata, checkpoints, bookmarks, attachments, providers, policies, redacted wire traces, SHA-256 tamper rejection, and all 3 conflict strategies.

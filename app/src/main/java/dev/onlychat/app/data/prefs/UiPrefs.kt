@@ -487,6 +487,59 @@ class UiPrefs(context: Context) {
         prefs.edit().putString(KEY_LEARNED_THINKING_CACHE, json).apply()
     }
 
+    fun snapshotOcbPrefs(): dev.onlychat.app.data.backup.OcbPrefsRecord =
+        dev.onlychat.app.data.backup.OcbPrefsRecord(
+            themeMode = _themeMode.value.name,
+            colorPreset = _colorPreset.value.name,
+            uiFontId = _uiFontId.value,
+            uiFontLabel = _uiFontLabel.value,
+            codeFontId = _codeFontId.value,
+            codeFontLabel = _codeFontLabel.value,
+            panguSpacingEnabled = _panguSpacingEnabled.value,
+            punctuationCompressionEnabled = _punctuationCompressionEnabled.value,
+            codeLigaturesEnabled = _codeLigaturesEnabled.value,
+            pureBlack = _pureBlack.value,
+            haptics = _haptics.value,
+            fontScale = _fontScale.value,
+            enterToSend = _enterToSend.value,
+            autoScrollStreaming = _autoScrollStreaming.value,
+            showUsageBar = _showUsageBar.value,
+            showDetailedMetrics = _showDetailedMetrics.value,
+            contextTurnLimit = _contextTurnLimit.value,
+            contextTokenLimit = _contextTokenLimit.value,
+            compactPrompt = _compactPrompt.value,
+            auxThinkingMode = _auxThinkingMode.value.name,
+            autoTitleEnabled = _autoTitleEnabled.value,
+            chatBackgroundStyle = _chatBackgroundStyle.value.name,
+            chatBackgroundDim = _chatBackgroundDim.value,
+            chatBackgroundBlur = _chatBackgroundBlur.value
+        )
+
+    fun applyOcbPrefs(record: dev.onlychat.app.data.backup.OcbPrefsRecord) {
+        runCatching { ThemeMode.valueOf(record.themeMode) }.getOrNull()?.let(::setThemeMode)
+        runCatching { AppColorPreset.valueOf(record.colorPreset) }.getOrNull()?.let(::setColorPreset)
+        setUiFont(record.uiFontId, record.uiFontLabel)
+        setCodeFont(record.codeFontId, record.codeFontLabel)
+        setPanguSpacingEnabled(record.panguSpacingEnabled)
+        setPunctuationCompressionEnabled(record.punctuationCompressionEnabled)
+        setCodeLigaturesEnabled(record.codeLigaturesEnabled)
+        setPureBlack(record.pureBlack)
+        setHaptics(record.haptics)
+        setFontScale(record.fontScale)
+        setEnterToSend(record.enterToSend)
+        setAutoScrollStreaming(record.autoScrollStreaming)
+        setShowUsageBar(record.showUsageBar)
+        setShowDetailedMetrics(record.showDetailedMetrics)
+        setContextTurnLimit(record.contextTurnLimit)
+        setContextTokenLimit(record.contextTokenLimit)
+        if (record.compactPrompt.isNotBlank()) setCompactPrompt(record.compactPrompt)
+        runCatching { AuxThinkingMode.valueOf(record.auxThinkingMode) }.getOrNull()?.let(::setAuxThinkingMode)
+        setAutoTitleEnabled(record.autoTitleEnabled)
+        runCatching { ChatBackgroundStyle.valueOf(record.chatBackgroundStyle) }.getOrNull()?.let(::setChatBackgroundStyle)
+        setChatBackgroundDim(record.chatBackgroundDim)
+        setChatBackgroundBlur(record.chatBackgroundBlur)
+    }
+
     private companion object {
         const val MAX_SEARCH_HISTORY = 10
         const val KEY_THEME_MODE = "theme_mode"

@@ -160,6 +160,14 @@ fun ImportScreen(
                 }
             }
             copyRes.onSuccess { (file, name, size) ->
+                val lowerName = name.lowercase()
+                if (lowerName.endsWith(".onlychat.ocbe") || lowerName.endsWith(".onlychat.zip")) {
+                    file.delete()
+                    isScanning = false
+                    haptics.reject()
+                    scanError = "检测到 OnlyChat 原生备份（OCB v2），请返回「设置 → 数据与搜索索引 → 恢复 OnlyChat 备份」进行完整性校验与恢复。"
+                    return@launch
+                }
                 stagedFile?.delete()
                 stagedFile = file
                 selectedFileName = name

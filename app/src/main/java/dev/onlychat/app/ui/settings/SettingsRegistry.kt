@@ -263,6 +263,24 @@ object SettingsRegistry {
 
         // 6. 数据与搜索索引
         SettingsSearchEntry(
+            id = "ocb_export",
+            title = "导出 OnlyChat 备份（OCB v2）",
+            subtitle = "流式导出 .onlychat.ocbe 加密或 .onlychat.zip 明文备份",
+            categoryTitle = "数据与搜索索引",
+            route = SettingsRoutes.DATA_INDEX,
+            focusKey = "ocb_export",
+            keywords = listOf("export", "backup", "ocb", "ocbe", "encrypt", "argon2", "dc", "bf", "jm", "导出", "备份", "加密")
+        ),
+        SettingsSearchEntry(
+            id = "ocb_restore",
+            title = "恢复 OnlyChat 备份",
+            subtitle = "校验 SHA-256 并单事务原子恢复 .onlychat.ocbe / .zip",
+            categoryTitle = "数据与搜索索引",
+            route = SettingsRoutes.DATA_INDEX,
+            focusKey = "ocb_restore",
+            keywords = listOf("restore", "import", "ocb", "ocbe", "backup", "hf", "dr", "bf", "恢复", "还原", "备份")
+        ),
+        SettingsSearchEntry(
             id = "import_history",
             title = "导入历史记录",
             subtitle = "流式导入 Cherry Studio 与 RikkaHub 备份",
