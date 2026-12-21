@@ -99,6 +99,9 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+            // Argon2id + Blake2b need zero BouncyCastle classpath resources (~1.3 MB saved)
+            excludes += "/org/bouncycastle/**"
         }
     }
 
@@ -146,6 +149,7 @@ dependencies {
 
     implementation(libs.commons.compress)
     implementation(libs.tukaani.xz)
+    implementation(libs.bcprov)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

@@ -70,8 +70,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.onlychat.app.BuildConfig
+import dev.onlychat.app.OnlyChatApplication
 import dev.onlychat.app.R
+import dev.onlychat.app.data.backup.OcbBackupExporter
+import dev.onlychat.app.data.backup.OcbBackupImporter
+import dev.onlychat.app.data.backup.OcbCryptoException
+import dev.onlychat.app.data.backup.OcbExportOptions
+import dev.onlychat.app.data.backup.OcbScanResult
+import dev.onlychat.app.data.backup.OcbStagedBackup
+import dev.onlychat.app.service.TransferProgressUpdate
+import dev.onlychat.app.service.TransferTaskState
 import dev.onlychat.app.data.db.ModelPresetEntity
 import dev.onlychat.app.data.db.ProviderEntity
 import dev.onlychat.app.data.model.ThinkingCapabilityRegistry
@@ -1525,9 +1535,189 @@ fun DataIndexSettingsScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val app = remember(context) { context.applicationContext as OnlyChatApplication }
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val transferState by app.transferCoordinator.state.collectAsStateWithLifecycle()
+
+    var showExportDialog by remember { mutableStateOf(false) }
+    var pendingExportForm by remember { mutableStateOf<OcbExportFormState?>(null) }
+
+    var pendingRestoreUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    var pendingRestoreName by remember { mutableStateOf("") }
+    var showPassphraseDialog by remember { mutableStateOf(false) }
+    var passphraseError by remember { mutableStateOf<String?>(null) }
+    var stagedBackup by remember { mutableStateOf<OcbStagedBackup?>(null) }
+    var scanResult by remember { mutableStateOf<OcbScanResult?>(null) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        val form = pendingExportForm ?: return@rememberLauncherForActivityResult
+        pendingExportForm = null
+        if (uri == null) return@rememberLauncherForActivityResult
+        val passChars = if (form.encrypted) form.passphrase.toCharArray() else null
+        val started = app.transferCoordinator.startForegroundTask(
+            taskId = "ocb_export_${System.currentTimeMillis()}",
+            title = if (form.encrypted) "正在导出加密备份" else "正在导出备份",
+            initialMessage = "准备写入 OCB v2 备份…"
+        ) { onProgress ->
+            try {
+                val manifest = context.contentResolver.openOutputStream(uri)?.use { out ->
+                    OcbBackupExporter.exportDatabase(
+                        database = app.database,
+                        output = out,
+                        options = OcbExportOptions(
+                            includeSecrets = form.includeSecrets,
+                            includeWireTraces = form.includeWireTraces,
+                            includeAttachments = form.includeAttachments,
+                            includeAvatars = form.includeAvatars,
+                            encrypted = form.encrypted,
+                            passphrase = passChars,
+                            appVersion = BuildConfig.VERSION_NAME,
+                            prefs = app.uiPrefs.snapshotOcbPrefs()
+                        ),
+                        onProgress = { p -> onProgress(TransferProgressUpdate(p.phase, p.current, p.total)) }
+                    )
+                } ?: error("无法打开目标文件进行写入")
+                "已导出 ${manifest.counts.conversations} 个对话、${manifest.counts.messageNodes} 个消息节点"
+            } finally {
+                passChars?.fill('\u0000')
+            }
+        }
+        if (!started) {
+            scope.launch { snackbarHostState.showSnackbar("当前已有数据传输任务正在运行") }
+        }
+    }
+
+    fun stageAndPreview(uri: android.net.Uri, passphrase: String?) {
+        val passChars = passphrase?.toCharArray()
+        app.transferCoordinator.startForegroundTask(
+            taskId = "ocb_verify_${System.currentTimeMillis()}",
+            title = "正在校验备份",
+            initialMessage = "流式解包并校验 SHA-256…"
+        ) { onProgress ->
+            try {
+                val stagingRoot = File(context.cacheDir, "ocb_staging").apply { mkdirs() }
+                val staged = context.contentResolver.openInputStream(uri)?.use { input ->
+                    OcbBackupImporter.stageAndVerify(
+                        input = input,
+                        stagingRoot = stagingRoot,
+                        passphrase = passChars,
+                        onProgress = { p -> onProgress(TransferProgressUpdate(p.phase, p.current, p.total)) }
+                    )
+                } ?: error("无法读取所选备份文件")
+                val scan = OcbBackupImporter.dryRunScan(app.database, staged)
+                stagedBackup?.cleanup()
+                stagedBackup = staged
+                scanResult = scan
+                showPassphraseDialog = false
+                passphraseError = null
+                "校验通过：${scan.manifest.counts.conversations} 个对话"
+            } catch (e: OcbCryptoException) {
+                if (passphrase != null) {
+                    passphraseError = e.message ?: "口令错误或文件已损坏"
+                    showPassphraseDialog = true
+                }
+                throw e
+            } finally {
+                passChars?.fill('\u0000')
+            }
+        }
+    }
+
+    val restoreLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        pendingRestoreUri = uri
+        pendingRestoreName = uri.lastPathSegment.orEmpty().substringAfterLast('/')
+        passphraseError = null
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val isEnc = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    OcbBackupImporter.isEncryptedStream(input).first
+                } ?: false
+            }.getOrDefault(false)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                if (isEnc) {
+                    showPassphraseDialog = true
+                } else {
+                    stageAndPreview(uri, null)
+                }
+            }
+        }
+    }
+
+    if (showExportDialog) {
+        OcbExportDialog(
+            onDismiss = { showExportDialog = false },
+            onConfirm = { form ->
+                showExportDialog = false
+                pendingExportForm = form
+                val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US)
+                    .format(java.util.Date())
+                val ext = if (form.encrypted) "onlychat.ocbe" else "onlychat.zip"
+                exportLauncher.launch("onlychat-backup-$stamp.$ext")
+            }
+        )
+    }
+
+    val restoreUriForPass = pendingRestoreUri
+    if (showPassphraseDialog && restoreUriForPass != null) {
+        OcbPassphraseDialog(
+            fileName = pendingRestoreName.ifBlank { "加密备份" },
+            errorMessage = passphraseError,
+            onDismiss = {
+                showPassphraseDialog = false
+                passphraseError = null
+            },
+            onConfirm = { pass ->
+                showPassphraseDialog = false
+                stageAndPreview(restoreUriForPass, pass)
+            }
+        )
+    }
+
+    val currentScan = scanResult
+    val currentStaged = stagedBackup
+    if (currentScan != null && currentStaged != null) {
+        OcbRestorePreviewDialog(
+            scan = currentScan,
+            onDismiss = {
+                currentStaged.cleanup()
+                stagedBackup = null
+                scanResult = null
+            },
+            onConfirm = { strategy, restorePrefs ->
+                val toCommit = currentStaged
+                stagedBackup = null
+                scanResult = null
+                app.transferCoordinator.startForegroundTask(
+                    taskId = "ocb_commit_${System.currentTimeMillis()}",
+                    title = "正在恢复 OCB v2 备份",
+                    initialMessage = "准备单事务原子写入…"
+                ) { onProgress ->
+                    val summary = OcbBackupImporter.commitImport(
+                        database = app.database,
+                        staged = toCommit,
+                        strategy = strategy,
+                        filesDir = context.filesDir,
+                        onProgress = { p -> onProgress(TransferProgressUpdate(p.phase, p.current, p.total)) },
+                        cleanupStaging = false
+                    )
+                    if (restorePrefs) {
+                        OcbBackupImporter.readPrefs(toCommit)?.let { app.uiPrefs.applyOcbPrefs(it) }
+                    }
+                    toCommit.cleanup()
+                    app.uiPrefs.setFtsIndexVersion(0)
+                    onRebuildSearchIndex {}
+                    "已恢复 ${summary.conversationsImported} 个对话、${summary.nodesImported} 个节点（跳过 ${summary.conversationsSkipped}）"
+                }
+            }
+        )
+    }
 
     var fontBytes by remember { mutableStateOf(0L) }
     var attachmentBytes by remember { mutableStateOf(0L) }
@@ -1552,8 +1742,92 @@ fun DataIndexSettingsScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            val activeTransfer = transferState
+            if (activeTransfer !is TransferTaskState.Idle) {
+                item(key = "transfer_status") {
+                    SettingsGroup(title = "传输任务状态") {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                when (activeTransfer) {
+                                    is TransferTaskState.Running -> {
+                                        Text(activeTransfer.title, style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            text = activeTransfer.message,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        if (activeTransfer.total > 0) {
+                                            LinearProgressIndicator(
+                                                progress = { (activeTransfer.current.toFloat() / activeTransfer.total.toFloat()).coerceIn(0f, 1f) },
+                                                modifier = Modifier.fillMaxWidth().height(4.dp)
+                                            )
+                                        } else {
+                                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(4.dp))
+                                        }
+                                        OutlinedButton(
+                                            onClick = { app.transferCoordinator.cancelActiveTask() },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("取消任务")
+                                        }
+                                    }
+                                    is TransferTaskState.Completed -> {
+                                        Text(activeTransfer.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                                        Text(activeTransfer.summary, style = MaterialTheme.typography.bodySmall)
+                                        TextButton(onClick = { app.transferCoordinator.clearFinishedState() }) { Text("知道了") }
+                                    }
+                                    is TransferTaskState.Failed -> {
+                                        Text("${activeTransfer.title}失败", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
+                                        Text(activeTransfer.error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                        TextButton(onClick = { app.transferCoordinator.clearFinishedState() }) { Text("关闭") }
+                                    }
+                                    is TransferTaskState.Cancelled -> {
+                                        Text("${activeTransfer.title}已取消", style = MaterialTheme.typography.bodySmall)
+                                        TextButton(onClick = { app.transferCoordinator.clearFinishedState() }) { Text("关闭") }
+                                    }
+                                    TransferTaskState.Idle -> Unit
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             item(key = "import_group") {
                 SettingsGroup(title = "备份与导入") {
+                    item {
+                        HighlightableSettingBox("ocb_export", focusKey) {
+                            SettingsNavRow(
+                                iconRes = R.drawable.ic_upload_file,
+                                iconTint = MaterialTheme.colorScheme.primary,
+                                title = "导出 OnlyChat 备份（OCB v2）",
+                                subtitle = "流式导出 .onlychat.ocbe 加密（Argon2id + AES-256-GCM）或 .onlychat.zip",
+                                onClick = {
+                                    haptics.tick()
+                                    showExportDialog = true
+                                }
+                            )
+                        }
+                    }
+                    item {
+                        HighlightableSettingBox("ocb_restore", focusKey) {
+                            SettingsNavRow(
+                                iconRes = R.drawable.ic_cloud_download,
+                                iconTint = MaterialTheme.colorScheme.primary,
+                                title = "恢复 OnlyChat 备份",
+                                subtitle = "校验 SHA-256 并单事务原子恢复 .onlychat.ocbe / .onlychat.zip",
+                                onClick = {
+                                    haptics.tick()
+                                    restoreLauncher.launch(arrayOf("*/*"))
+                                }
+                            )
+                        }
+                    }
                     item {
                         HighlightableSettingBox("import_history", focusKey) {
                             SettingsNavRow(
