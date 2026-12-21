@@ -21,6 +21,7 @@ object SettingsRoutes {
     const val CHAT_CONTEXT = "settings/chat_context"
     const val DISPLAY_DEBUG = "settings/display_debug"
     const val DATA_INDEX = "settings/data_index"
+    const val REMOTE_SYNC = "settings/remote_sync"
     const val ABOUT = "settings/about"
     const val ASSISTANTS = "assistants"
     const val PROVIDERS = "providers"
@@ -261,7 +262,34 @@ object SettingsRegistry {
             keywords = listOf("metrics", "ttft", "latency", "provider", "route", "wire", "zb", "ys", "耗时", "节点", "路由", "指标")
         ),
 
-        // 6. 数据与搜索索引
+        // 6. 数据与搜索索引 / 远端同步
+        SettingsSearchEntry(
+            id = "remote_sync",
+            title = "远端同步（WebDAV / S3 / Syncthing）",
+            subtitle = "配置零知识端到端加密跨设备增量同步",
+            categoryTitle = "远端同步",
+            route = SettingsRoutes.REMOTE_SYNC,
+            focusKey = "remote_sync",
+            keywords = listOf("sync", "webdav", "s3", "r2", "cloudflare", "syncthing", "cloud", "tb", "远端", "同步", "云")
+        ),
+        SettingsSearchEntry(
+            id = "sync_now",
+            title = "立即同步",
+            subtitle = "测试连接并立即执行一次增量远端同步",
+            categoryTitle = "远端同步",
+            route = SettingsRoutes.REMOTE_SYNC,
+            focusKey = "sync_now",
+            keywords = listOf("sync", "now", "push", "pull", "ljtb", "立即同步")
+        ),
+        SettingsSearchEntry(
+            id = "sync_auto",
+            title = "后台自动增量同步",
+            subtitle = "WorkManager 防抖冷却与仅 Wi-Fi 约束",
+            categoryTitle = "远端同步",
+            route = SettingsRoutes.REMOTE_SYNC,
+            focusKey = "sync_auto",
+            keywords = listOf("auto", "sync", "workmanager", "wifi", "zdtb", "自动同步")
+        ),
         SettingsSearchEntry(
             id = "ocb_export",
             title = "导出 OnlyChat 备份（OCB v2）",

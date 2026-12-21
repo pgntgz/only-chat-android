@@ -9,6 +9,7 @@ import dev.onlychat.app.data.model.ThinkingCacheStore
 import dev.onlychat.app.data.prefs.UiPrefs
 import dev.onlychat.app.data.repository.ChatRepository
 import dev.onlychat.app.data.search.SearchIndexManager
+import dev.onlychat.app.data.sync.SyncKeyManager
 import dev.onlychat.app.service.TransferCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +29,7 @@ class OnlyChatApplication : Application() {
     val repository: ChatRepository by lazy { ChatRepository(database, searchIndexManager) }
     val llmClient: LlmStreamingClient by lazy { LlmStreamingClient() }
     val transferCoordinator: TransferCoordinator by lazy { TransferCoordinator(this, appScope) }
+    val syncKeyManager: SyncKeyManager by lazy { SyncKeyManager(this) }
 
     override fun onCreate() {
         super.onCreate()

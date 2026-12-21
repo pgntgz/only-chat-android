@@ -37,6 +37,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.onlychat.app.data.db.MaintenanceState
 import dev.onlychat.app.data.prefs.FontManager
 import dev.onlychat.app.data.prefs.FontTrack
+import dev.onlychat.app.service.SyncAutoScheduler
 import dev.onlychat.app.ui.OnlyChatApp
 import dev.onlychat.app.ui.chat.ChatViewModel
 import dev.onlychat.app.ui.common.LocalHapticsEnabled
@@ -163,5 +164,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        SyncAutoScheduler.scheduleDebouncedSync(this)
     }
 }

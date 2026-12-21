@@ -109,7 +109,7 @@ import kotlin.math.roundToInt
 
 /** Pulse-highlights a setting block when navigated directly from Settings Search. */
 @Composable
-private fun HighlightableSettingBox(
+internal fun HighlightableSettingBox(
     focusKey: String,
     activeFocusKey: String?,
     content: @Composable () -> Unit
@@ -138,7 +138,7 @@ private fun HighlightableSettingBox(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SettingsSubScaffold(
+internal fun SettingsSubScaffold(
     title: String,
     onBack: () -> Unit,
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },

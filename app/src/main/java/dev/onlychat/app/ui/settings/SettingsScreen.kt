@@ -335,6 +335,18 @@ fun SettingsScreen(
                     SettingsGroup(title = "数据与关于") {
                         item {
                             SettingsNavRow(
+                                iconRes = R.drawable.ic_swap_horiz,
+                                iconTint = MaterialTheme.colorScheme.primary,
+                                title = "远端同步",
+                                subtitle = "WebDAV · S3 / Cloudflare R2 · Syncthing（E2EE）",
+                                onClick = {
+                                    haptics.tick()
+                                    onNavigateRoute(SettingsRoutes.REMOTE_SYNC, null)
+                                }
+                            )
+                        }
+                        item {
+                            SettingsNavRow(
                                 iconRes = R.drawable.ic_history,
                                 iconTint = MaterialTheme.colorScheme.tertiary,
                                 title = "数据与搜索索引",

@@ -35,6 +35,7 @@ import dev.onlychat.app.ui.settings.DisplayDebugSettingsScreen
 import dev.onlychat.app.ui.settings.ModelsSettingsScreen
 import dev.onlychat.app.ui.settings.ProviderDetailScreen
 import dev.onlychat.app.ui.settings.ProvidersScreen
+import dev.onlychat.app.ui.settings.RemoteSyncScreen
 import dev.onlychat.app.ui.settings.SettingsRoutes
 import dev.onlychat.app.ui.settings.SettingsScreen
 import dev.onlychat.app.ui.theme.Motion
@@ -476,6 +477,17 @@ fun OnlyChatApp(
                     }
                 },
                 onOpenImport = { navController.navigate(SettingsRoutes.IMPORT) },
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        // ---- 6b. 远端同步 ----
+        composable(
+            route = "${SettingsRoutes.REMOTE_SYNC}?focus={focus}",
+            arguments = listOf(navArgument("focus") { type = NavType.StringType; nullable = true; defaultValue = null })
+        ) { entry ->
+            RemoteSyncScreen(
+                focusKey = entry.arguments?.getString("focus"),
                 onBack = { navController.popBackStack() }
             )
         }
