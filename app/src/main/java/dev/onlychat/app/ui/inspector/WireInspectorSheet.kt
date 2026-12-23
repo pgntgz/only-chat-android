@@ -63,6 +63,7 @@ private val prettyJson = Json { prettyPrint = true; ignoreUnknownKeys = true }
 @Composable
 fun WireInspectorSheet(
     trace: WireTrace,
+    initialTab: Int = 0,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -71,7 +72,7 @@ fun WireInspectorSheet(
     val codeStyle = rememberCodeTextStyle()
     val haptics = rememberHaptics()
     var showSecrets by remember { mutableStateOf(false) }
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by remember(trace, initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
     var copiedTab by remember { mutableIntStateOf(-1) }
 
     LaunchedEffect(copiedTab) {
@@ -97,15 +98,50 @@ fun WireInspectorSheet(
     }
 
     val responseSummary = remember(trace) {
+        fun prettyOrRaw(raw: String): String = runCatching {
+            val el = prettyJson.parseToJsonElement(raw)
+            prettyJson.encodeToString(JsonElement.serializer(), el)
+        }.getOrDefault(raw)
+
         buildString {
             appendLine("HTTP Status: ${trace.responseStatus ?: "N/A"}")
             if (!trace.actualProvider.isNullOrBlank()) {
                 appendLine("Actual Provider: ${trace.actualProvider}")
             }
+            if (!trace.finishReason.isNullOrBlank()) {
+                appendLine("Finish Reason: ${trace.finishReason}")
+            }
             if (!trace.errorMessage.isNullOrBlank()) {
                 appendLine()
-                appendLine("Error:")
+                appendLine("=== Error ===")
                 appendLine(trace.errorMessage)
+            }
+            if (!trace.promptFeedbackJson.isNullOrBlank()) {
+                appendLine()
+                appendLine("=== Prompt Feedback ===")
+                appendLine(prettyOrRaw(trace.promptFeedbackJson))
+            }
+            if (!trace.safetyRatingsJson.isNullOrBlank()) {
+                appendLine()
+                appendLine("=== Safety Ratings ===")
+                appendLine(prettyOrRaw(trace.safetyRatingsJson))
+            }
+            if (!trace.groundingSummaryJson.isNullOrBlank()) {
+                appendLine()
+                appendLine("=== Grounding / Search Metadata ===")
+                appendLine(prettyOrRaw(trace.groundingSummaryJson))
+            }
+            if (!trace.responseHeaders.isNullOrEmpty()) {
+                appendLine()
+                appendLine("=== Response Headers ===")
+                trace.responseHeaders.forEach { (k, v) ->
+                    appendLine("$k: $v")
+                }
+            }
+            if (!trace.rawResponseTail.isNullOrBlank()) {
+                appendLine()
+                appendLine("=== Raw Response Tail ===")
+                appendLine(prettyOrRaw(trace.rawResponseTail))
             }
         }.trim()
     }

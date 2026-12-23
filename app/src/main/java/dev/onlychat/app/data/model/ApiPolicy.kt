@@ -137,6 +137,21 @@ data class GeminiPolicy(
 )
 
 @Serializable
+enum class AnthropicCacheMode(val label: String, val description: String) {
+    OFF("关闭", "不注入显式 cache_control 断点"),
+    SYSTEM_ONLY("仅系统提示词", "为 system 消息注入 ephemeral 缓存断点"),
+    SYSTEM_AND_RECENT("系统 + 历史断点", "为 system 与倒数第二轮历史注入缓存断点，最大化多轮命中率")
+}
+
+@Serializable
+data class PromptCachePolicy(
+    val anthropicCacheMode: AnthropicCacheMode = AnthropicCacheMode.OFF,
+    val anthropicExtendedTtl: Boolean = false,
+    val openAiCacheKeyEnabled: Boolean = false,
+    val openAiCacheRetention24h: Boolean = false
+)
+
+@Serializable
 data class ApiPolicy(
     val stream: Boolean? = null,
     val temperature: Double? = null,
@@ -151,6 +166,7 @@ data class ApiPolicy(
     val openRouter: OpenRouterPolicy = OpenRouterPolicy(),
     val nanoGpt: NanoGptPolicy = NanoGptPolicy(),
     val gemini: GeminiPolicy = GeminiPolicy(),
+    val promptCache: PromptCachePolicy = PromptCachePolicy(),
     val customHeaders: Map<String, String> = emptyMap(),
     val extraBodyJson: String = ""
 ) {
@@ -199,6 +215,9 @@ data class ApiPolicy(
         }
         if (temperature != null) chips += "T=$temperature"
         if (maxTokens != null) chips += "Max=$maxTokens"
+        if (promptCache.anthropicCacheMode != AnthropicCacheMode.OFF || promptCache.openAiCacheKeyEnabled) {
+            chips += "缓存优化"
+        }
         if (extraBodyJson.isNotBlank()) chips += "+JSON"
         if (customHeaders.isNotEmpty()) chips += "+${customHeaders.size}H"
         return chips
@@ -264,6 +283,16 @@ object PolicyMerger {
                 urlContext = overlay.gemini.urlContext || base.gemini.urlContext,
                 codeExecution = overlay.gemini.codeExecution || base.gemini.codeExecution,
                 responseMimeType = overlay.gemini.responseMimeType?.takeIf { it.isNotBlank() } ?: base.gemini.responseMimeType
+            ),
+            promptCache = PromptCachePolicy(
+                anthropicCacheMode = if (overlay.promptCache.anthropicCacheMode != AnthropicCacheMode.OFF) {
+                    overlay.promptCache.anthropicCacheMode
+                } else {
+                    base.promptCache.anthropicCacheMode
+                },
+                anthropicExtendedTtl = overlay.promptCache.anthropicExtendedTtl || base.promptCache.anthropicExtendedTtl,
+                openAiCacheKeyEnabled = overlay.promptCache.openAiCacheKeyEnabled || base.promptCache.openAiCacheKeyEnabled,
+                openAiCacheRetention24h = overlay.promptCache.openAiCacheRetention24h || base.promptCache.openAiCacheRetention24h
             ),
             customHeaders = base.customHeaders + overlay.customHeaders,
             extraBodyJson = mergedExtra

@@ -56,7 +56,7 @@ object MarkdownParser {
         if (markdown.isEmpty()) return emptyList()
 
         val hasUnclosedFence = isStreaming && hasUnclosedFencedCodeBlock(markdown)
-        val rawBlocks = parseWithDetails(markdown)
+        val rawBlocks = parseWithDetails(markdown, isStreaming)
 
         if (!hasUnclosedFence || rawBlocks.isEmpty()) return rawBlocks
 
@@ -75,9 +75,9 @@ object MarkdownParser {
      * Extracts top-level `<details>...</details>` blocks outside fenced code blocks
      * and parses inner Markdown recursively, keeping CommonMark parsing pure everywhere else.
      */
-    private fun parseWithDetails(markdown: String): List<MarkdownBlock> {
+    private fun parseWithDetails(markdown: String, isStreaming: Boolean = false): List<MarkdownBlock> {
         if (!markdown.contains("<details", ignoreCase = true)) {
-            return parsePureMarkdown(markdown)
+            return parseWithMathBlocks(markdown, isStreaming)
         }
         val lines = markdown.split('\n')
         val result = ArrayList<MarkdownBlock>()
@@ -91,7 +91,7 @@ object MarkdownParser {
         fun flushBuffer() {
             val chunk = buffer.toString()
             if (chunk.isNotBlank()) {
-                result.addAll(parsePureMarkdown(chunk))
+                result.addAll(parseWithMathBlocks(chunk, isStreaming))
             }
             buffer.setLength(0)
         }
@@ -195,7 +195,7 @@ object MarkdownParser {
                     val bodyMd = if (bodyStart < innerLines.size) {
                         innerLines.subList(bodyStart, innerLines.size).joinToString("\n").trim('\n')
                     } else ""
-                    val bodyBlocks = if (bodyMd.isNotBlank()) parseWithDetails(bodyMd) else emptyList()
+                    val bodyBlocks = if (bodyMd.isNotBlank()) parseWithDetails(bodyMd, isStreaming) else emptyList()
                     result.add(
                         MarkdownBlock.DetailsBlock(
                             summary = summarySpans,
@@ -216,10 +216,367 @@ object MarkdownParser {
         return result
     }
 
+    /**
+     * Extracts display math blocks (`$$...$$` and `\[...\]`) outside fenced code blocks
+     * before CommonMark runs so underscores and backslashes inside LaTeX are never mangled.
+     */
+    private fun parseWithMathBlocks(markdown: String, isStreaming: Boolean): List<MarkdownBlock> {
+        if (!markdown.contains("$$") && !markdown.contains("\\[")) {
+            return parsePureMarkdown(markdown)
+        }
+        val lines = markdown.split('\n')
+        val result = ArrayList<MarkdownBlock>()
+        val buffer = StringBuilder()
+
+        var inFence = false
+        var fenceChar = '`'
+        var fenceLen = 0
+        var i = 0
+
+        fun flushBuffer() {
+            val chunk = buffer.toString()
+            if (chunk.isNotBlank()) {
+                result.addAll(parsePureMarkdown(chunk))
+            }
+            buffer.setLength(0)
+        }
+
+        while (i < lines.size) {
+            val line = lines[i]
+            val startTrim = line.trimStart()
+            val trimmed = line.trim()
+
+            if (!inFence) {
+                val marker = when {
+                    startTrim.startsWith("```") -> '`'
+                    startTrim.startsWith("~~~") -> '~'
+                    else -> null
+                }
+                if (marker != null) {
+                    val count = startTrim.takeWhile { it == marker }.length
+                    if (count >= 3) {
+                        inFence = true
+                        fenceChar = marker
+                        fenceLen = count
+                        buffer.append(line).append('\n')
+                        i++
+                        continue
+                    }
+                }
+            } else {
+                val count = startTrim.takeWhile { it == fenceChar }.length
+                if (count >= fenceLen && startTrim.drop(count).isBlank()) {
+                    inFence = false
+                }
+                buffer.append(line).append('\n')
+                i++
+                continue
+            }
+
+            // Single-line display math: `$$...$$`
+            if (trimmed.startsWith("$$") && trimmed.endsWith("$$") && trimmed.length > 4) {
+                val inner = trimmed.substring(2, trimmed.length - 2).trim()
+                if (inner.isNotEmpty()) {
+                    flushBuffer()
+                    result.add(MarkdownBlock.MathBlock(latex = inner, isClosed = true))
+                    i++
+                    continue
+                }
+            }
+            // Single-line display math: `\[...\]`
+            if (trimmed.startsWith("\\[") && trimmed.endsWith("\\]") && trimmed.length > 4) {
+                val inner = trimmed.substring(2, trimmed.length - 2).trim()
+                if (inner.isNotEmpty()) {
+                    flushBuffer()
+                    result.add(MarkdownBlock.MathBlock(latex = inner, isClosed = true))
+                    i++
+                    continue
+                }
+            }
+            // Multi-line display math starting with `$$` or `\[`
+            val isDollarOpen = trimmed.startsWith("$$")
+            val isBracketOpen = !isDollarOpen && trimmed.startsWith("\\[")
+            if (isDollarOpen || isBracketOpen) {
+                val closeToken = if (isDollarOpen) "$$" else "\\]"
+                val firstLineRest = trimmed.drop(2).trim()
+                var closeIdx = -1
+                var closingPrefix = ""
+                var j = i + 1
+                while (j < lines.size) {
+                    val cand = lines[j].trim()
+                    if (cand == closeToken) {
+                        closeIdx = j
+                        break
+                    }
+                    if (cand.endsWith(closeToken)) {
+                        closeIdx = j
+                        closingPrefix = cand.dropLast(closeToken.length).trim()
+                        break
+                    }
+                    j++
+                }
+                if (closeIdx > i) {
+                    flushBuffer()
+                    val mathLines = ArrayList<String>()
+                    if (firstLineRest.isNotEmpty()) mathLines += firstLineRest
+                    for (k in (i + 1) until closeIdx) mathLines += lines[k]
+                    if (closingPrefix.isNotEmpty()) mathLines += closingPrefix
+                    val latex = mathLines.joinToString("\n").trim()
+                    if (latex.isNotEmpty()) {
+                        result.add(MarkdownBlock.MathBlock(latex = latex, isClosed = true))
+                    }
+                    i = closeIdx + 1
+                    continue
+                } else if (isStreaming && isDollarOpen) {
+                    // Unclosed display math while streaming
+                    flushBuffer()
+                    val mathLines = ArrayList<String>()
+                    if (firstLineRest.isNotEmpty()) mathLines += firstLineRest
+                    for (k in (i + 1) until lines.size) mathLines += lines[k]
+                    result.add(MarkdownBlock.MathBlock(latex = mathLines.joinToString("\n").trim(), isClosed = false))
+                    i = lines.size
+                    continue
+                }
+            }
+
+            buffer.append(line).append('\n')
+            i++
+        }
+        flushBuffer()
+        return result
+    }
+
+    private const val MATH_TOKEN_PREFIX = "\uE000OCMATH"
+    private const val MATH_TOKEN_SUFFIX = "\uE001"
+    private val MATH_TOKEN_REGEX = Regex("\uE000OCMATH(\\d+)\uE001")
+
     private fun parsePureMarkdown(markdown: String): List<MarkdownBlock> {
-        val normalized = normalizeCjkEmphasis(markdown)
+        val inlineMaths = ArrayList<String>()
+        val protected = protectInlineMath(markdown, inlineMaths)
+        val normalized = normalizeCjkEmphasis(protected)
         val doc = parser.parse(normalized)
-        return convertContainer(doc)
+        val blocks = convertContainer(doc)
+        return if (inlineMaths.isEmpty()) blocks else restoreInlineMathInBlocks(blocks, inlineMaths)
+    }
+
+    /**
+     * Replaces inline LaTeX (`$...$` and `\(...\)`) outside fenced code blocks and inline code spans
+     * with private-use placeholders before CommonMark parses the text, protecting `_`, `*`, and `\`.
+     * Uses strict currency-safe heuristics so `$100` or `$5 to $10` are never misparsed as math.
+     */
+    internal fun protectInlineMath(markdown: String, outMaths: MutableList<String>): String {
+        if (markdown.indexOf('$') < 0 && !markdown.contains("\\(")) return markdown
+        val lines = markdown.split('\n')
+        val out = StringBuilder(markdown.length + 16)
+        var inFence = false
+        var fenceChar = '`'
+        var fenceLen = 0
+
+        for (lineIdx in lines.indices) {
+            val line = lines[lineIdx]
+            if (lineIdx > 0) out.append('\n')
+            val trim = line.trimStart()
+            if (!inFence) {
+                val marker = when {
+                    trim.startsWith("```") -> '`'
+                    trim.startsWith("~~~") -> '~'
+                    else -> null
+                }
+                if (marker != null) {
+                    val count = trim.takeWhile { it == marker }.length
+                    if (count >= 3) {
+                        inFence = true
+                        fenceChar = marker
+                        fenceLen = count
+                        out.append(line)
+                        continue
+                    }
+                }
+            } else {
+                val count = trim.takeWhile { it == fenceChar }.length
+                if (count >= fenceLen && trim.drop(count).isBlank()) inFence = false
+                out.append(line)
+                continue
+            }
+            out.append(protectInlineMathInLine(line, outMaths))
+        }
+        return out.toString()
+    }
+
+    private fun protectInlineMathInLine(line: String, outMaths: MutableList<String>): String {
+        if (line.indexOf('$') < 0 && !line.contains("\\(")) return line
+        val sb = StringBuilder(line.length)
+        val n = line.length
+        var i = 0
+        while (i < n) {
+            val c = line[i]
+            // Preserve inline code spans verbatim
+            if (c == '`') {
+                var ticks = 0
+                while (i + ticks < n && line[i + ticks] == '`') ticks++
+                val closeIdx = findClosingBackticks(line, i + ticks, ticks)
+                if (closeIdx >= 0) {
+                    sb.append(line, i, closeIdx + ticks)
+                    i = closeIdx + ticks
+                    continue
+                } else {
+                    sb.append(line, i, i + ticks)
+                    i += ticks
+                    continue
+                }
+            }
+            // Match `\(...\)`
+            if (c == '\\' && i + 1 < n && line[i + 1] == '(' && (i == 0 || line[i - 1] != '\\')) {
+                val closeIdx = findClosingParenMath(line, i + 2)
+                if (closeIdx > i + 2) {
+                    val latex = line.substring(i + 2, closeIdx).trim()
+                    if (latex.isNotEmpty()) {
+                        val id = outMaths.size
+                        outMaths += latex
+                        sb.append(MATH_TOKEN_PREFIX).append(id).append(MATH_TOKEN_SUFFIX)
+                        i = closeIdx + 2
+                        continue
+                    }
+                }
+            }
+            // Match currency-safe `$...$` (not `$$`, not `\$`)
+            if (c == '$' && (i == 0 || line[i - 1] != '\\')) {
+                val isDouble = i + 1 < n && line[i + 1] == '$'
+                if (!isDouble && i + 1 < n && !line[i + 1].isWhitespace()) {
+                    val closeIdx = findClosingDollarMath(line, i + 1)
+                    if (closeIdx > i + 1) {
+                        val latex = line.substring(i + 1, closeIdx)
+                        if (latex.isNotBlank() && !isLikelyCurrencyFragment(latex, line, i, closeIdx)) {
+                            val id = outMaths.size
+                            outMaths += latex.trim()
+                            sb.append(MATH_TOKEN_PREFIX).append(id).append(MATH_TOKEN_SUFFIX)
+                            i = closeIdx + 1
+                            continue
+                        }
+                    }
+                }
+            }
+            sb.append(c)
+            i++
+        }
+        return sb.toString()
+    }
+
+    private fun findClosingParenMath(line: String, start: Int): Int {
+        var i = start
+        val n = line.length
+        while (i + 1 < n) {
+            if (line[i] == '\\' && line[i + 1] == ')') return i
+            if (line[i] == '\\') {
+                i += 2
+                continue
+            }
+            i++
+        }
+        return -1
+    }
+
+    private fun findClosingDollarMath(line: String, start: Int): Int {
+        var i = start
+        val n = line.length
+        while (i < n) {
+            val c = line[i]
+            if (c == '\\') {
+                i += 2
+                continue
+            }
+            if (c == '`') return -1
+            if (c == '$') {
+                val prevIsWs = i > start && line[i - 1].isWhitespace()
+                val nextIsDigit = i + 1 < n && line[i + 1].isDigit()
+                val nextIsDollar = i + 1 < n && line[i + 1] == '$'
+                if (!prevIsWs && !nextIsDigit && !nextIsDollar) {
+                    return i
+                }
+                return -1
+            }
+            i++
+        }
+        return -1
+    }
+
+    private fun isLikelyCurrencyFragment(inner: String, line: String, openIdx: Int, closeIdx: Int): Boolean {
+        // e.g. `$5 to $10` -> inner starts with digits and contains spaces + plain words without math operators
+        val trimmed = inner.trim()
+        if (trimmed.isEmpty()) return true
+        val hasMathSignal = trimmed.any { it in "\\^_{}=+-*/<>|()[]" } ||
+            trimmed.all { it.isLetter() && trimmed.length <= 3 }
+        if (!hasMathSignal && trimmed.first().isDigit() && trimmed.contains(' ')) {
+            return true
+        }
+        // e.g. `$100` followed by another `$200` on same line: inner = "100 ... "
+        val afterClose = if (closeIdx + 1 < line.length) line[closeIdx + 1] else ' '
+        if (!hasMathSignal && trimmed.first().isDigit() && afterClose.isDigit()) return true
+        return false
+    }
+
+    private fun restoreInlineMathInBlocks(blocks: List<MarkdownBlock>, maths: List<String>): List<MarkdownBlock> {
+        return blocks.map { b ->
+            when (b) {
+                is MarkdownBlock.Heading -> b.copy(spans = restoreInlineMathInSpans(b.spans, maths))
+                is MarkdownBlock.Paragraph -> b.copy(spans = restoreInlineMathInSpans(b.spans, maths))
+                is MarkdownBlock.QuoteBlock -> b.copy(blocks = restoreInlineMathInBlocks(b.blocks, maths))
+                is MarkdownBlock.CalloutBlock -> b.copy(
+                    title = restoreInlineMathInSpans(b.title, maths),
+                    blocks = restoreInlineMathInBlocks(b.blocks, maths)
+                )
+                is MarkdownBlock.DetailsBlock -> b.copy(
+                    summary = restoreInlineMathInSpans(b.summary, maths),
+                    blocks = restoreInlineMathInBlocks(b.blocks, maths)
+                )
+                is MarkdownBlock.ListBlock -> b.copy(
+                    items = b.items.map { it.copy(blocks = restoreInlineMathInBlocks(it.blocks, maths)) }
+                )
+                is MarkdownBlock.TableBlock -> b.copy(
+                    headers = b.headers.map { restoreInlineMathInSpans(it, maths) },
+                    rows = b.rows.map { row -> row.map { restoreInlineMathInSpans(it, maths) } }
+                )
+                is MarkdownBlock.CodeBlock,
+                is MarkdownBlock.MathBlock,
+                MarkdownBlock.Divider -> b
+            }
+        }
+    }
+
+    private fun restoreInlineMathInSpans(spans: List<InlineSpan>, maths: List<String>): List<InlineSpan> {
+        val out = ArrayList<InlineSpan>(spans.size)
+        for (span in spans) {
+            when (span) {
+                is InlineSpan.Text -> {
+                    if (!span.text.contains(MATH_TOKEN_PREFIX)) {
+                        out += span
+                    } else {
+                        var cursor = 0
+                        for (m in MATH_TOKEN_REGEX.findAll(span.text)) {
+                            if (m.range.first > cursor) {
+                                out += InlineSpan.Text(span.text.substring(cursor, m.range.first))
+                            }
+                            val idx = m.groupValues[1].toIntOrNull()
+                            val latex = idx?.let { maths.getOrNull(it) }
+                            if (latex != null) {
+                                out += InlineSpan.Math(latex)
+                            }
+                            cursor = m.range.last + 1
+                        }
+                        if (cursor < span.text.length) {
+                            out += InlineSpan.Text(span.text.substring(cursor))
+                        }
+                    }
+                }
+                is InlineSpan.Strong -> out += InlineSpan.Strong(restoreInlineMathInSpans(span.children, maths))
+                is InlineSpan.Emphasis -> out += InlineSpan.Emphasis(restoreInlineMathInSpans(span.children, maths))
+                is InlineSpan.Strike -> out += InlineSpan.Strike(restoreInlineMathInSpans(span.children, maths))
+                is InlineSpan.Link -> out += InlineSpan.Link(span.url, restoreInlineMathInSpans(span.children, maths))
+                is InlineSpan.Code,
+                is InlineSpan.Math -> out += span
+            }
+        }
+        return out
     }
 
     private fun parseInlineFragment(fragment: String): List<InlineSpan> {

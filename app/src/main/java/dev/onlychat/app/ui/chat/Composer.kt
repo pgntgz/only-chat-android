@@ -79,6 +79,7 @@ import dev.onlychat.app.data.model.ApiPolicy
 import dev.onlychat.app.data.model.GeminiThinkingMode
 import dev.onlychat.app.data.model.ProviderType
 import dev.onlychat.app.data.model.ThinkingCapabilityRegistry
+import dev.onlychat.app.data.websearch.WebSearchMode
 import dev.onlychat.app.ui.common.BrandBadge
 import dev.onlychat.app.ui.common.rememberHaptics
 import dev.onlychat.app.ui.theme.rememberCodeTextStyle
@@ -266,6 +267,10 @@ fun ChatComposer(
     onSelectThinkingLevel: (ThinkingSliderLevel) -> Unit,
     onApplyCustomThinking: (String) -> Unit,
     webSearchActive: Boolean,
+    webSearchMode: WebSearchMode = WebSearchMode.OFF,
+    webSearchEngineLabel: String = "",
+    onSelectWebSearchMode: (WebSearchMode) -> Unit = {},
+    onOpenWebSearchSettings: () -> Unit = {},
     onToggleWebSearch: () -> Unit,
     routingLabel: String?,
     routingActive: Boolean,
@@ -854,57 +859,100 @@ fun ChatComposer(
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                 )
 
-                // Web Search Toggle Row
+                // Web Search Mode Selector Card (OFF / Provider Native / App Built-in)
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
-                    onClick = {
-                        haptics.toggle(!webSearchActive)
-                        onToggleWebSearch()
-                    },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (webSearchActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                            else MaterialTheme.colorScheme.surfaceContainerHighest,
-                            modifier = Modifier.size(38.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_public),
-                                    contentDescription = null,
-                                    tint = if (webSearchActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (webSearchActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_public),
+                                        contentDescription = null,
+                                        tint = if (webSearchActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "联网搜索",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = when (webSearchMode) {
+                                        WebSearchMode.OFF -> "仅使用模型自身知识"
+                                        WebSearchMode.PROVIDER_NATIVE -> "已启用平台原生联网搜索"
+                                        WebSearchMode.APP_BUILTIN -> "应用前置检索 · ${webSearchEngineLabel.ifBlank { "内置引擎" }}"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "联网搜索",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = if (webSearchActive) "已启用实时网络检索" else "仅使用模型自身知识",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = webSearchActive,
-                            onCheckedChange = {
-                                haptics.toggle(it)
-                                onToggleWebSearch()
+                            if (webSearchMode == WebSearchMode.APP_BUILTIN) {
+                                TextButton(
+                                    onClick = {
+                                        showQuickMenu = false
+                                        haptics.tick()
+                                        onOpenWebSearchSettings()
+                                    }
+                                ) {
+                                    Text("配置")
+                                }
                             }
-                        )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            WebSearchMode.entries.forEach { mode ->
+                                val selected = webSearchMode == mode
+                                val nativeSupported = providerType != ProviderType.OPENAI_COMPAT
+                                val enabled = mode != WebSearchMode.PROVIDER_NATIVE || nativeSupported
+                                Surface(
+                                    onClick = {
+                                        if (enabled) {
+                                            haptics.tick()
+                                            onSelectWebSearchMode(mode)
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = if (enabled) 0.8f else 0.35f),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = mode.label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.45f),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 

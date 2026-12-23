@@ -1,6 +1,7 @@
 package dev.onlychat.app.api
 
 import dev.onlychat.app.data.db.ProviderEntity
+import dev.onlychat.app.data.model.CitationSource
 import dev.onlychat.app.data.model.MessageUsage
 import dev.onlychat.app.data.model.PolicyMerger
 import dev.onlychat.app.data.model.ProviderType
@@ -36,8 +37,32 @@ sealed interface StreamEvent {
     data class TextDelta(val text: String, val metadataJson: String? = null) : StreamEvent
     data class ReasoningDelta(val text: String, val metadataJson: String? = null) : StreamEvent
     data class MetadataUpdate(val usage: MessageUsage? = null, val actualProvider: String? = null) : StreamEvent
-    data class Completed(val statusCode: Int) : StreamEvent
-    data class Error(val message: String, val statusCode: Int? = null) : StreamEvent
+    data class DiagnosticsUpdate(
+        val finishReason: String? = null,
+        val finishMessage: String? = null,
+        val blockReason: String? = null,
+        val blockReasonMessage: String? = null,
+        val flaggedSafetyCategories: List<String> = emptyList(),
+        val promptFeedbackJson: String? = null,
+        val safetyRatingsJson: String? = null,
+        val groundingSummaryJson: String? = null
+    ) : StreamEvent
+    data class CitationsUpdate(
+        val queries: List<String> = emptyList(),
+        val sources: List<CitationSource> = emptyList(),
+        val engine: String = ""
+    ) : StreamEvent
+    data class Completed(
+        val statusCode: Int,
+        val responseHeaders: Map<String, String> = emptyMap(),
+        val rawResponseTail: String? = null
+    ) : StreamEvent
+    data class Error(
+        val message: String,
+        val statusCode: Int? = null,
+        val responseHeaders: Map<String, String> = emptyMap(),
+        val rawResponseTail: String? = null
+    ) : StreamEvent
 }
 
 data class FetchedModel(
@@ -121,10 +146,25 @@ class LlmStreamingClient {
                 val code = resp.code
                 val actualProviderHeader = resp.header("x-provider")
                     ?: resp.header("openrouter-provider")
+                val respHeadersMap = linkedMapOf<String, String>().apply {
+                    for (i in 0 until resp.headers.size) {
+                        val name = resp.headers.name(i)
+                        val value = resp.headers.value(i)
+                        put(name, if (containsKey(name)) "${get(name)}, $value" else value)
+                    }
+                }
+                val redactedRespHeaders = PolicyMerger.redactHeaders(respHeadersMap)
 
                 if (!resp.isSuccessful) {
-                    val errBody = resp.body?.string().orEmpty().take(2000)
-                    emit(StreamEvent.Error("HTTP $code: ${errBody.ifBlank { resp.message }}", code))
+                    val errBody = resp.body?.string().orEmpty().take(4000)
+                    emit(
+                        StreamEvent.Error(
+                            message = "HTTP $code: ${errBody.ifBlank { resp.message }}",
+                            statusCode = code,
+                            responseHeaders = redactedRespHeaders,
+                            rawResponseTail = errBody.ifBlank { null }
+                        )
+                    )
                     return@flow
                 }
 
@@ -138,18 +178,30 @@ class LlmStreamingClient {
                             parseOpenAiNonStreaming(obj, actualProviderHeader).forEach { emit(it) }
                         }
                     }
-                    emit(StreamEvent.Completed(code))
+                    emit(
+                        StreamEvent.Completed(
+                            statusCode = code,
+                            responseHeaders = redactedRespHeaders,
+                            rawResponseTail = raw.takeLast(6000).ifBlank { null }
+                        )
+                    )
                     return@flow
                 }
 
                 val source = resp.body?.source() ?: run {
-                    emit(StreamEvent.Error("响应体为空", code))
+                    emit(StreamEvent.Error("响应体为空", code, redactedRespHeaders))
                     return@flow
                 }
 
                 var detectedProvider = actualProviderHeader
                 val sseAccumulator = SseEventAccumulator()
+                val rawTailChunks = ArrayDeque<String>(6)
                 var done = false
+
+                fun recordRawTail(chunk: String) {
+                    if (rawTailChunks.size >= 4) rawTailChunks.removeFirst()
+                    rawTailChunks.addLast(chunk.take(2000))
+                }
 
                 suspend fun dispatchPayload(rawPayload: String) {
                     val trimmed = rawPayload.trim()
@@ -158,6 +210,7 @@ class LlmStreamingClient {
                         return
                     }
                     if (trimmed.isEmpty()) return
+                    recordRawTail(trimmed)
                     val obj = runCatching { json.parseToJsonElement(trimmed).jsonObject }.getOrNull() ?: return
                     val events = if (providerType == ProviderType.GOOGLE_AI_STUDIO) {
                         parseGeminiChunk(obj, detectedProvider)
@@ -183,7 +236,14 @@ class LlmStreamingClient {
                 if (!done) {
                     sseAccumulator.flush()?.let { dispatchPayload(it) }
                 }
-                emit(StreamEvent.Completed(code))
+                val rawTailJoined = rawTailChunks.joinToString("\n---\n").takeLast(6000).ifBlank { null }
+                emit(
+                    StreamEvent.Completed(
+                        statusCode = code,
+                        responseHeaders = redactedRespHeaders,
+                        rawResponseTail = rawTailJoined
+                    )
+                )
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             call.cancel()
@@ -208,7 +268,8 @@ class LlmStreamingClient {
 
         val providerName = obj["provider"]?.jsonPrimitive?.contentOrNull ?: fallbackProvider
         val choices = obj["choices"]?.let { runCatching { it.jsonArray }.getOrNull() }
-        val delta = choices?.firstOrNull()?.let { runCatching { it.jsonObject["delta"]?.jsonObject }.getOrNull() }
+        val firstChoice = choices?.firstOrNull()?.let { runCatching { it.jsonObject }.getOrNull() }
+        val delta = firstChoice?.get("delta")?.let { runCatching { it.jsonObject }.getOrNull() }
 
         if (delta != null) {
             val reasoningText = delta["reasoning"]?.jsonPrimitive?.contentOrNull
@@ -224,6 +285,17 @@ class LlmStreamingClient {
             if (!content.isNullOrEmpty()) {
                 out += StreamEvent.TextDelta(content)
             }
+            extractOpenAiAnnotations(delta, providerName)?.let { out += it }
+        }
+
+        val finishReason = firstChoice?.get("finish_reason")?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() && it != "null" }
+        val nativeFinishReason = firstChoice?.get("native_finish_reason")?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() && it != "null" }
+        if (finishReason != null || nativeFinishReason != null) {
+            out += StreamEvent.DiagnosticsUpdate(
+                finishReason = nativeFinishReason ?: finishReason
+            )
         }
 
         val usage = parseOpenAiUsage(obj, providerName)
@@ -233,11 +305,18 @@ class LlmStreamingClient {
         return out
     }
 
-    private fun parseOpenAiNonStreaming(obj: JsonObject, fallbackProvider: String?): List<StreamEvent> {
+    internal fun parseOpenAiNonStreaming(obj: JsonObject, fallbackProvider: String?): List<StreamEvent> {
         val out = mutableListOf<StreamEvent>()
+        val errorObj = obj["error"]?.let { runCatching { it.jsonObject }.getOrNull() }
+        if (errorObj != null) {
+            val msg = errorObj["message"]?.jsonPrimitive?.contentOrNull ?: errorObj.toString()
+            out += StreamEvent.Error(msg)
+            return out
+        }
         val providerName = obj["provider"]?.jsonPrimitive?.contentOrNull ?: fallbackProvider
         val choices = obj["choices"]?.let { runCatching { it.jsonArray }.getOrNull() }
-        val msg = choices?.firstOrNull()?.let { runCatching { it.jsonObject["message"]?.jsonObject }.getOrNull() }
+        val firstChoice = choices?.firstOrNull()?.let { runCatching { it.jsonObject }.getOrNull() }
+        val msg = firstChoice?.get("message")?.let { runCatching { it.jsonObject }.getOrNull() }
         if (msg != null) {
             val reasoningText = msg["reasoning"]?.jsonPrimitive?.contentOrNull
                 ?: msg["reasoning_content"]?.jsonPrimitive?.contentOrNull
@@ -252,6 +331,16 @@ class LlmStreamingClient {
             if (!content.isNullOrEmpty()) {
                 out += StreamEvent.TextDelta(content)
             }
+            extractOpenAiAnnotations(msg, providerName)?.let { out += it }
+        }
+        val finishReason = firstChoice?.get("finish_reason")?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() && it != "null" }
+        val nativeFinishReason = firstChoice?.get("native_finish_reason")?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() && it != "null" }
+        if (finishReason != null || nativeFinishReason != null) {
+            out += StreamEvent.DiagnosticsUpdate(
+                finishReason = nativeFinishReason ?: finishReason
+            )
         }
         val usage = parseOpenAiUsage(obj, providerName)
         if (usage != null || !providerName.isNullOrBlank()) {
@@ -260,25 +349,64 @@ class LlmStreamingClient {
         return out
     }
 
-    private fun parseOpenAiUsage(obj: JsonObject, providerName: String?): MessageUsage? {
+    private fun extractOpenAiAnnotations(container: JsonObject, providerName: String?): StreamEvent.CitationsUpdate? {
+        val annArr = container["annotations"]?.let { runCatching { it.jsonArray }.getOrNull() } ?: return null
+        val sources = mutableListOf<CitationSource>()
+        for (el in annArr) {
+            val ann = runCatching { el.jsonObject }.getOrNull() ?: continue
+            val urlCit = ann["url_citation"]?.let { runCatching { it.jsonObject }.getOrNull() } ?: ann
+            val url = urlCit["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: continue
+            val title = urlCit["title"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: url
+            val snippet = urlCit["content"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            sources += CitationSource(title = title, url = url, snippet = snippet)
+        }
+        if (sources.isEmpty()) return null
+        return StreamEvent.CitationsUpdate(
+            sources = sources,
+            engine = providerName ?: "联网搜索"
+        )
+    }
+
+    internal fun parseOpenAiUsage(obj: JsonObject, providerName: String?): MessageUsage? {
         val usageObj = obj["usage"]?.let { runCatching { it.jsonObject }.getOrNull() } ?: return null
         val promptDetails = usageObj["prompt_tokens_details"]?.let { runCatching { it.jsonObject }.getOrNull() }
         val completionDetails = usageObj["completion_tokens_details"]?.let { runCatching { it.jsonObject }.getOrNull() }
+        val cachedRead = promptDetails?.get("cached_tokens")?.jsonPrimitive?.intOrNull
+            ?: usageObj["cache_read_input_tokens"]?.jsonPrimitive?.intOrNull
+            ?: usageObj["prompt_cache_hit_tokens"]?.jsonPrimitive?.intOrNull
+        val cacheWrite = promptDetails?.get("cache_write_tokens")?.jsonPrimitive?.intOrNull
+            ?: usageObj["cache_creation_input_tokens"]?.jsonPrimitive?.intOrNull
         return MessageUsage(
             promptTokens = usageObj["prompt_tokens"]?.jsonPrimitive?.intOrNull,
             completionTokens = usageObj["completion_tokens"]?.jsonPrimitive?.intOrNull,
             totalTokens = usageObj["total_tokens"]?.jsonPrimitive?.intOrNull,
-            cachedTokens = promptDetails?.get("cached_tokens")?.jsonPrimitive?.intOrNull,
+            cachedTokens = cachedRead,
+            cacheCreationTokens = cacheWrite,
             reasoningTokens = completionDetails?.get("reasoning_tokens")?.jsonPrimitive?.intOrNull,
             actualProvider = providerName
         )
     }
 
-    private fun parseGeminiChunk(obj: JsonObject, fallbackProvider: String?): List<StreamEvent> {
+    internal fun parseGeminiChunk(obj: JsonObject, fallbackProvider: String?): List<StreamEvent> {
         val out = mutableListOf<StreamEvent>()
+        val errorObj = obj["error"]?.let { runCatching { it.jsonObject }.getOrNull() }
+        if (errorObj != null) {
+            val msg = errorObj["message"]?.jsonPrimitive?.contentOrNull ?: errorObj.toString()
+            val errCode = errorObj["code"]?.jsonPrimitive?.intOrNull
+            out += StreamEvent.Error(msg, errCode)
+            return out
+        }
+
+        // 1. Prompt-level content filtering (HTTP 200 with empty candidates!)
+        val promptFeedback = obj["promptFeedback"]?.let { runCatching { it.jsonObject }.getOrNull() }
+        val blockReason = promptFeedback?.get("blockReason")?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() && it != "BLOCK_REASON_UNSPECIFIED" }
+        val blockReasonMessage = promptFeedback?.get("blockReasonMessage")?.jsonPrimitive?.contentOrNull
+        val promptSafetyRatings = promptFeedback?.get("safetyRatings")?.let { runCatching { it.jsonArray }.getOrNull() }
+
         val candidates = obj["candidates"]?.let { runCatching { it.jsonArray }.getOrNull() }
-        val parts = candidates?.firstOrNull()
-            ?.let { runCatching { it.jsonObject["content"]?.jsonObject?.get("parts")?.jsonArray }.getOrNull() }
+        val firstCandidate = candidates?.firstOrNull()?.let { runCatching { it.jsonObject }.getOrNull() }
+        val parts = firstCandidate?.get("content")?.let { runCatching { it.jsonObject["parts"]?.jsonArray }.getOrNull() }
         if (parts != null) {
             for (el in parts) {
                 val p = runCatching { el.jsonObject }.getOrNull() ?: continue
@@ -295,6 +423,68 @@ class LlmStreamingClient {
                 }
             }
         }
+
+        // 2. Candidate finishReason, safetyRatings & groundingMetadata
+        val finishReason = firstCandidate?.get("finishReason")?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() && it != "FINISH_REASON_UNSPECIFIED" }
+        val finishMessage = firstCandidate?.get("finishMessage")?.jsonPrimitive?.contentOrNull
+        val candidateSafetyRatings = firstCandidate?.get("safetyRatings")?.let { runCatching { it.jsonArray }.getOrNull() }
+        val groundingMeta = firstCandidate?.get("groundingMetadata")?.let { runCatching { it.jsonObject }.getOrNull() }
+
+        val flaggedCategories = mutableListOf<String>()
+        fun collectSafetyFlags(arr: kotlinx.serialization.json.JsonArray?) {
+            if (arr == null) return
+            for (el in arr) {
+                val sr = runCatching { el.jsonObject }.getOrNull() ?: continue
+                val blocked = sr["blocked"]?.jsonPrimitive?.booleanOrNull == true
+                val prob = sr["probability"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val cat = sr["category"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (cat.isNotBlank() && (blocked || (prob.isNotBlank() && prob != "NEGLIGIBLE" && prob != "LOW"))) {
+                    val label = cat.removePrefix("HARM_CATEGORY_")
+                    val entry = if (blocked) "$label (BLOCKED)" else "$label ($prob)"
+                    if (entry !in flaggedCategories) flaggedCategories += entry
+                }
+            }
+        }
+        collectSafetyFlags(promptSafetyRatings)
+        collectSafetyFlags(candidateSafetyRatings)
+
+        if (groundingMeta != null) {
+            val queries = groundingMeta["webSearchQueries"]
+                ?.let { runCatching { it.jsonArray }.getOrNull() }
+                ?.mapNotNull { it.jsonPrimitive.contentOrNull?.takeIf { q -> q.isNotBlank() } }
+                .orEmpty()
+            val sources = groundingMeta["groundingChunks"]
+                ?.let { runCatching { it.jsonArray }.getOrNull() }
+                ?.mapNotNull { el ->
+                    val web = runCatching { el.jsonObject["web"]?.jsonObject }.getOrNull() ?: return@mapNotNull null
+                    val uri = web["uri"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    val title = web["title"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: uri
+                    CitationSource(title = title, url = uri)
+                }
+                .orEmpty()
+            if (queries.isNotEmpty() || sources.isNotEmpty()) {
+                out += StreamEvent.CitationsUpdate(
+                    queries = queries,
+                    sources = sources,
+                    engine = "Google Search"
+                )
+            }
+        }
+
+        if (blockReason != null || finishReason != null || promptFeedback != null || candidateSafetyRatings != null || groundingMeta != null) {
+            out += StreamEvent.DiagnosticsUpdate(
+                finishReason = finishReason,
+                finishMessage = finishMessage,
+                blockReason = blockReason,
+                blockReasonMessage = blockReasonMessage,
+                flaggedSafetyCategories = flaggedCategories,
+                promptFeedbackJson = promptFeedback?.toString(),
+                safetyRatingsJson = (candidateSafetyRatings ?: promptSafetyRatings)?.toString(),
+                groundingSummaryJson = groundingMeta?.toString()
+            )
+        }
+
         val usageMeta = obj["usageMetadata"]?.let { runCatching { it.jsonObject }.getOrNull() }
         if (usageMeta != null) {
             out += StreamEvent.MetadataUpdate(

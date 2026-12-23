@@ -9,6 +9,7 @@ sealed interface InlineSpan {
     @Immutable data class Emphasis(val children: List<InlineSpan>) : InlineSpan
     @Immutable data class Strike(val children: List<InlineSpan>) : InlineSpan
     @Immutable data class Code(val code: String) : InlineSpan
+    @Immutable data class Math(val latex: String) : InlineSpan
     @Immutable data class Link(val url: String, val children: List<InlineSpan>) : InlineSpan
 }
 
@@ -72,6 +73,12 @@ sealed interface MarkdownBlock {
         val language: String,
         val code: String,
         val isClosed: Boolean
+    ) : MarkdownBlock
+
+    @Immutable
+    data class MathBlock(
+        val latex: String,
+        val isClosed: Boolean = true
     ) : MarkdownBlock
 
     @Immutable

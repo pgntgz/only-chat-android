@@ -197,6 +197,29 @@ class UiPrefs(context: Context) {
     private val _contextTokenLimit = MutableStateFlow(prefs.getInt(KEY_CONTEXT_TOKEN_LIMIT, 0).coerceAtLeast(0))
     val contextTokenLimit: StateFlow<Int> = _contextTokenLimit.asStateFlow()
 
+    /** Stepwise batch trimming (+4 turn buffer) to preserve KV prompt cache prefix stability. */
+    private val _cacheFriendlyTrimming = MutableStateFlow(prefs.getBoolean(KEY_CACHE_FRIENDLY_TRIMMING, true))
+    val cacheFriendlyTrimming: StateFlow<Boolean> = _cacheFriendlyTrimming.asStateFlow()
+
+    // v1.2.0 Built-in lightweight Web Search (Search-before-Generate, no MCP)
+    private val _webSearchMode = MutableStateFlow(prefs.getString(KEY_WEB_SEARCH_MODE, "OFF").orEmpty().ifBlank { "OFF" })
+    val webSearchMode: StateFlow<String> = _webSearchMode.asStateFlow()
+
+    private val _webSearchEngine = MutableStateFlow(prefs.getString(KEY_WEB_SEARCH_ENGINE, "SEARXNG").orEmpty().ifBlank { "SEARXNG" })
+    val webSearchEngine: StateFlow<String> = _webSearchEngine.asStateFlow()
+
+    private val _webSearchBaseUrl = MutableStateFlow(prefs.getString(KEY_WEB_SEARCH_BASE_URL, "").orEmpty())
+    val webSearchBaseUrl: StateFlow<String> = _webSearchBaseUrl.asStateFlow()
+
+    private val _webSearchApiKey = MutableStateFlow(prefs.getString(KEY_WEB_SEARCH_API_KEY, "").orEmpty())
+    val webSearchApiKey: StateFlow<String> = _webSearchApiKey.asStateFlow()
+
+    private val _webSearchMaxResults = MutableStateFlow(prefs.getInt(KEY_WEB_SEARCH_MAX_RESULTS, 5).coerceIn(3, 10))
+    val webSearchMaxResults: StateFlow<Int> = _webSearchMaxResults.asStateFlow()
+
+    private val _webSearchRewriteQuery = MutableStateFlow(prefs.getBoolean(KEY_WEB_SEARCH_REWRITE_QUERY, true))
+    val webSearchRewriteQuery: StateFlow<Boolean> = _webSearchRewriteQuery.asStateFlow()
+
     private val _compactPrompt = MutableStateFlow(
         prefs.getString(KEY_COMPACT_PROMPT, null)?.takeIf { it.isNotBlank() }
             ?: CompactPromptPresets.STANDARD.prompt
@@ -487,6 +510,44 @@ class UiPrefs(context: Context) {
         prefs.edit().putString(KEY_LEARNED_THINKING_CACHE, json).apply()
     }
 
+    fun setCacheFriendlyTrimming(enabled: Boolean) {
+        _cacheFriendlyTrimming.value = enabled
+        prefs.edit().putBoolean(KEY_CACHE_FRIENDLY_TRIMMING, enabled).apply()
+    }
+
+    fun setWebSearchMode(mode: String) {
+        _webSearchMode.value = mode
+        prefs.edit().putString(KEY_WEB_SEARCH_MODE, mode).apply()
+    }
+
+    fun setWebSearchEngine(engine: String) {
+        _webSearchEngine.value = engine
+        prefs.edit().putString(KEY_WEB_SEARCH_ENGINE, engine).apply()
+    }
+
+    fun setWebSearchBaseUrl(url: String) {
+        val clean = url.trim()
+        _webSearchBaseUrl.value = clean
+        prefs.edit().putString(KEY_WEB_SEARCH_BASE_URL, clean).apply()
+    }
+
+    fun setWebSearchApiKey(key: String) {
+        val clean = key.trim()
+        _webSearchApiKey.value = clean
+        prefs.edit().putString(KEY_WEB_SEARCH_API_KEY, clean).apply()
+    }
+
+    fun setWebSearchMaxResults(max: Int) {
+        val clamped = max.coerceIn(3, 10)
+        _webSearchMaxResults.value = clamped
+        prefs.edit().putInt(KEY_WEB_SEARCH_MAX_RESULTS, clamped).apply()
+    }
+
+    fun setWebSearchRewriteQuery(enabled: Boolean) {
+        _webSearchRewriteQuery.value = enabled
+        prefs.edit().putBoolean(KEY_WEB_SEARCH_REWRITE_QUERY, enabled).apply()
+    }
+
     fun snapshotOcbPrefs(): dev.onlychat.app.data.backup.OcbPrefsRecord =
         dev.onlychat.app.data.backup.OcbPrefsRecord(
             themeMode = _themeMode.value.name,
@@ -567,6 +628,13 @@ class UiPrefs(context: Context) {
         const val KEY_SHOW_DETAILED_METRICS = "show_detailed_metrics"
         const val KEY_CONTEXT_TURN_LIMIT = "context_turn_limit"
         const val KEY_CONTEXT_TOKEN_LIMIT = "context_token_limit"
+        const val KEY_CACHE_FRIENDLY_TRIMMING = "cache_friendly_trimming"
+        const val KEY_WEB_SEARCH_MODE = "web_search_mode"
+        const val KEY_WEB_SEARCH_ENGINE = "web_search_engine"
+        const val KEY_WEB_SEARCH_BASE_URL = "web_search_base_url"
+        const val KEY_WEB_SEARCH_API_KEY = "web_search_api_key"
+        const val KEY_WEB_SEARCH_MAX_RESULTS = "web_search_max_results"
+        const val KEY_WEB_SEARCH_REWRITE_QUERY = "web_search_rewrite_query"
         const val KEY_COMPACT_PROMPT = "compact_prompt"
         const val KEY_AUX_MODEL_ID = "aux_model_id"
         const val KEY_AUX_THINKING_MODE = "aux_thinking_mode"

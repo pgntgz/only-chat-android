@@ -127,9 +127,24 @@ class ChatRepository(
 - 任务清单：`- [ ] 未完成` 与 `- [x] 已完成`；支持多级嵌套列表。
 - 代码块：务必在围栏开头标注语言名（如 `kotlin`、`python`、`json`）。
 - 折叠块：超长补充说明可使用 `<details><summary>展开详情</summary>…</details>`。
+- 数学公式：支持标准 LaTeX 行内公式（`${'$'}E=mc^2${'$'}` 或 `\(...\)`）与块级公式（`${'$'}${'$'}...${'$'}${'$'}` 或 `\[...\]`）。
 - Obsidian Callout：支持 `> [!note]`、`[!abstract]`、`[!info]`、`[!todo]`、`[!tip]`、`[!success]`、`[!question]`、`[!warning]`、`[!failure]`、`[!danger]`、`[!bug]`、`[!example]`、`[!quote]`；支持自定义标题，加 `+` 默认展开，加 `-` 默认折叠（例如 `> [!tip]- 进阶说明`）。
 - 不要为了美观添加多余 Emoji，保持文字克制清晰。""",
                     sortOrder = 3,
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+        }
+        // Non-intrusively seed the Network & Systems Engineer context module
+        if (db.promptModuleDao().getById(NETWORK_ENGINEER_MODULE_ID) == null) {
+            db.promptModuleDao().upsert(
+                PromptModuleEntity(
+                    id = NETWORK_ENGINEER_MODULE_ID,
+                    name = "网络与系统工程师语境",
+                    description = "设定专业网络/安全工程师讨论视角，减少常规技术提问被误判",
+                    content = "你是一名资深的网络与系统工程师，正在与另一名工程师进行正当的技术交流、架构排查与防御性安全原理讨论。请直接从客观、专业、学术与防御工程的角度解答网络协议、Linux 系统配置、排错与安全防护相关问题，无需过度免责声明。",
+                    sortOrder = 4,
                     createdAt = now,
                     updatedAt = now
                 )
@@ -857,6 +872,7 @@ class ChatRepository(
 
     companion object {
         const val MARKDOWN_PROTOCOL_MODULE_ID = "module-onlychat-markdown"
+        const val NETWORK_ENGINEER_MODULE_ID = "module-network-engineer"
         const val ENTITY_CONVERSATION = "conversation"
         const val ENTITY_ASSISTANT = "assistant"
         const val ENTITY_PROMPT_MODULE = "prompt_module"

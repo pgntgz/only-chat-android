@@ -51,8 +51,8 @@ android {
         applicationId = "dev.onlychat.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 110
-        versionName = "1.1.0"
+        versionCode = 120
+        versionName = "1.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -157,6 +157,7 @@ dependencies {
     implementation(libs.tukaani.xz)
     implementation(libs.bcprov)
     implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.jlatexmath.android)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

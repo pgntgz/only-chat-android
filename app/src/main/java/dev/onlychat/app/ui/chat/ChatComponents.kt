@@ -22,8 +22,10 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import dev.onlychat.app.data.model.CitationSource
 import dev.onlychat.app.data.model.MessagePart
 import dev.onlychat.app.data.prefs.AttachmentStorage
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -598,6 +600,319 @@ fun ErrorBannerView(
     }
 }
 
+private data class BlockedStyleSpec(
+    val title: String,
+    val advice: String,
+    val iconRes: Int,
+    val isWarningTone: Boolean
+)
+
+private fun resolveBlockedSpec(reasonCode: String): BlockedStyleSpec {
+    return when (reasonCode.uppercase()) {
+        "SAFETY", "CONTENT_FILTER" -> BlockedStyleSpec(
+            title = "服务端安全过滤器已拦截",
+            advice = "模型或聚合商的安全审查拦截了本次内容。可尝试调整措辞、挂载「网络与系统工程师语境」模块或切换其他模型。",
+            iconRes = R.drawable.ic_shield_alert,
+            isWarningTone = false
+        )
+        "PROHIBITED_CONTENT", "BLOCKLIST", "SPII" -> BlockedStyleSpec(
+            title = "触发服务端核心内容策略",
+            advice = "该拦截来自服务端不可关闭的底层核心分类器（safetySettings 设为 OFF 也无法关闭），建议换用其他模型或调整表达方式。",
+            iconRes = R.drawable.ic_shield_alert,
+            isWarningTone = false
+        )
+        "RECITATION" -> BlockedStyleSpec(
+            title = "触发版权 / 复述保护拦截",
+            advice = "服务端检测到回复与受版权保护的原文高度重合而中止输出，可要求模型用自己的话概括。",
+            iconRes = R.drawable.ic_warning,
+            isWarningTone = true
+        )
+        "MAX_TOKENS", "LENGTH" -> BlockedStyleSpec(
+            title = "输出达到最大 Token 上限",
+            advice = "回复已被截断。可在策略面板调大 max_tokens 或发送「继续」。",
+            iconRes = R.drawable.ic_warning,
+            isWarningTone = true
+        )
+        "MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL" -> BlockedStyleSpec(
+            title = "工具 / 搜索调用异常中止",
+            advice = "模型生成的内置工具调用格式异常，建议重试或改用应用内置联网搜索。",
+            iconRes = R.drawable.ic_warning,
+            isWarningTone = true
+        )
+        else -> BlockedStyleSpec(
+            title = "服务端返回空内容或异常中止",
+            advice = "HTTP 请求成功但未产出有效正文，请点击「查看原始响应」检查服务端返回字段。",
+            iconRes = R.drawable.ic_info,
+            isWarningTone = true
+        )
+    }
+}
+
+@Composable
+fun BlockedNoticeCardView(
+    reasonCode: String,
+    providerLabel: String,
+    detail: String?,
+    categories: List<String>,
+    hasWireTrace: Boolean,
+    isAnyStreaming: Boolean,
+    onInspectResponse: () -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = rememberHaptics()
+    val spec = remember(reasonCode) { resolveBlockedSpec(reasonCode) }
+    val containerColor = if (spec.isWarningTone) {
+        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+    } else {
+        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.78f)
+    }
+    val contentColor = if (spec.isWarningTone) {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    } else {
+        MaterialTheme.colorScheme.onErrorContainer
+    }
+    val badgeBg = if (spec.isWarningTone) {
+        MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)
+    } else {
+        MaterialTheme.colorScheme.error.copy(alpha = 0.16f)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = containerColor,
+        border = BorderStroke(0.5.dp, contentColor.copy(alpha = 0.22f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    painter = painterResource(spec.iconRes),
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = spec.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = contentColor,
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = badgeBg
+                ) {
+                    Text(
+                        text = reasonCode.uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = contentColor,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            Text(
+                text = spec.advice,
+                style = MaterialTheme.typography.bodySmall,
+                color = contentColor.copy(alpha = 0.9f)
+            )
+            if (!detail.isNullOrBlank()) {
+                SelectionContainer {
+                    Text(
+                        text = detail,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = contentColor.copy(alpha = 0.8f)
+                    )
+                }
+            }
+            if (categories.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    categories.forEach { cat ->
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = badgeBg
+                        ) {
+                            Text(
+                                text = cat,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = contentColor,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (providerLabel.isNotBlank()) {
+                    Text(
+                        text = providerLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = contentColor.copy(alpha = 0.7f),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (hasWireTrace) {
+                    TextButton(
+                        onClick = {
+                            haptics.tick()
+                            onInspectResponse()
+                        }
+                    ) {
+                        Text("查看原始响应", color = contentColor)
+                    }
+                }
+                TextButton(
+                    enabled = !isAnyStreaming,
+                    onClick = {
+                        haptics.tick()
+                        onRetry()
+                    }
+                ) {
+                    Text("重试", color = contentColor)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CitationsCardView(
+    queries: List<String>,
+    sources: List<CitationSource>,
+    engine: String,
+    modifier: Modifier = Modifier
+) {
+    val haptics = rememberHaptics()
+    val uriHandler = LocalUriHandler.current
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = Motion.spatialDefault(),
+        label = "citationsChevron"
+    )
+    val label = buildString {
+        append(if (engine.isNotBlank()) engine else "联网参考")
+        if (sources.isNotEmpty()) append(" · ${sources.size} 条来源")
+        else if (queries.isNotEmpty()) append(" · ${queries.size} 条检索")
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        haptics.tick()
+                        expanded = !expanded
+                    }
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_public),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    painter = painterResource(R.drawable.ic_expand_more),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .rotate(chevronRotation)
+                )
+            }
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(Motion.spatialDefault()) + fadeIn(Motion.effectsDefault()),
+                exit = shrinkVertically(Motion.spatialDefault()) + fadeOut(Motion.effectsFast())
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (queries.isNotEmpty()) {
+                        Text(
+                            text = "检索词：${queries.joinToString(" / ")}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    sources.forEachIndexed { idx, src ->
+                        val domain = remember(src.url) {
+                            runCatching { java.net.URI(src.url).host?.removePrefix("www.") ?: src.url }.getOrDefault(src.url)
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    haptics.tick()
+                                    runCatching { uriHandler.openUri(src.url) }
+                                }
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "[${idx + 1}] ${src.title}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = domain,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun CompactionCardView(
     text: String,
@@ -915,26 +1230,55 @@ fun AssistantFooterView(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        val cacheWrite = item.cacheCreationTokens ?: 0
                         if (cached > 0) {
+                            val hitPct = if (up != null && up > 0) {
+                                ((cached * 100L) / up).toInt().coerceIn(1, 100)
+                            } else null
                             Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHighest
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f))
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
                                 ) {
                                     Icon(
-                                        painter = painterResource(R.drawable.ic_layers),
+                                        painter = painterResource(R.drawable.ic_bolt),
                                         contentDescription = "缓存命中",
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
                                         modifier = Modifier.size(11.dp)
                                     )
                                     Text(
-                                        text = formatCompactCount(cached),
+                                        text = if (hitPct != null) "${formatCompactCount(cached)} · $hitPct%" else formatCompactCount(cached),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        } else if (cacheWrite > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_layers),
+                                        contentDescription = "缓存写入",
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Text(
+                                        text = "写 ${formatCompactCount(cacheWrite)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
                                         maxLines = 1
                                     )
                                 }

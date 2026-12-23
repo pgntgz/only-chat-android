@@ -10,10 +10,19 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -89,6 +98,7 @@ fun MarkdownBlockView(
         is MarkdownBlock.Heading -> HeadingView(block, modifier)
         is MarkdownBlock.Paragraph -> ParagraphView(block, modifier)
         is MarkdownBlock.CodeBlock -> CodeBlockView(block, modifier)
+        is MarkdownBlock.MathBlock -> MathBlockView(block, modifier)
         is MarkdownBlock.QuoteBlock -> QuoteBlockView(block, modifier)
         is MarkdownBlock.CalloutBlock -> CalloutBlockView(block, modifier)
         is MarkdownBlock.DetailsBlock -> DetailsBlockView(block, modifier)
@@ -106,7 +116,12 @@ fun MarkdownBlockView(
  * selected CODE font track and optionally applying purely visual Pangu spacing
  * (zero characters inserted — 100% clipboard copy purity).
  */
-internal fun buildInlineAnnotatedString(
+internal data class BuiltInlineText(
+    val annotated: AnnotatedString,
+    val mathSpans: List<Pair<String, String>>
+)
+
+internal fun buildInlineText(
     spans: List<InlineSpan>,
     codeBg: Color,
     codeFg: Color,
@@ -114,8 +129,9 @@ internal fun buildInlineAnnotatedString(
     codeFontFamily: FontFamily,
     panguEnabled: Boolean,
     codeLigatures: Boolean
-): AnnotatedString {
+): BuiltInlineText {
     val protectedRanges = ArrayList<IntRange>()
+    val mathSpans = ArrayList<Pair<String, String>>()
     val annotated = buildAnnotatedString {
         fun appendSpans(list: List<InlineSpan>) {
             for (span in list) {
@@ -153,6 +169,15 @@ internal fun buildInlineAnnotatedString(
                                 start,
                                 end
                             )
+                        }
+                    }
+                    is InlineSpan.Math -> {
+                        val start = length
+                        val id = "m_${mathSpans.size}"
+                        mathSpans += id to span.latex
+                        appendInlineContent(id = id, alternateText = "$${span.latex}$")
+                        if (length > start) {
+                            protectedRanges.add(start until length)
                         }
                     }
                     is InlineSpan.Link -> {
@@ -196,18 +221,44 @@ internal fun buildInlineAnnotatedString(
             }
         }
     }
-    return annotated
+    return BuiltInlineText(annotated = annotated, mathSpans = mathSpans)
 }
 
+internal fun buildInlineAnnotatedString(
+    spans: List<InlineSpan>,
+    codeBg: Color,
+    codeFg: Color,
+    linkColor: Color,
+    codeFontFamily: FontFamily,
+    panguEnabled: Boolean,
+    codeLigatures: Boolean
+): AnnotatedString = buildInlineText(
+    spans = spans,
+    codeBg = codeBg,
+    codeFg = codeFg,
+    linkColor = linkColor,
+    codeFontFamily = codeFontFamily,
+    panguEnabled = panguEnabled,
+    codeLigatures = codeLigatures
+).annotated
+
 @Composable
-private fun rememberInlineAnnotated(spans: List<InlineSpan>): AnnotatedString {
+private fun RichInlineText(
+    spans: List<InlineSpan>,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier,
+    textAlign: TextAlign? = null
+) {
     val codeBg = MaterialTheme.colorScheme.surfaceContainerHighest
     val codeFg = MaterialTheme.colorScheme.onSurface
     val linkColor = MaterialTheme.colorScheme.primary
     val codeFont = LocalCodeFontFamily.current
     val typoOptions = LocalTypographyOptions.current
-    return remember(spans, codeBg, codeFg, linkColor, codeFont, typoOptions.panguSpacing, typoOptions.codeLigatures) {
-        buildInlineAnnotatedString(
+    val density = LocalDensity.current
+
+    val built = remember(spans, codeBg, codeFg, linkColor, codeFont, typoOptions.panguSpacing, typoOptions.codeLigatures) {
+        buildInlineText(
             spans = spans,
             codeBg = codeBg,
             codeFg = codeFg,
@@ -216,6 +267,174 @@ private fun rememberInlineAnnotated(spans: List<InlineSpan>): AnnotatedString {
             panguEnabled = typoOptions.panguSpacing,
             codeLigatures = typoOptions.codeLigatures
         )
+    }
+
+    val fontSizeSp = if (style.fontSize.isSp) style.fontSize else 15.sp
+    val mathPx = with(density) { (fontSizeSp * 1.05f).toPx() }
+    val colorArgb = color.toArgb()
+
+    val inlineContent = remember(built.mathSpans, mathPx, colorArgb, codeFont, codeBg, codeFg) {
+        if (built.mathSpans.isEmpty()) {
+            emptyMap()
+        } else {
+            built.mathSpans.associate { (id, latex) ->
+                val rendered = MathRenderer.render(
+                    latex = latex,
+                    textSizePx = mathPx,
+                    colorArgb = colorArgb,
+                    isDisplay = false
+                )
+                if (rendered != null) {
+                    val widthSp = with(density) { rendered.widthPx.toSp() }
+                    val heightSp = with(density) { rendered.heightPx.toSp() }
+                    id to InlineTextContent(
+                        placeholder = Placeholder(
+                            width = widthSp,
+                            height = heightSp,
+                            placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter
+                        )
+                    ) {
+                        Image(
+                            bitmap = rendered.bitmap,
+                            contentDescription = latex,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxHeight()
+                        )
+                    }
+                } else {
+                    val fallbackLen = (latex.length.coerceIn(2, 24) * 0.62f).em
+                    id to InlineTextContent(
+                        placeholder = Placeholder(
+                            width = fallbackLen,
+                            height = 1.25.em,
+                            placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter
+                        )
+                    ) {
+                        Text(
+                            text = latex,
+                            fontFamily = codeFont,
+                            fontSize = 12.5.sp,
+                            color = codeFg,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .background(codeBg, RoundedCornerShape(4.dp))
+                                .padding(horizontal = 3.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    Text(
+        text = built.annotated,
+        inlineContent = inlineContent,
+        style = style,
+        color = color,
+        textAlign = textAlign,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun MathBlockView(block: MarkdownBlock.MathBlock, modifier: Modifier) {
+    val density = LocalDensity.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    val haptics = rememberHaptics()
+    val codeStyle = rememberCodeTextStyle()
+    val fgColor = MaterialTheme.colorScheme.onSurface
+    val colorArgb = fgColor.toArgb()
+    val mathPx = with(density) { 18.sp.toPx() }
+    var copied by remember { mutableStateOf(false) }
+
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1500)
+            copied = false
+        }
+    }
+
+    val rendered = remember(block.latex, block.isClosed, mathPx, colorArgb) {
+        if (!block.isClosed) null
+        else MathRenderer.render(
+            latex = block.latex,
+            textSizePx = mathPx,
+            colorArgb = colorArgb,
+            isDisplay = true
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 4.dp, top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (block.isClosed) "LaTeX" else "LaTeX（输入中…）",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = {
+                        haptics.confirm()
+                        scope.launch {
+                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("LaTeX", block.latex)))
+                        }
+                        copied = true
+                    },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(if (copied) R.drawable.ic_check else R.drawable.ic_copy),
+                        contentDescription = "复制 LaTeX",
+                        tint = if (copied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            if (rendered != null) {
+                val widthDp = with(density) { rendered.widthPx.toDp() }
+                val heightDp = with(density) { rendered.heightPx.toDp() }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        bitmap = rendered.bitmap,
+                        contentDescription = block.latex,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.size(width = widthDp, height = heightDp)
+                    )
+                }
+            } else {
+                SelectionContainer {
+                    Text(
+                        text = block.latex,
+                        style = codeStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(start = 14.dp, end = 14.dp, bottom = 12.dp, top = 4.dp)
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -237,8 +456,8 @@ private fun HeadingView(block: MarkdownBlock.Heading, modifier: Modifier) {
         2 -> 3.dp
         else -> 2.dp
     }
-    Text(
-        text = rememberInlineAnnotated(block.spans),
+    RichInlineText(
+        spans = block.spans,
         style = style,
         color = MaterialTheme.colorScheme.onSurface,
         modifier = modifier.padding(top = topPad, bottom = bottomPad)
@@ -247,8 +466,8 @@ private fun HeadingView(block: MarkdownBlock.Heading, modifier: Modifier) {
 
 @Composable
 private fun ParagraphView(block: MarkdownBlock.Paragraph, modifier: Modifier) {
-    Text(
-        text = rememberInlineAnnotated(block.spans),
+    RichInlineText(
+        spans = block.spans,
         style = MaterialTheme.typography.bodyLarge,
         color = MaterialTheme.colorScheme.onSurface,
         modifier = modifier.padding(vertical = 2.dp)
@@ -374,8 +593,8 @@ private fun CalloutBlockView(block: MarkdownBlock.CalloutBlock, modifier: Modifi
                         tint = palette.accent,
                         modifier = Modifier.size(18.dp)
                     )
-                    Text(
-                        text = rememberInlineAnnotated(block.title),
+                    RichInlineText(
+                        spans = block.title,
                         style = MaterialTheme.typography.titleSmall,
                         color = palette.accent,
                         modifier = Modifier.weight(1f)
@@ -450,8 +669,8 @@ private fun DetailsBlockView(block: MarkdownBlock.DetailsBlock, modifier: Modifi
                         .size(20.dp)
                         .rotate(chevronRot)
                 )
-                Text(
-                    text = rememberInlineAnnotated(block.summary),
+                RichInlineText(
+                    spans = block.summary,
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
@@ -554,6 +773,7 @@ private fun estimateSpansDisplayLen(spans: List<InlineSpan>): Int {
         total += when (s) {
             is InlineSpan.Text -> s.text.sumOf { if (it.code > 127) 2L else 1L }.toInt()
             is InlineSpan.Code -> s.code.length + 2
+            is InlineSpan.Math -> s.latex.length.coerceIn(4, 24)
             is InlineSpan.Strong -> estimateSpansDisplayLen(s.children)
             is InlineSpan.Emphasis -> estimateSpansDisplayLen(s.children)
             is InlineSpan.Strike -> estimateSpansDisplayLen(s.children)
@@ -602,8 +822,8 @@ private fun TableBlockView(block: MarkdownBlock.TableBlock, modifier: Modifier) 
                         for (cIdx in 0 until colCount) {
                             val cell = block.headers.getOrNull(cIdx).orEmpty()
                             val align = block.alignments.getOrElse(cIdx) { TableAlignment.LEFT }.toTextAlign()
-                            Text(
-                                text = rememberInlineAnnotated(cell),
+                            RichInlineText(
+                                spans = cell,
                                 style = MaterialTheme.typography.labelLarge.withTabularNumerals(),
                                 color = MaterialTheme.colorScheme.onSurface,
                                 textAlign = align,
@@ -620,8 +840,8 @@ private fun TableBlockView(block: MarkdownBlock.TableBlock, modifier: Modifier) 
                         for (cIdx in 0 until colCount) {
                             val cell = row.getOrNull(cIdx).orEmpty()
                             val align = block.alignments.getOrElse(cIdx) { TableAlignment.LEFT }.toTextAlign()
-                            Text(
-                                text = rememberInlineAnnotated(cell),
+                            RichInlineText(
+                                spans = cell,
                                 style = MaterialTheme.typography.bodyMedium.withTabularNumerals(),
                                 color = MaterialTheme.colorScheme.onSurface,
                                 textAlign = align,

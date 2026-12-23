@@ -85,7 +85,10 @@ import dev.onlychat.app.service.TransferTaskState
 import dev.onlychat.app.data.db.ModelPresetEntity
 import dev.onlychat.app.data.db.ProviderEntity
 import dev.onlychat.app.data.model.ThinkingCapabilityRegistry
+import dev.onlychat.app.data.model.CitationSource
 import dev.onlychat.app.data.prefs.AppColorPreset
+import dev.onlychat.app.data.websearch.WebSearchConfig
+import dev.onlychat.app.data.websearch.WebSearchEngine
 import dev.onlychat.app.data.prefs.AuxThinkingMode
 import dev.onlychat.app.data.prefs.BackgroundStorage
 import dev.onlychat.app.data.prefs.ChatBackgroundStyle
@@ -1200,19 +1203,35 @@ fun ChatContextSettingsScreen(
     autoTitleEnabled: Boolean,
     contextTurnLimit: Int,
     contextTokenLimit: Int,
+    cacheFriendlyTrimming: Boolean = true,
     compactPrompt: String,
+    webSearchEngine: WebSearchEngine = WebSearchEngine.SEARXNG,
+    webSearchBaseUrl: String = "",
+    webSearchApiKey: String = "",
+    webSearchMaxResults: Int = 5,
+    webSearchRewriteQuery: Boolean = true,
     focusKey: String?,
     onEnterToSendChange: (Boolean) -> Unit,
     onAutoScrollChange: (Boolean) -> Unit,
     onAutoTitleEnabledChange: (Boolean) -> Unit,
     onContextTurnLimitChange: (Int) -> Unit,
     onContextTokenLimitChange: (Int) -> Unit,
+    onCacheFriendlyTrimmingChange: (Boolean) -> Unit = {},
     onCompactPromptChange: (String) -> Unit,
+    onWebSearchEngineChange: (WebSearchEngine) -> Unit = {},
+    onWebSearchBaseUrlChange: (String) -> Unit = {},
+    onWebSearchApiKeyChange: (String) -> Unit = {},
+    onWebSearchMaxResultsChange: (Int) -> Unit = {},
+    onWebSearchRewriteQueryChange: (Boolean) -> Unit = {},
+    onTestWebSearch: (suspend (WebSearchConfig, String) -> Result<List<CitationSource>>)? = null,
     onBack: () -> Unit
 ) {
     val haptics = rememberHaptics()
+    val scope = rememberCoroutineScope()
     var showCompactPromptDialog by remember { mutableStateOf(false) }
     var showCustomTokenLimitDialog by remember { mutableStateOf(false) }
+    var testingSearch by remember { mutableStateOf(false) }
+    var searchTestResult by remember { mutableStateOf<String?>(null) }
 
     SettingsSubScaffold(
         title = "对话与上下文",
@@ -1368,6 +1387,17 @@ fun ChatContextSettingsScreen(
                         }
                     }
                     item {
+                        HighlightableSettingBox("cache_friendly_trimming", focusKey) {
+                            SwitchItem(
+                                leadingIconRes = R.drawable.ic_bolt,
+                                title = "缓存友好阶梯裁剪",
+                                subtitle = "触发轮数上限时按 4 轮批量裁剪而非每轮滑动，保持 KV 缓存前缀稳定",
+                                checked = cacheFriendlyTrimming,
+                                onCheckedChange = onCacheFriendlyTrimmingChange
+                            )
+                        }
+                    }
+                    item {
                         HighlightableSettingBox("compact_prompt", focusKey) {
                             SettingsNavRow(
                                 iconRes = R.drawable.ic_compress,
@@ -1378,6 +1408,141 @@ fun ChatContextSettingsScreen(
                                     haptics.tick()
                                     showCompactPromptDialog = true
                                 }
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "web_search_group") {
+                HighlightableSettingBox("web_search_config", focusKey) {
+                    SettingsGroup(title = "应用内置联网搜索（前置检索）") {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "搜索引擎后端",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    WebSearchEngine.entries.forEach { eng ->
+                                        FilterChip(
+                                            selected = webSearchEngine == eng,
+                                            onClick = {
+                                                haptics.tick()
+                                                onWebSearchEngineChange(eng)
+                                                searchTestResult = null
+                                            },
+                                            label = { Text(eng.label) }
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = webSearchEngine.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                OutlinedTextField(
+                                    value = webSearchBaseUrl,
+                                    onValueChange = onWebSearchBaseUrlChange,
+                                    label = {
+                                        Text(
+                                            if (webSearchEngine == WebSearchEngine.SEARXNG) "SearXNG 实例地址（必填）"
+                                            else "自定义端点（留空用默认）"
+                                        )
+                                    },
+                                    placeholder = { Text(webSearchEngine.defaultBaseUrl) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                if (webSearchEngine.requiresApiKey) {
+                                    OutlinedTextField(
+                                        value = webSearchApiKey,
+                                        onValueChange = onWebSearchApiKeyChange,
+                                        label = { Text("${webSearchEngine.label} API Key") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "结果条数",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    listOf(3, 5, 8, 10).forEach { n ->
+                                        FilterChip(
+                                            selected = webSearchMaxResults == n,
+                                            onClick = {
+                                                haptics.tick()
+                                                onWebSearchMaxResultsChange(n)
+                                            },
+                                            label = { Text("$n") }
+                                        )
+                                    }
+                                }
+                                if (onTestWebSearch != null) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        FilledTonalButton(
+                                            enabled = !testingSearch,
+                                            onClick = {
+                                                haptics.tick()
+                                                testingSearch = true
+                                                searchTestResult = null
+                                                val cfg = WebSearchConfig(
+                                                    engine = webSearchEngine,
+                                                    baseUrl = webSearchBaseUrl,
+                                                    apiKey = webSearchApiKey,
+                                                    maxResults = webSearchMaxResults,
+                                                    rewriteQueryWithAux = webSearchRewriteQuery
+                                                )
+                                                scope.launch {
+                                                    val res = onTestWebSearch(cfg, "OnlyChat Android")
+                                                    testingSearch = false
+                                                    searchTestResult = res.fold(
+                                                        onSuccess = { list -> "连通成功，返回 ${list.size} 条结果" },
+                                                        onFailure = { err -> "测试失败：${err.message ?: "未知错误"}" }
+                                                    )
+                                                }
+                                            }
+                                        ) {
+                                            Text(if (testingSearch) "测试中…" else "测试搜索")
+                                        }
+                                        searchTestResult?.let { msg ->
+                                            Text(
+                                                text = msg,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (msg.startsWith("连通成功")) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        item {
+                            SwitchItem(
+                                leadingIconRes = R.drawable.ic_auto_awesome,
+                                title = "使用辅助模型改写搜索词",
+                                subtitle = "若已配置辅助快速模型，先结合上下文提炼精准关键词再搜索",
+                                checked = webSearchRewriteQuery,
+                                onCheckedChange = onWebSearchRewriteQueryChange
                             )
                         }
                     }
