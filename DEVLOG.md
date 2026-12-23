@@ -6,12 +6,12 @@
 
 ## 0. 上下文压缩快速交接卡片 (Handoff Checkpoint)
 
-* **当前版本**：`v1.2.0` (`versionCode = 120`)，数据库 `version = 7`
+* **当前版本**：`v1.2.1` (`versionCode = 121`)，数据库 `version = 7`
 * **远端仓库**：`https://github.com/pgntgz/only-chat-android`（`origin/master`）
 * **关键架构文档**：[`docs/V1_0_0_PLAN.md`](docs/V1_0_0_PLAN.md)、[`docs/V1_1_0_PLAN.md`](docs/V1_1_0_PLAN.md)、[`docs/V1_2_0_PLAN.md`](docs/V1_2_0_PLAN.md)、[`docs/TYPOGRAPHY_SPEC.md`](docs/TYPOGRAPHY_SPEC.md)、[`docs/BACKUP_FORMAT.md`](docs/BACKUP_FORMAT.md)
 * **许可证**：`GNU AGPL-3.0-or-later`（根目录 [`LICENSE`](LICENSE)）
 * **稳定 APK 输出目录**：`releases/`（已列入 `.gitignore`）
-  * **Release（推荐日常使用）**：`releases/OnlyChat-v1.2.0-release.apk`（`pgntgz.org` 正式签名 + R8 混淆压缩，包名 `dev.onlychat.app`）
+  * **Release（推荐日常使用）**：`releases/OnlyChat-v1.2.1-release.apk`（`pgntgz.org` 正式签名 + R8 混淆压缩，包名 `dev.onlychat.app`）
   * **Debug**：`releases/OnlyChat-v1.2.0-debug.apk`（包名 `dev.onlychat.app.debug`，可与 Release 并存、数据独立）
 * **工具链**：AGP `8.10.1`、`compileSdk = 36`、`minSdk = 29`、`targetSdk = 35`、Compose BOM `2025.10.00`、`material3 = 1.4.0`、`Room = 2.7.2` + `androidx.sqlite:sqlite-bundled:2.5.2`、`commonmark = 0.24.0`（含 `tables` / `strikethrough` / `autolink`）、`commons-compress = 1.27.1` + `xz = 1.10`、`profileinstaller = 1.4.1`。
 * **本机已验证构建命令**（需 `BypassSandbox: true`）：
@@ -199,4 +199,7 @@
 * **验证结果**：
   * `versionCode = 120` / `versionName = "1.2.0"`；**74/74 单元测试全部通过**（含新增 `V120FeaturesTest` 7 项测试）；Lint Vital + R8 Release 构建绿灯。
   * 导出并验签 `releases/OnlyChat-v1.2.0-release.apk`（13 MB，`CN=pgntgz.org`）与 `releases/OnlyChat-v1.2.0-debug.apk`（52 MB）。
+* **v1.2.1 增量微调**：
+  * `BlockedNoticeCardView` 直接在标题写明触发阶段（输入/输出）与具体拦截器名称，并将 Gemini 安全类别译为直观中文（如 `危险内容 (已拦截)`）。
+  * `WireTrace` 附带本次 `MessageUsage`，`WireInspectorSheet` 顶部新增「缓存与 Token 分布」可视化小图表（缓存命中率、横向堆叠条形图、思考/正文分布、TTFT、总耗时与 `tok/s`）。
 * **下一步**：待用户真机体验 `v1.2.0`（如需直接通过 ADB 覆盖安装到手机或推送 GitHub Release 请告知）。

@@ -147,6 +147,7 @@ sealed interface ChatListItem {
         val variantId: String,
         val reasonCode: String,
         val providerLabel: String,
+        val stage: String = "",
         val detail: String?,
         val categories: List<String>,
         val wireTraceJson: String?
@@ -670,6 +671,7 @@ class ChatViewModel(
                 variantId = variant.id,
                 reasonCode = blockedPart.reasonCode,
                 providerLabel = blockedPart.providerLabel,
+                stage = blockedPart.stage,
                 detail = blockedPart.detail,
                 categories = blockedPart.categories,
                 wireTraceJson = variant.wireTraceJson
@@ -1692,9 +1694,15 @@ class ChatViewModel(
                         wasCancelled = finalStatus == VariantStatus.STOPPED
                     )
                     if (abnormalReason != null) {
+                        val blockStage = when {
+                            !lastBlockReason.isNullOrBlank() -> "输入阶段"
+                            !lastFinishReason.isNullOrBlank() -> "输出阶段"
+                            else -> ""
+                        }
                         parts += MessagePart.Blocked(
                             reasonCode = abnormalReason,
                             providerLabel = detectedProvider ?: provider.name,
+                            stage = blockStage,
                             detail = lastBlockMessage ?: lastFinishMessage,
                             categories = flaggedSafetyCategories.toList()
                         )
@@ -1712,12 +1720,13 @@ class ChatViewModel(
                     totalMs = totalMs,
                     actualProvider = detectedProvider ?: latestUsage?.actualProvider
                 )
+                val finalWireTrace = wireTrace?.copy(usage = finalUsage)
                 val updated = placeholder.copy(
                     partsJson = repository.encodeParts(parts),
                     plainText = textBuf.toString(),
                     status = finalStatus,
                     usageJson = repository.json.encodeToString(finalUsage),
-                    wireTraceJson = wireTrace?.let { repository.json.encodeToString(it) },
+                    wireTraceJson = finalWireTrace?.let { repository.json.encodeToString(it) },
                     finishedAt = System.currentTimeMillis()
                 )
                 try {
