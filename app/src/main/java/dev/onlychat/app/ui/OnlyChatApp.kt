@@ -19,6 +19,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import dev.onlychat.app.data.db.DatabaseMaintenanceCoordinator
 import dev.onlychat.app.data.prefs.UiPrefs
+import dev.onlychat.app.data.websearch.WebSearchEngine
+import dev.onlychat.app.data.websearch.WebSearchMode
 import dev.onlychat.app.ui.assistants.AssistantDetailScreen
 import dev.onlychat.app.ui.assistants.AssistantsScreen
 import dev.onlychat.app.ui.chat.ChatScreen
@@ -180,6 +182,14 @@ fun OnlyChatApp(
             val chatBackgroundImagePath by uiPrefs.chatBackgroundImagePath.collectAsStateWithLifecycle()
             val chatBackgroundDim by uiPrefs.chatBackgroundDim.collectAsStateWithLifecycle()
             val chatBackgroundBlur by uiPrefs.chatBackgroundBlur.collectAsStateWithLifecycle()
+            val webSearchModeRaw by uiPrefs.webSearchMode.collectAsStateWithLifecycle()
+            val webSearchEngineRaw by uiPrefs.webSearchEngine.collectAsStateWithLifecycle()
+            val appWebSearchMode = remember(webSearchModeRaw) {
+                runCatching { WebSearchMode.valueOf(webSearchModeRaw) }.getOrDefault(WebSearchMode.OFF)
+            }
+            val appWebSearchEngine = remember(webSearchEngineRaw) {
+                runCatching { WebSearchEngine.valueOf(webSearchEngineRaw) }.getOrDefault(WebSearchEngine.SEARXNG)
+            }
             ChatScreen(
                 state = uiState,
                 enterToSend = enterToSend,
@@ -191,6 +201,12 @@ fun OnlyChatApp(
                 chatBackgroundImagePath = chatBackgroundImagePath,
                 chatBackgroundDim = chatBackgroundDim,
                 chatBackgroundBlur = chatBackgroundBlur,
+                appWebSearchMode = appWebSearchMode,
+                appWebSearchEngineLabel = appWebSearchEngine.label,
+                onSelectAppWebSearchMode = { m -> uiPrefs.setWebSearchMode(m.name) },
+                onOpenWebSearchSettings = {
+                    navController.navigate(SettingsRoutes.withFocus(SettingsRoutes.CHAT_CONTEXT, "web_search_config"))
+                },
                 onSelectConversation = { id -> viewModel.selectConversation(id, targetNodeId = null) },
                 onConsumePendingJumpNode = viewModel::consumePendingJumpNode,
                 onNewConversation = viewModel::newConversation,
@@ -416,21 +432,43 @@ fun OnlyChatApp(
             val autoTitleEnabled by uiPrefs.autoTitleEnabled.collectAsStateWithLifecycle()
             val contextTurnLimit by uiPrefs.contextTurnLimit.collectAsStateWithLifecycle()
             val contextTokenLimit by uiPrefs.contextTokenLimit.collectAsStateWithLifecycle()
+            val cacheFriendlyTrimming by uiPrefs.cacheFriendlyTrimming.collectAsStateWithLifecycle()
             val compactPrompt by uiPrefs.compactPrompt.collectAsStateWithLifecycle()
+            val webSearchEngineRaw by uiPrefs.webSearchEngine.collectAsStateWithLifecycle()
+            val webSearchBaseUrl by uiPrefs.webSearchBaseUrl.collectAsStateWithLifecycle()
+            val webSearchApiKey by uiPrefs.webSearchApiKey.collectAsStateWithLifecycle()
+            val webSearchMaxResults by uiPrefs.webSearchMaxResults.collectAsStateWithLifecycle()
+            val webSearchRewriteQuery by uiPrefs.webSearchRewriteQuery.collectAsStateWithLifecycle()
+            val webSearchEngine = remember(webSearchEngineRaw) {
+                runCatching { WebSearchEngine.valueOf(webSearchEngineRaw) }.getOrDefault(WebSearchEngine.SEARXNG)
+            }
             ChatContextSettingsScreen(
                 enterToSend = enterToSend,
                 autoScrollStreaming = autoScrollStreaming,
                 autoTitleEnabled = autoTitleEnabled,
                 contextTurnLimit = contextTurnLimit,
                 contextTokenLimit = contextTokenLimit,
+                cacheFriendlyTrimming = cacheFriendlyTrimming,
                 compactPrompt = compactPrompt,
+                webSearchEngine = webSearchEngine,
+                webSearchBaseUrl = webSearchBaseUrl,
+                webSearchApiKey = webSearchApiKey,
+                webSearchMaxResults = webSearchMaxResults,
+                webSearchRewriteQuery = webSearchRewriteQuery,
                 focusKey = entry.arguments?.getString("focus"),
                 onEnterToSendChange = uiPrefs::setEnterToSend,
                 onAutoScrollChange = uiPrefs::setAutoScrollStreaming,
                 onAutoTitleEnabledChange = uiPrefs::setAutoTitleEnabled,
                 onContextTurnLimitChange = uiPrefs::setContextTurnLimit,
                 onContextTokenLimitChange = uiPrefs::setContextTokenLimit,
+                onCacheFriendlyTrimmingChange = uiPrefs::setCacheFriendlyTrimming,
                 onCompactPromptChange = uiPrefs::setCompactPrompt,
+                onWebSearchEngineChange = { eng -> uiPrefs.setWebSearchEngine(eng.name) },
+                onWebSearchBaseUrlChange = uiPrefs::setWebSearchBaseUrl,
+                onWebSearchApiKeyChange = uiPrefs::setWebSearchApiKey,
+                onWebSearchMaxResultsChange = uiPrefs::setWebSearchMaxResults,
+                onWebSearchRewriteQueryChange = uiPrefs::setWebSearchRewriteQuery,
+                onTestWebSearch = viewModel::testWebSearch,
                 onBack = { navController.popBackStack() }
             )
         }

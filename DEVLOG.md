@@ -6,13 +6,13 @@
 
 ## 0. 上下文压缩快速交接卡片 (Handoff Checkpoint)
 
-* **当前版本**：`v1.0.1` (`versionCode = 101`)，Git Tag `v1.0.1`
+* **当前版本**：`v1.2.0` (`versionCode = 120`)，数据库 `version = 7`
 * **远端仓库**：`https://github.com/pgntgz/only-chat-android`（`origin/master`）
-* **关键架构文档**：[`docs/V1_0_0_PLAN.md`](docs/V1_0_0_PLAN.md)、[`docs/TYPOGRAPHY_SPEC.md`](docs/TYPOGRAPHY_SPEC.md)、[`docs/BACKUP_FORMAT.md`](docs/BACKUP_FORMAT.md)（OCB v2 规范）
+* **关键架构文档**：[`docs/V1_0_0_PLAN.md`](docs/V1_0_0_PLAN.md)、[`docs/V1_1_0_PLAN.md`](docs/V1_1_0_PLAN.md)、[`docs/V1_2_0_PLAN.md`](docs/V1_2_0_PLAN.md)、[`docs/TYPOGRAPHY_SPEC.md`](docs/TYPOGRAPHY_SPEC.md)、[`docs/BACKUP_FORMAT.md`](docs/BACKUP_FORMAT.md)
 * **许可证**：`GNU AGPL-3.0-or-later`（根目录 [`LICENSE`](LICENSE)）
 * **稳定 APK 输出目录**：`releases/`（已列入 `.gitignore`）
-  * **Release（推荐日常使用）**：`releases/OnlyChat-v1.0.1-release.apk`（R8 混淆压缩 + Baseline Profile，包名 `dev.onlychat.app`）
-  * **Debug**：`releases/OnlyChat-v1.0.1-debug.apk`（包名 `dev.onlychat.app.debug`，可与 Release 并存、数据独立）
+  * **Release（推荐日常使用）**：`releases/OnlyChat-v1.2.0-release.apk`（`pgntgz.org` 正式签名 + R8 混淆压缩，包名 `dev.onlychat.app`）
+  * **Debug**：`releases/OnlyChat-v1.2.0-debug.apk`（包名 `dev.onlychat.app.debug`，可与 Release 并存、数据独立）
 * **工具链**：AGP `8.10.1`、`compileSdk = 36`、`minSdk = 29`、`targetSdk = 35`、Compose BOM `2025.10.00`、`material3 = 1.4.0`、`Room = 2.7.2` + `androidx.sqlite:sqlite-bundled:2.5.2`、`commonmark = 0.24.0`（含 `tables` / `strikethrough` / `autolink`）、`commons-compress = 1.27.1` + `xz = 1.10`、`profileinstaller = 1.4.1`。
 * **本机已验证构建命令**（需 `BypassSandbox: true`）：
   ```bash
@@ -180,3 +180,23 @@
   * 手机上临时兜底备份 `/data/local/tmp/onlychat_pre_v110_backup.tar` 确认稳定后可由用户随时删除。
   * Gradle 构建在当前网络环境下建议在 `org.gradle.jvmargs` 附带 `-Djdk.tls.client.protocols=TLSv1.2 -Dhttps.protocols=TLSv1.2`。
   * `docs/V1_1_0_PLAN.md` 全部里程碑已交付完毕，后续按用户实际使用反馈进入 `v1.1.x` / `v1.2.0` 迭代。
+
+### 2026-12-24 — Session #23 (`v1.2.0`：LaTeX 数学公式、流式锚点修复、屏蔽器诊断卡片、缓存优化与轻量内置联网搜索)
+* **完成内容**（按 [`docs/V1_2_0_PLAN.md`](docs/V1_2_0_PLAN.md) M1–M5 全部落地）：
+  1. **M1 — 流式像素级视觉锚点、右上角回主页与工程师提示词模块** (`ChatScreen.kt`, `ChatRepository.kt`, `ic_home.xml`)：
+     * 严格隔离用户拖拽（`DragInteraction.Start` + `NestedScrollConnection`）与程序滚动，流式跟底改用 `listState.scrollBy(delta)` 像素级增量推进，根治短底栏跳顶与手势抢焦；用户一动立刻停跟，仅在滑回底部/点悬浮钮/发新消息时恢复。
+     * 聊天页右上角 `DropdownMenu` 新增「返回主页」；新增预置提示词模块「网络与系统工程师语境」。
+  2. **M2 — 屏蔽器专用 M3 卡片、WireTrace 响应诊断与原生引文** (`MessageModels.kt`, `LlmStreamingClient.kt`, `ChatViewModel.kt`, `ChatComponents.kt`, `WireInspectorSheet.kt`, `ic_shield_alert.xml`)：
+     * 扩展 `WireTrace`（`responseHeaders`、`finishReason`、`promptFeedbackJson`、`safetyRatingsJson`、`groundingSummaryJson`、`rawResponseTail`），升级 `WireInspectorSheet`「响应」Tab 并支持点击直达。
+     * `LlmStreamingClient` 完整解析 Gemini `promptFeedback.blockReason`、`candidate.finishReason`、`safetyRatings`、`groundingMetadata` 与 OpenAI `finish_reason` / `annotations`；HTTP 200 空正文不再静默吞掉，渲染为按拦截类型配色的 `BlockedNoticeCardView` 与可折叠 `CitationsCardView`。
+  3. **M3 — 原生 LaTeX 数学公式渲染** (`libs.versions.toml`, `app/build.gradle.kts`, `OnlyChatApplication.kt`, `MarkdownBlock.kt`, `MarkdownParser.kt`, `MathRenderer.kt`, `MarkdownBlockViews.kt`)：
+     * 引入 `ru.noties:jlatexmath-android:0.2.0`（Maven Central / FOSS / 零 WebView），通过 `LruCache<ImageBitmap>` 支持块级（`$$...$$`、`\[...\]`，带横滚与复制）与行内（`$...$`、`\(...\)`，`InlineTextContent` 居中嵌入）渲染，内置货币符号（`\$100`、`$5 to $10`）防误伤与流式未闭合降级。
+  4. **M4 — 缓存提示增强与 Prompt Caching 策略** (`ApiPolicy.kt`, `RequestBuilder.kt`, `PolicyBottomSheet.kt`, `ChatComponents.kt`, `UsageStatsScreen.kt`, `UiPrefs.kt`, `ChatViewModel.kt`)：
+     * 底栏升级高辨识度「缓存命中量 · 命中率%」与「写入缓存」胶囊；详细指标行补全读写明细；`UsageStatsScreen` 展示总缓存命中率；补全 Anthropic/DeepSeek 缓存 Usage 字段解析。
+     * 策略面板新增 Anthropic/OpenRouter 显式 `cache_control` 断点（含 1h TTL）与 OpenAI `prompt_cache_key` / `24h` 保留；上下文限制新增「缓存友好阶梯裁剪」（默认开启，按 4 轮批裁保住前缀缓存）。
+  5. **M5 — 轻量内置联网搜索（前置检索，无 MCP）** (`WebSearchModels.kt`, `WebSearchClient.kt`, `Composer.kt`, `ChatScreen.kt`, `ChatViewModel.kt`, `SettingsSubScreens.kt`, `OnlyChatApp.kt`, `SettingsRegistry.kt`)：
+     * 支持 **SearXNG（自建无 Key）+ Tavily + Exa + Brave + 博查（Bocha）** 五引擎，输入框快捷工具三态切换（关闭 / 平台原生 / 应用内置），支持可选辅助模型改写搜索词、结果注入当前轮以保护 Prompt Cache、以及设置页「测试搜索」与设置搜索索引。
+* **验证结果**：
+  * `versionCode = 120` / `versionName = "1.2.0"`；**74/74 单元测试全部通过**（含新增 `V120FeaturesTest` 7 项测试）；Lint Vital + R8 Release 构建绿灯。
+  * 导出并验签 `releases/OnlyChat-v1.2.0-release.apk`（13 MB，`CN=pgntgz.org`）与 `releases/OnlyChat-v1.2.0-debug.apk`（52 MB）。
+* **下一步**：待用户真机体验 `v1.2.0`（如需直接通过 ADB 覆盖安装到手机或推送 GitHub Release 请告知）。

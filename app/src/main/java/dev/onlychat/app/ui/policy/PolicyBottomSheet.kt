@@ -51,6 +51,7 @@ import dev.onlychat.app.R
 import dev.onlychat.app.api.RequestBuilder
 import dev.onlychat.app.data.db.ModelPresetEntity
 import dev.onlychat.app.data.db.ProviderEntity
+import dev.onlychat.app.data.model.AnthropicCacheMode
 import dev.onlychat.app.data.model.ApiPolicy
 import dev.onlychat.app.data.model.GeminiSafetyPreset
 import dev.onlychat.app.data.model.GeminiThinkingMode
@@ -991,6 +992,88 @@ private fun GenerationTabContent(
                         Text(
                             text = ":reasoning-effort & body",
                             style = rememberCodeTextStyle().copy(color = MaterialTheme.colorScheme.outline)
+                        )
+                    }
+                }
+            }
+        }
+
+        if (providerType != ProviderType.GOOGLE_AI_STUDIO) {
+            val pc = draft.promptCache
+            SettingsGroup(title = "Prompt 缓存效率优化") {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Anthropic / OpenRouter 显式缓存断点 (cache_control)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        SegmentedChoice(
+                            options = AnthropicCacheMode.entries.map { it to it.label },
+                            selected = pc.anthropicCacheMode,
+                            onSelect = { mode ->
+                                onDraftChange(draft.copy(promptCache = pc.copy(anthropicCacheMode = mode)))
+                            }
+                        )
+                        Text(
+                            text = pc.anthropicCacheMode.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (pc.anthropicCacheMode != AnthropicCacheMode.OFF) {
+                    item {
+                        SwitchItem(
+                            leadingIconRes = R.drawable.ic_bolt,
+                            title = "使用 1 小时扩展缓存 TTL",
+                            subtitle = "附加 ttl: \"1h\"（写入费率略高，适合长时间断续深聊）",
+                            checked = pc.anthropicExtendedTtl,
+                            onCheckedChange = {
+                                onDraftChange(draft.copy(promptCache = pc.copy(anthropicExtendedTtl = it)))
+                            }
+                        )
+                    }
+                }
+                item {
+                    SwitchItem(
+                        leadingIconRes = R.drawable.ic_layers,
+                        title = "OpenAI 稳定缓存路由键 (prompt_cache_key)",
+                        subtitle = "按当前对话 ID 绑定 KV Cache 节点，提升多轮缓存命中率",
+                        checked = pc.openAiCacheKeyEnabled,
+                        onCheckedChange = {
+                            onDraftChange(draft.copy(promptCache = pc.copy(openAiCacheKeyEnabled = it)))
+                        }
+                    )
+                }
+                if (pc.openAiCacheKeyEnabled) {
+                    item {
+                        SwitchItem(
+                            leadingIconRes = R.drawable.ic_bolt,
+                            title = "24 小时扩展缓存保留 (prompt_cache_retention)",
+                            subtitle = "发送 prompt_cache_retention: \"24h\"（支持该参数的 OpenAI 模型生效）",
+                            checked = pc.openAiCacheRetention24h,
+                            onCheckedChange = {
+                                onDraftChange(draft.copy(promptCache = pc.copy(openAiCacheRetention24h = it)))
+                            }
+                        )
+                    }
+                }
+                if (providerType == ProviderType.OPENROUTER &&
+                    (pc.anthropicCacheMode != AnthropicCacheMode.OFF || pc.openAiCacheKeyEnabled) &&
+                    draft.openRouter.only.isEmpty() && draft.openRouter.order.isEmpty()
+                ) {
+                    item {
+                        Text(
+                            text = "提示：OpenRouter 若未固定上游提供商（only / order），负载均衡切换节点可能导致缓存失效。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                         )
                     }
                 }

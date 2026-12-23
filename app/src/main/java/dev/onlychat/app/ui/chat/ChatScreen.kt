@@ -17,6 +17,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -104,6 +106,7 @@ import dev.onlychat.app.data.model.ProviderType
 import dev.onlychat.app.data.prefs.AttachmentStorage
 import dev.onlychat.app.data.prefs.BackgroundStorage
 import dev.onlychat.app.data.prefs.ChatBackgroundStyle
+import dev.onlychat.app.data.websearch.WebSearchMode
 import dev.onlychat.app.ui.common.BrandBadge
 import dev.onlychat.app.ui.common.rememberHaptics
 import dev.onlychat.app.ui.inspector.WireInspectorSheet
@@ -127,6 +130,10 @@ fun ChatScreen(
     chatBackgroundImagePath: String = "",
     chatBackgroundDim: Float = 0.58f,
     chatBackgroundBlur: Float = 0f,
+    appWebSearchMode: WebSearchMode = WebSearchMode.OFF,
+    appWebSearchEngineLabel: String = "",
+    onSelectAppWebSearchMode: (WebSearchMode) -> Unit = {},
+    onOpenWebSearchSettings: () -> Unit = {},
     onSelectConversation: (String) -> Unit,
     onConsumePendingJumpNode: () -> Unit = {},
     onNewConversation: () -> Unit,
@@ -188,6 +195,7 @@ fun ChatScreen(
     var actionTarget by remember { mutableStateOf<MessageActionTarget?>(null) }
     var editingTarget by remember { mutableStateOf<MessageActionTarget?>(null) }
     var showOverflowMenu by remember { mutableStateOf(false) }
+    var wireInspectorInitialTab by remember { mutableStateOf(0) }
     var pendingDeleteIds by remember { mutableStateOf(setOf<String>()) }
     var highlightedNodeId by remember { mutableStateOf<String?>(null) }
 
@@ -225,15 +233,17 @@ fun ChatScreen(
     }
 
     // Smart visual-anchor bottom follow:
-    // - Yields IMMEDIATELY on any upward user drag or scroll away from bottom (zero yank-back).
-    // - Single-pass exact bottom offset pinning avoids `Int.MAX_VALUE / 4` layout clamp bounce.
-    // - Only re-enables bottom-pinning once the user actively settles at the bottom edge.
+    // - Strictly separates user scroll gestures from programmatic bottom pinning.
+    // - Yields IMMEDIATELY on DragInteraction.Start or upward user drag (zero yank-back).
+    // - Uses pixel-exact `scrollBy(delta)` so a short footer never snaps to the top of viewport.
+    // - Only re-enables bottom-pinning once a user-initiated scroll settles at the bottom edge.
     val isAtBottom by remember {
         derivedStateOf {
             !listState.canScrollForward
         }
     }
     var stickToBottom by remember(state.activeConversation?.id) { mutableStateOf(true) }
+    var isProgrammaticScroll by remember { mutableStateOf(false) }
 
     val userScrollMonitor = remember {
         object : NestedScrollConnection {
@@ -246,13 +256,28 @@ fun ChatScreen(
         }
     }
 
+    LaunchedEffect(listState.interactionSource) {
+        listState.interactionSource.interactions.collect { interaction ->
+            if (interaction is DragInteraction.Start) {
+                stickToBottom = false
+            }
+        }
+    }
+
     LaunchedEffect(listState) {
-        snapshotFlow { Triple(listState.isScrollInProgress, listState.canScrollForward, listState.firstVisibleItemIndex) }
-            .collect { (scrolling, canGoForward, _) ->
-                if (scrolling && canGoForward) {
-                    stickToBottom = false
-                } else if (!scrolling && !canGoForward) {
-                    stickToBottom = true
+        var wasUserScrolling = false
+        snapshotFlow { Triple(listState.isScrollInProgress, listState.canScrollForward, isProgrammaticScroll) }
+            .collect { (scrolling, canGoForward, programmatic) ->
+                if (scrolling && !programmatic) {
+                    wasUserScrolling = true
+                    if (canGoForward) {
+                        stickToBottom = false
+                    }
+                } else if (!scrolling) {
+                    if (wasUserScrolling && !canGoForward) {
+                        stickToBottom = true
+                    }
+                    wasUserScrolling = false
                 }
             }
     }
@@ -261,16 +286,28 @@ fun ChatScreen(
         val info = listState.layoutInfo
         val total = info.totalItemsCount
         if (total > 0) {
-            val lastIdx = total - 1
-            val lastVisible = info.visibleItemsInfo.lastOrNull()
-            if (lastVisible != null && lastVisible.index == lastIdx) {
-                val viewportHeight = info.viewportEndOffset - info.viewportStartOffset
-                val desiredOffset = (lastVisible.size - viewportHeight + info.afterContentPadding).coerceAtLeast(0)
-                if (listState.firstVisibleItemIndex != lastIdx || listState.firstVisibleItemScrollOffset != desiredOffset) {
-                    listState.scrollToItem(index = lastIdx, scrollOffset = desiredOffset)
+            isProgrammaticScroll = true
+            try {
+                val lastIdx = total - 1
+                val lastVisible = info.visibleItemsInfo.lastOrNull()
+                if (lastVisible != null && lastVisible.index == lastIdx) {
+                    val delta = (lastVisible.offset + lastVisible.size + info.afterContentPadding) - info.viewportEndOffset
+                    if (delta > 0) {
+                        listState.scrollBy(delta.toFloat())
+                    }
+                } else {
+                    listState.scrollToItem(index = lastIdx)
+                    val updatedInfo = listState.layoutInfo
+                    val updatedLast = updatedInfo.visibleItemsInfo.lastOrNull()
+                    if (updatedLast != null && updatedLast.index == lastIdx) {
+                        val delta = (updatedLast.offset + updatedLast.size + updatedInfo.afterContentPadding) - updatedInfo.viewportEndOffset
+                        if (delta > 0) {
+                            listState.scrollBy(delta.toFloat())
+                        }
+                    }
                 }
-            } else {
-                listState.scrollToItem(index = lastIdx, scrollOffset = Int.MAX_VALUE / 4)
+            } finally {
+                isProgrammaticScroll = false
             }
         }
     }
@@ -309,7 +346,8 @@ fun ChatScreen(
         snapshotFlow {
             val info = listState.layoutInfo
             val last = info.visibleItemsInfo.lastOrNull()
-            Triple(info.totalItemsCount, last?.index ?: -1, last?.size ?: 0)
+            val lastBottom = if (last != null) last.offset + last.size else 0
+            Triple(info.totalItemsCount, last?.index ?: -1, lastBottom)
         }.collect { (total, _, _) ->
             if (stickToBottom && !listState.isScrollInProgress && total > 0) {
                 withFrameNanos {}
@@ -629,6 +667,21 @@ fun ChatScreen(
                                         onNewConversation()
                                     }
                                 )
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_home),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    },
+                                    text = { Text("返回主页") },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        haptics.tick()
+                                        onOpenHome()
+                                    }
+                                )
                             }
                         }
                     }
@@ -639,6 +692,10 @@ fun ChatScreen(
                     state = state,
                     providerType = providerType,
                     enterToSend = enterToSend,
+                    appWebSearchMode = appWebSearchMode,
+                    appWebSearchEngineLabel = appWebSearchEngineLabel,
+                    onSelectAppWebSearchMode = onSelectAppWebSearchMode,
+                    onOpenWebSearchSettings = onOpenWebSearchSettings,
                     snackbarHostState = snackbarHostState,
                     onSavePolicy = onSavePolicy,
                     onOpenModelPicker = { showModelPicker = true },
@@ -876,6 +933,26 @@ fun ChatScreen(
                                     onRetry = { onRegenerateNode(item.nodeId) },
                                     modifier = itemMod
                                 )
+                                is ChatListItem.BlockedNotice -> BlockedNoticeCardView(
+                                    reasonCode = item.reasonCode,
+                                    providerLabel = item.providerLabel,
+                                    detail = item.detail,
+                                    categories = item.categories,
+                                    hasWireTrace = !item.wireTraceJson.isNullOrBlank(),
+                                    isAnyStreaming = state.isStreaming,
+                                    onInspectResponse = {
+                                        wireInspectorInitialTab = 1
+                                        onInspectWire(item.wireTraceJson)
+                                    },
+                                    onRetry = { onRegenerateNode(item.nodeId) },
+                                    modifier = itemMod
+                                )
+                                is ChatListItem.CitationsCard -> CitationsCardView(
+                                    queries = item.queries,
+                                    sources = item.sources,
+                                    engine = item.engine,
+                                    modifier = itemMod
+                                )
                                 is ChatListItem.AssistantFooter -> AssistantFooterView(
                                     item = item,
                                     isAnyStreaming = state.isStreaming,
@@ -1045,7 +1122,11 @@ fun ChatScreen(
     state.inspectingWireTrace?.let { trace ->
         WireInspectorSheet(
             trace = trace,
-            onDismiss = onCloseWireInspector
+            initialTab = wireInspectorInitialTab,
+            onDismiss = {
+                wireInspectorInitialTab = 0
+                onCloseWireInspector()
+            }
         )
     }
 }
@@ -1128,6 +1209,10 @@ private fun ChatComposerSection(
     state: ChatUiState,
     providerType: ProviderType,
     enterToSend: Boolean,
+    appWebSearchMode: WebSearchMode,
+    appWebSearchEngineLabel: String,
+    onSelectAppWebSearchMode: (WebSearchMode) -> Unit,
+    onOpenWebSearchSettings: () -> Unit,
     snackbarHostState: SnackbarHostState,
     onSavePolicy: (ApiPolicy) -> Unit,
     onOpenModelPicker: () -> Unit,
@@ -1176,12 +1261,18 @@ private fun ChatComposerSection(
     val thinkingLevel = remember(eff, providerType) {
         ThinkingSliderLevel.fromPolicy(eff, providerType)
     }
-    val webActive = when (providerType) {
+    val nativeWebActive = when (providerType) {
         ProviderType.OPENROUTER -> eff.openRouter.webSearch
         ProviderType.NANOGPT -> eff.nanoGpt.online
         ProviderType.GOOGLE_AI_STUDIO -> eff.gemini.googleSearch
         ProviderType.OPENAI_COMPAT -> false
     }
+    val effectiveWebMode = when {
+        appWebSearchMode == WebSearchMode.APP_BUILTIN -> WebSearchMode.APP_BUILTIN
+        nativeWebActive -> WebSearchMode.PROVIDER_NATIVE
+        else -> WebSearchMode.OFF
+    }
+    val webActive = effectiveWebMode != WebSearchMode.OFF
     val routingLabel = when (providerType) {
         ProviderType.OPENROUTER -> when (eff.openRouter.suffix) {
             OpenRouterSuffix.NONE -> "路由"
@@ -1252,11 +1343,52 @@ private fun ChatComposerSection(
             onSavePolicy(updated)
         },
         webSearchActive = webActive,
+        webSearchMode = effectiveWebMode,
+        webSearchEngineLabel = appWebSearchEngineLabel,
+        onSelectWebSearchMode = { targetMode ->
+            when (targetMode) {
+                WebSearchMode.OFF -> {
+                    onSelectAppWebSearchMode(WebSearchMode.OFF)
+                    if (nativeWebActive) {
+                        val cleared = when (providerType) {
+                            ProviderType.OPENROUTER -> p.copy(openRouter = p.openRouter.copy(webSearch = false))
+                            ProviderType.NANOGPT -> p.copy(nanoGpt = p.nanoGpt.copy(online = false))
+                            ProviderType.GOOGLE_AI_STUDIO -> p.copy(gemini = p.gemini.copy(googleSearch = false))
+                            ProviderType.OPENAI_COMPAT -> p
+                        }
+                        onSavePolicy(cleared)
+                    }
+                }
+                WebSearchMode.PROVIDER_NATIVE -> {
+                    onSelectAppWebSearchMode(WebSearchMode.PROVIDER_NATIVE)
+                    val enabled = when (providerType) {
+                        ProviderType.OPENROUTER -> p.copy(openRouter = p.openRouter.copy(webSearch = true))
+                        ProviderType.NANOGPT -> p.copy(nanoGpt = p.nanoGpt.copy(online = true))
+                        ProviderType.GOOGLE_AI_STUDIO -> p.copy(gemini = p.gemini.copy(googleSearch = true))
+                        ProviderType.OPENAI_COMPAT -> p
+                    }
+                    onSavePolicy(enabled)
+                }
+                WebSearchMode.APP_BUILTIN -> {
+                    onSelectAppWebSearchMode(WebSearchMode.APP_BUILTIN)
+                    if (nativeWebActive) {
+                        val cleared = when (providerType) {
+                            ProviderType.OPENROUTER -> p.copy(openRouter = p.openRouter.copy(webSearch = false))
+                            ProviderType.NANOGPT -> p.copy(nanoGpt = p.nanoGpt.copy(online = false))
+                            ProviderType.GOOGLE_AI_STUDIO -> p.copy(gemini = p.gemini.copy(googleSearch = false))
+                            ProviderType.OPENAI_COMPAT -> p
+                        }
+                        onSavePolicy(cleared)
+                    }
+                }
+            }
+        },
+        onOpenWebSearchSettings = onOpenWebSearchSettings,
         onToggleWebSearch = {
             val next = when (providerType) {
-                ProviderType.OPENROUTER -> p.copy(openRouter = p.openRouter.copy(webSearch = !webActive))
-                ProviderType.NANOGPT -> p.copy(nanoGpt = p.nanoGpt.copy(online = !webActive))
-                ProviderType.GOOGLE_AI_STUDIO -> p.copy(gemini = p.gemini.copy(googleSearch = !webActive))
+                ProviderType.OPENROUTER -> p.copy(openRouter = p.openRouter.copy(webSearch = !nativeWebActive))
+                ProviderType.NANOGPT -> p.copy(nanoGpt = p.nanoGpt.copy(online = !nativeWebActive))
+                ProviderType.GOOGLE_AI_STUDIO -> p.copy(gemini = p.gemini.copy(googleSearch = !nativeWebActive))
                 ProviderType.OPENAI_COMPAT -> p
             }
             onSavePolicy(next)

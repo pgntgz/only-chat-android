@@ -39,7 +39,33 @@ sealed interface MessagePart {
         val isImage: Boolean = false,
         override val metadataJson: String? = null
     ) : MessagePart
+
+    @Serializable
+    @SerialName("blocked")
+    data class Blocked(
+        val reasonCode: String,
+        val providerLabel: String = "",
+        val detail: String? = null,
+        val categories: List<String> = emptyList(),
+        override val metadataJson: String? = null
+    ) : MessagePart
+
+    @Serializable
+    @SerialName("citations")
+    data class Citations(
+        val queries: List<String> = emptyList(),
+        val sources: List<CitationSource> = emptyList(),
+        val engine: String = "",
+        override val metadataJson: String? = null
+    ) : MessagePart
 }
+
+@Serializable
+data class CitationSource(
+    val title: String,
+    val url: String,
+    val snippet: String = ""
+)
 
 @Serializable
 data class ModelSnapshot(
@@ -54,6 +80,7 @@ data class MessageUsage(
     val promptTokens: Int? = null,
     val completionTokens: Int? = null,
     val cachedTokens: Int? = null,
+    val cacheCreationTokens: Int? = null,
     val reasoningTokens: Int? = null,
     val totalTokens: Int? = null,
     val ttftMs: Long? = null,
@@ -68,7 +95,13 @@ data class WireTrace(
     val requestHeaders: Map<String, String> = emptyMap(),
     val requestBody: String = "",
     val responseStatus: Int? = null,
+    val responseHeaders: Map<String, String>? = null,
     val actualProvider: String? = null,
+    val finishReason: String? = null,
+    val promptFeedbackJson: String? = null,
+    val safetyRatingsJson: String? = null,
+    val groundingSummaryJson: String? = null,
+    val rawResponseTail: String? = null,
     val errorMessage: String? = null
 )
 

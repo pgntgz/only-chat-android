@@ -19,6 +19,7 @@ import dev.onlychat.app.data.db.ModelPresetEntity
 import dev.onlychat.app.data.db.PromptModuleEntity
 import dev.onlychat.app.data.db.ProviderEntity
 import dev.onlychat.app.data.model.ApiPolicy
+import dev.onlychat.app.data.model.CitationSource
 import dev.onlychat.app.data.model.DEFAULT_ASSISTANT_ID
 import dev.onlychat.app.data.model.GeminiThinkingMode
 import dev.onlychat.app.data.model.MessagePart
@@ -38,6 +39,10 @@ import dev.onlychat.app.data.repository.ChatRepository
 import dev.onlychat.app.data.repository.SearchQueryParser
 import dev.onlychat.app.data.search.SearchIndexState
 import dev.onlychat.app.data.search.SearchMatchTier
+import dev.onlychat.app.data.websearch.WebSearchClient
+import dev.onlychat.app.data.websearch.WebSearchConfig
+import dev.onlychat.app.data.websearch.WebSearchEngine
+import dev.onlychat.app.data.websearch.WebSearchMode
 import dev.onlychat.app.ui.markdown.MarkdownBlock
 import dev.onlychat.app.ui.markdown.MarkdownParser
 import kotlinx.coroutines.CoroutineScope
@@ -137,6 +142,34 @@ sealed interface ChatListItem {
     }
 
     @Immutable
+    data class BlockedNotice(
+        val nodeId: String,
+        val variantId: String,
+        val reasonCode: String,
+        val providerLabel: String,
+        val detail: String?,
+        val categories: List<String>,
+        val wireTraceJson: String?
+    ) : ChatListItem {
+        override val stableKey = "blk:$variantId"
+        override val contentType = "blocked_notice"
+        override val ownerNodeId = nodeId
+    }
+
+    @Immutable
+    data class CitationsCard(
+        val nodeId: String,
+        val variantId: String,
+        val queries: List<String>,
+        val sources: List<CitationSource>,
+        val engine: String
+    ) : ChatListItem {
+        override val stableKey = "cit:$variantId"
+        override val contentType = "citations"
+        override val ownerNodeId = nodeId
+    }
+
+    @Immutable
     data class AssistantFooter(
         val nodeId: String,
         val variantId: String,
@@ -148,6 +181,7 @@ sealed interface ChatListItem {
         val promptTokens: Int?,
         val completionTokens: Int?,
         val cachedTokens: Int?,
+        val cacheCreationTokens: Int? = null,
         val detailedMetricsSummary: String?,
         val wireTraceJson: String?
     ) : ChatListItem {
@@ -245,6 +279,7 @@ class ChatViewModel(
     val searchIndexState: StateFlow<SearchIndexState> = repository.searchIndexState
 
     private var activeStreamJob: Job? = null
+    private val webSearchClient = WebSearchClient()
     private val streamSeqCounter = java.util.concurrent.atomic.AtomicLong(0L)
     private val markdownCache = android.util.LruCache<String, List<MarkdownBlock>>(256)
     private val variantItemsCache = LinkedHashMap<VariantCacheKey, List<ChatListItem>>(256, 0.75f, true)
@@ -628,6 +663,30 @@ class ChatViewModel(
             out += ChatListItem.ErrorBlock(nodeId, variant.id, errPart.message)
         }
 
+        val blockedPart = parts.filterIsInstance<MessagePart.Blocked>().firstOrNull()
+        if (blockedPart != null) {
+            out += ChatListItem.BlockedNotice(
+                nodeId = nodeId,
+                variantId = variant.id,
+                reasonCode = blockedPart.reasonCode,
+                providerLabel = blockedPart.providerLabel,
+                detail = blockedPart.detail,
+                categories = blockedPart.categories,
+                wireTraceJson = variant.wireTraceJson
+            )
+        }
+
+        val citationsPart = parts.filterIsInstance<MessagePart.Citations>().firstOrNull()
+        if (citationsPart != null && (citationsPart.sources.isNotEmpty() || citationsPart.queries.isNotEmpty())) {
+            out += ChatListItem.CitationsCard(
+                nodeId = nodeId,
+                variantId = variant.id,
+                queries = citationsPart.queries,
+                sources = citationsPart.sources,
+                engine = citationsPart.engine
+            )
+        }
+
         val usage = variant.usageJson?.let {
             runCatching { repository.json.decodeFromString<MessageUsage>(it) }.getOrNull()
         }
@@ -642,6 +701,7 @@ class ChatViewModel(
             promptTokens = usage?.promptTokens,
             completionTokens = usage?.completionTokens,
             cachedTokens = usage?.cachedTokens,
+            cacheCreationTokens = usage?.cacheCreationTokens,
             detailedMetricsSummary = formatDetailedMetrics(usage),
             wireTraceJson = variant.wireTraceJson
         )
@@ -683,6 +743,7 @@ class ChatViewModel(
         var inFence = false
         var fenceChar = '`'
         var fenceLen = 0
+        var inMathBlock = false
         var detailsDepth = 0
         var lastSafe = fromIndex
         var idx = 0
@@ -706,8 +767,18 @@ class ChatViewModel(
                         fenceLen = count
                     }
                 } else {
-                    if (trim.startsWith("<details", ignoreCase = true)) detailsDepth++
-                    else if (trim.startsWith("</details", ignoreCase = true) && detailsDepth > 0) detailsDepth--
+                    val fullTrim = trim.trim()
+                    if (fullTrim == "$$" || (fullTrim.startsWith("$$") && !fullTrim.endsWith("$$"))) {
+                        inMathBlock = !inMathBlock
+                    } else if (!inMathBlock && fullTrim.startsWith("\\[") && !fullTrim.endsWith("\\]")) {
+                        inMathBlock = true
+                    } else if (inMathBlock && fullTrim.endsWith("\\]")) {
+                        inMathBlock = false
+                    }
+                    if (!inMathBlock) {
+                        if (trim.startsWith("<details", ignoreCase = true)) detailsDepth++
+                        else if (trim.startsWith("</details", ignoreCase = true) && detailsDepth > 0) detailsDepth--
+                    }
                 }
             } else {
                 val count = trim.takeWhile { it == fenceChar }.length
@@ -716,7 +787,7 @@ class ChatViewModel(
                 }
             }
 
-            if (!inFence && detailsDepth == 0 && nl >= 0 && line.isBlank() && nl + 1 > fromIndex) {
+            if (!inFence && !inMathBlock && detailsDepth == 0 && nl >= 0 && line.isBlank() && nl + 1 > fromIndex) {
                 // Peek next line: avoid splitting inside consecutive blockquote/callout or table
                 val nextStart = nl + 1
                 if (nextStart < len) {
@@ -738,10 +809,33 @@ class ChatViewModel(
         streamingFrozenBlocks = emptyList()
     }
 
+    private fun resolveAbnormalBlockReason(
+        blockReason: String?,
+        finishReason: String?,
+        isEmptyOutput: Boolean,
+        wasCancelled: Boolean
+    ): String? {
+        if (wasCancelled) return null
+        if (!blockReason.isNullOrBlank()) return blockReason.uppercase()
+        val normFinish = finishReason?.trim()?.uppercase()
+        if (normFinish != null && normFinish !in setOf("STOP", "END_TURN", "COMPLETE", "FINISH_REASON_UNSPECIFIED")) {
+            return normFinish
+        }
+        if (isEmptyOutput) return "EMPTY_RESPONSE"
+        return null
+    }
+
     private fun formatDetailedMetrics(usage: MessageUsage?): String? {
         if (usage == null) return null
         val parts = mutableListOf<String>()
         usage.actualProvider?.takeIf { it.isNotBlank() }?.let { parts += it }
+        val cached = usage.cachedTokens ?: 0
+        if (cached > 0) {
+            val prompt = usage.promptTokens ?: 0
+            val pct = if (prompt > 0) " (${((cached * 100L) / prompt).toInt().coerceIn(1, 100)}%)" else ""
+            parts += "缓存读 $cached$pct"
+        }
+        usage.cacheCreationTokens?.takeIf { it > 0 }?.let { parts += "缓存写 $it" }
         usage.reasoningTokens?.takeIf { it > 0 }?.let { parts += "思考 $it" }
         usage.ttftMs?.let { parts += "首字 ${it}ms" }
         usage.totalMs?.let { parts += String.format("%.1fs", it / 1000.0) }
@@ -1153,6 +1247,10 @@ class ChatViewModel(
         return llmClient.fetchModels(provider)
     }
 
+    suspend fun testWebSearch(config: WebSearchConfig, query: String): Result<List<CitationSource>> {
+        return webSearchClient.search(config, query)
+    }
+
     fun importFetchedModels(providerId: String, fetched: List<FetchedModel>) {
         viewModelScope.launch {
             val presets = repository.upsertModelsByNaturalKey(providerId, fetched)
@@ -1221,12 +1319,25 @@ class ChatViewModel(
         val turnLimit = uiPrefs.contextTurnLimit.value
         if (applyTurnLimit && turnLimit > 0) {
             val maxMessages = turnLimit * 2
+            val cacheFriendly = uiPrefs.cacheFriendlyTrimming.value
             if (result.size > maxMessages) {
-                result = if (hasCheckpointHead) {
-                    listOf(result.first()) + result.takeLast((maxMessages - 1).coerceAtLeast(1))
+                val head = if (hasCheckpointHead) result.first() else null
+                val body = if (hasCheckpointHead) result.drop(1) else result
+                val targetBodyMax = if (hasCheckpointHead) (maxMessages - 1).coerceAtLeast(1) else maxMessages
+                val trimmedBody = if (cacheFriendly) {
+                    // Stepwise batch trimming: drop in fixed 8-message (4-turn) chunks so the
+                    // retained prefix stays byte-identical across turns and preserves KV prompt cache!
+                    val step = 8
+                    val excess = body.size - targetBodyMax
+                    if (excess <= 0) body
+                    else {
+                        val dropCount = (excess / step) * step
+                        if (dropCount > 0) body.drop(dropCount) else body
+                    }
                 } else {
-                    result.takeLast(maxMessages)
+                    body.takeLast(targetBodyMax)
                 }
+                result = if (head != null) listOf(head) + trimmedBody else trimmedBody
             }
         }
 
@@ -1314,13 +1425,9 @@ class ChatViewModel(
             listOf(null)
         }
 
-        val initialBuilt = RequestBuilder.buildRequest(
+        val initialEffectiveModelId = RequestBuilder.computeEffectiveModelId(
             providerType = providerType,
-            baseUrl = provider.baseUrl,
-            apiKey = provider.apiKey,
             baseModelId = model.baseModelId,
-            systemPrompt = effectivePrompt,
-            turns = turns,
             policy = s.effectivePolicy,
             minThinkingOverride = autoFallbackChain.first(),
             providerId = provider.id
@@ -1330,7 +1437,7 @@ class ChatViewModel(
             providerType = providerType,
             providerName = provider.name,
             baseModelId = model.baseModelId,
-            effectiveModelId = initialBuilt.effectiveModelId
+            effectiveModelId = initialEffectiveModelId
         )
 
         val (_, placeholder) = repository.createAssistantPlaceholder(
@@ -1349,6 +1456,17 @@ class ChatViewModel(
         var detectedProvider: String? = null
         var wireTrace: WireTrace? = null
         var errorMessage: String? = null
+        var lastFinishReason: String? = null
+        var lastFinishMessage: String? = null
+        var lastBlockReason: String? = null
+        var lastBlockMessage: String? = null
+        val flaggedSafetyCategories = mutableListOf<String>()
+        var lastPromptFeedbackJson: String? = null
+        var lastSafetyRatingsJson: String? = null
+        var lastGroundingJson: String? = null
+        val collectedQueries = linkedSetOf<String>()
+        val collectedSources = linkedMapOf<String, CitationSource>()
+        var citationEngine = ""
         var lastUiEmit = 0L
 
         streamingOverlay.value = StreamingSnapshot(placeholder.id, "", "", streamSeqCounter.incrementAndGet())
@@ -1358,22 +1476,78 @@ class ChatViewModel(
         thisJob = appScope.launch {
             var finalStatus = VariantStatus.SUCCESS
             try {
+                // Optional M5: App built-in Search-before-Generate (no MCP, preserves prompt cache prefix)
+                var requestTurns = turns
+                val searchMode = runCatching { WebSearchMode.valueOf(uiPrefs.webSearchMode.value) }
+                    .getOrDefault(WebSearchMode.OFF)
+                if (searchMode == WebSearchMode.APP_BUILTIN) {
+                    val searchEngine = runCatching { WebSearchEngine.valueOf(uiPrefs.webSearchEngine.value) }
+                        .getOrDefault(WebSearchEngine.SEARXNG)
+                    val searchConfig = WebSearchConfig(
+                        engine = searchEngine,
+                        baseUrl = uiPrefs.webSearchBaseUrl.value,
+                        apiKey = uiPrefs.webSearchApiKey.value,
+                        maxResults = uiPrefs.webSearchMaxResults.value,
+                        rewriteQueryWithAux = uiPrefs.webSearchRewriteQuery.value
+                    )
+                    val lastUserIdx = requestTurns.indexOfLast { it.role == MessageRole.USER }
+                    val rawUserQuery = if (lastUserIdx >= 0) {
+                        requestTurns[lastUserIdx].parts.filterIsInstance<MessagePart.Text>()
+                            .joinToString("\n") { it.text }.trim()
+                    } else ""
+                    if (!searchConfig.isReady()) {
+                        statusBanner.value = "内置搜索（${searchEngine.label}）尚未配置，本次跳过检索"
+                    } else if (rawUserQuery.isNotBlank()) {
+                        var queryToRun = rawUserQuery.take(240)
+                        if (searchConfig.rewriteQueryWithAux && uiPrefs.auxModelId.value.isNotBlank()) {
+                            val recentContext = requestTurns.takeLast(4).joinToString("\n") { t ->
+                                val txt = t.parts.filterIsInstance<MessagePart.Text>().joinToString(" ") { it.text }.take(200)
+                                "${t.role}: $txt"
+                            }
+                            val rewritePrompt = "请根据以下对话，把用户的最新提问提炼为 1 条最适合搜索引擎的简短检索词（不要解释、不要引号、不超过 30 字）：\n\n$recentContext"
+                            val rewritten = runAuxPrompt(rewritePrompt, maxTokens = 96).getOrNull()
+                                ?.lineSequence()?.firstOrNull()?.trim()?.trim('"', '“', '”', '「', '」')
+                            if (!rewritten.isNullOrBlank()) {
+                                queryToRun = rewritten.take(120)
+                            }
+                        }
+                        val searchRes = webSearchClient.search(searchConfig, queryToRun)
+                        searchRes.onSuccess { sources ->
+                            if (sources.isNotEmpty()) {
+                                collectedQueries += queryToRun
+                                sources.forEach { src ->
+                                    if (!collectedSources.containsKey(src.url)) {
+                                        collectedSources[src.url] = src
+                                    }
+                                }
+                                citationEngine = searchEngine.label
+                                val refBlock = WebSearchClient.formatReferenceBlock(listOf(queryToRun), sources)
+                                val targetTurn = requestTurns[lastUserIdx]
+                                val augmentedParts = targetTurn.parts + MessagePart.Text("\n\n$refBlock")
+                                requestTurns = requestTurns.toMutableList().apply {
+                                    this[lastUserIdx] = targetTurn.copy(parts = augmentedParts)
+                                }
+                            }
+                        }.onFailure { err ->
+                            statusBanner.value = "内置搜索失败：${err.message?.take(60) ?: "未知错误"}，已直接回复"
+                        }
+                    }
+                }
+
                 for (attemptIdx in autoFallbackChain.indices) {
                     val spec = autoFallbackChain[attemptIdx]
-                    val built = if (attemptIdx == 0) {
-                        initialBuilt
-                    } else {
-                        RequestBuilder.buildRequest(
-                            providerType = providerType,
-                            baseUrl = provider.baseUrl,
-                            apiKey = provider.apiKey,
-                            baseModelId = model.baseModelId,
-                            systemPrompt = effectivePrompt,
-                            turns = turns,
-                            policy = s.effectivePolicy,
-                            minThinkingOverride = spec
-                        )
-                    }
+                    val built = RequestBuilder.buildRequest(
+                        providerType = providerType,
+                        baseUrl = provider.baseUrl,
+                        apiKey = provider.apiKey,
+                        baseModelId = model.baseModelId,
+                        systemPrompt = effectivePrompt,
+                        turns = requestTurns,
+                        policy = s.effectivePolicy,
+                        minThinkingOverride = spec,
+                        providerId = provider.id,
+                        conversationId = conversationId
+                    )
 
                     var attemptError: String? = null
                     var attemptErrorCode: Int? = null
@@ -1400,10 +1574,37 @@ class ChatViewModel(
                                 if (ev.usage != null) latestUsage = ev.usage
                                 if (!ev.actualProvider.isNullOrBlank()) detectedProvider = ev.actualProvider
                             }
+                            is StreamEvent.DiagnosticsUpdate -> {
+                                if (!ev.finishReason.isNullOrBlank()) lastFinishReason = ev.finishReason
+                                if (!ev.finishMessage.isNullOrBlank()) lastFinishMessage = ev.finishMessage
+                                if (!ev.blockReason.isNullOrBlank()) lastBlockReason = ev.blockReason
+                                if (!ev.blockReasonMessage.isNullOrBlank()) lastBlockMessage = ev.blockReasonMessage
+                                ev.flaggedSafetyCategories.forEach { cat ->
+                                    if (cat !in flaggedSafetyCategories) flaggedSafetyCategories += cat
+                                }
+                                if (!ev.promptFeedbackJson.isNullOrBlank()) lastPromptFeedbackJson = ev.promptFeedbackJson
+                                if (!ev.safetyRatingsJson.isNullOrBlank()) lastSafetyRatingsJson = ev.safetyRatingsJson
+                                if (!ev.groundingSummaryJson.isNullOrBlank()) lastGroundingJson = ev.groundingSummaryJson
+                            }
+                            is StreamEvent.CitationsUpdate -> {
+                                ev.queries.forEach { q -> if (q.isNotBlank()) collectedQueries += q }
+                                ev.sources.forEach { src ->
+                                    if (src.url.isNotBlank() && !collectedSources.containsKey(src.url)) {
+                                        collectedSources[src.url] = src
+                                    }
+                                }
+                                if (ev.engine.isNotBlank()) citationEngine = ev.engine
+                            }
                             is StreamEvent.Completed -> {
                                 wireTrace = wireTrace?.copy(
                                     responseStatus = ev.statusCode,
-                                    actualProvider = detectedProvider
+                                    responseHeaders = ev.responseHeaders.takeIf { it.isNotEmpty() },
+                                    actualProvider = detectedProvider,
+                                    finishReason = lastBlockReason ?: lastFinishReason,
+                                    promptFeedbackJson = lastPromptFeedbackJson,
+                                    safetyRatingsJson = lastSafetyRatingsJson,
+                                    groundingSummaryJson = lastGroundingJson,
+                                    rawResponseTail = ev.rawResponseTail
                                 )
                             }
                             is StreamEvent.Error -> {
@@ -1411,8 +1612,14 @@ class ChatViewModel(
                                 attemptErrorCode = ev.statusCode
                                 wireTrace = wireTrace?.copy(
                                     responseStatus = ev.statusCode,
+                                    responseHeaders = ev.responseHeaders.takeIf { it.isNotEmpty() },
                                     errorMessage = ev.message,
-                                    actualProvider = detectedProvider
+                                    actualProvider = detectedProvider,
+                                    finishReason = lastBlockReason ?: lastFinishReason,
+                                    promptFeedbackJson = lastPromptFeedbackJson,
+                                    safetyRatingsJson = lastSafetyRatingsJson,
+                                    groundingSummaryJson = lastGroundingJson,
+                                    rawResponseTail = ev.rawResponseTail
                                 )
                             }
                         }
@@ -1477,6 +1684,28 @@ class ChatViewModel(
                 }
                 if (errorMessage != null) {
                     parts += MessagePart.Error(errorMessage!!)
+                } else {
+                    val abnormalReason = resolveAbnormalBlockReason(
+                        blockReason = lastBlockReason,
+                        finishReason = lastFinishReason,
+                        isEmptyOutput = textBuf.isEmpty() && reasoningBuf.isEmpty(),
+                        wasCancelled = finalStatus == VariantStatus.STOPPED
+                    )
+                    if (abnormalReason != null) {
+                        parts += MessagePart.Blocked(
+                            reasonCode = abnormalReason,
+                            providerLabel = detectedProvider ?: provider.name,
+                            detail = lastBlockMessage ?: lastFinishMessage,
+                            categories = flaggedSafetyCategories.toList()
+                        )
+                    }
+                }
+                if (collectedQueries.isNotEmpty() || collectedSources.isNotEmpty()) {
+                    parts += MessagePart.Citations(
+                        queries = collectedQueries.toList(),
+                        sources = collectedSources.values.toList(),
+                        engine = citationEngine.ifBlank { provider.name }
+                    )
                 }
                 val finalUsage = (latestUsage ?: MessageUsage()).copy(
                     ttftMs = firstTokenMs,

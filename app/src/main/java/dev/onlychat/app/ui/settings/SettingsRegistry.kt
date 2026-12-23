@@ -234,6 +234,24 @@ object SettingsRegistry {
             keywords = listOf("token", "context", "window", "limit", "dx", "sxw", "大小", "窗口")
         ),
         SettingsSearchEntry(
+            id = "cache_friendly_trimming",
+            title = "缓存友好阶梯裁剪",
+            subtitle = "按批次裁剪历史轮数，保护 Prompt Cache 前缀稳定",
+            categoryTitle = "对话与上下文",
+            route = SettingsRoutes.CHAT_CONTEXT,
+            focusKey = "cache_friendly_trimming",
+            keywords = listOf("cache", "prompt cache", "kv", "trim", "hc", "缓存", "裁剪", "前缀")
+        ),
+        SettingsSearchEntry(
+            id = "web_search_config",
+            title = "应用内置联网搜索",
+            subtitle = "配置 SearXNG / Tavily / Exa / Brave / 博查前置检索",
+            categoryTitle = "对话与上下文",
+            route = SettingsRoutes.CHAT_CONTEXT,
+            focusKey = "web_search_config",
+            keywords = listOf("search", "web", "searxng", "tavily", "exa", "brave", "bocha", "lwss", "联网", "搜索", "博查")
+        ),
+        SettingsSearchEntry(
             id = "compact_prompt",
             title = "上下文压缩提示词",
             subtitle = "自定义摘要模板（标准 / 技术 / 剧情）",

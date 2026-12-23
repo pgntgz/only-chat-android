@@ -107,10 +107,16 @@ fun UsageStatsScreen(
                             sub = "↑${formatCompactCount(snap.totalPromptTokens)} · ↓${formatCompactCount(snap.totalCompletionTokens)}",
                             modifier = Modifier.weight(1f)
                         )
+                        val cacheRateText = if (snap.totalPromptTokens > 0L && snap.totalCachedTokens > 0L) {
+                            val pct = ((snap.totalCachedTokens * 100.0) / snap.totalPromptTokens.toDouble()).coerceIn(0.0, 100.0)
+                            String.format("命中率 %.1f%% · 思考 %s", pct, formatCompactCount(snap.totalReasoningTokens))
+                        } else {
+                            "思考消耗 ${formatCompactCount(snap.totalReasoningTokens)}"
+                        }
                         StatMetricCard(
-                            label = "缓存 / 思考",
+                            label = "缓存命中",
                             value = formatCompactCount(snap.totalCachedTokens),
-                            sub = "思考消耗 ${formatCompactCount(snap.totalReasoningTokens)}",
+                            sub = cacheRateText,
                             modifier = Modifier.weight(1f)
                         )
                     }

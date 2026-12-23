@@ -1,5 +1,6 @@
 package dev.onlychat.app.api
 
+import dev.onlychat.app.data.model.AnthropicCacheMode
 import dev.onlychat.app.data.model.ApiPolicy
 import dev.onlychat.app.data.model.GeminiSafetyPreset
 import dev.onlychat.app.data.model.GeminiThinkingMode
@@ -56,7 +57,8 @@ object RequestBuilder {
         turns: List<ChatTurn>,
         policy: ApiPolicy,
         minThinkingOverride: MinThinkingSpec? = null,
-        providerId: String = providerType.name
+        providerId: String = providerType.name,
+        conversationId: String? = null
     ): BuiltRequest {
         return when (providerType) {
             ProviderType.GOOGLE_AI_STUDIO -> buildGeminiNativeRequest(
@@ -80,7 +82,8 @@ object RequestBuilder {
                 turns = turns,
                 policy = policy,
                 minThinkingOverride = minThinkingOverride,
-                providerId = providerId
+                providerId = providerId,
+                conversationId = conversationId
             )
         }
     }
@@ -142,7 +145,8 @@ object RequestBuilder {
         turns: List<ChatTurn>,
         policy: ApiPolicy,
         minThinkingOverride: MinThinkingSpec? = null,
-        providerId: String = providerType.name
+        providerId: String = providerType.name,
+        conversationId: String? = null
     ): BuiltRequest {
         val isStreaming = policy.stream ?: true
         val effectiveModelId = computeEffectiveModelId(providerType, baseModelId, policy, minThinkingOverride, providerId)
@@ -177,6 +181,17 @@ object RequestBuilder {
             if (k.isNotBlank()) headers[k.trim()] = v
         }
 
+        val cachePolicy = policy.promptCache
+        val cacheControlObj = if (cachePolicy.anthropicCacheMode != AnthropicCacheMode.OFF) {
+            buildJsonObject {
+                put("type", "ephemeral")
+                if (cachePolicy.anthropicExtendedTtl) put("ttl", "1h")
+            }
+        } else null
+        val recentCacheTurnIdx = if (cachePolicy.anthropicCacheMode == AnthropicCacheMode.SYSTEM_AND_RECENT && turns.size >= 2) {
+            turns.lastIndex - 1
+        } else -1
+
         val baseBody = buildJsonObject {
             put("model", effectiveModelId)
             put("stream", isStreaming)
@@ -185,17 +200,38 @@ object RequestBuilder {
                 if (systemPrompt.isNotBlank()) {
                     add(buildJsonObject {
                         put("role", MessageRole.SYSTEM)
-                        put("content", systemPrompt)
+                        if (cacheControlObj != null) {
+                            put("content", buildJsonArray {
+                                add(buildJsonObject {
+                                    put("type", "text")
+                                    put("text", systemPrompt)
+                                    put("cache_control", cacheControlObj)
+                                })
+                            })
+                        } else {
+                            put("content", systemPrompt)
+                        }
                     })
                 }
-                for (turn in turns) {
+                for ((turnIdx, turn) in turns.withIndex()) {
                     val baseText = turn.parts.filterIsInstance<MessagePart.Text>().joinToString("") { it.text }
                     val attachments = turn.parts.filterIsInstance<MessagePart.Attachment>()
                     if (baseText.isEmpty() && attachments.isEmpty() && turn.role != MessageRole.USER) continue
+                    val attachCacheBreakpoint = cacheControlObj != null && turnIdx == recentCacheTurnIdx
                     add(buildJsonObject {
                         put("role", turn.role)
                         if (attachments.isEmpty()) {
-                            put("content", baseText)
+                            if (attachCacheBreakpoint && baseText.isNotEmpty()) {
+                                put("content", buildJsonArray {
+                                    add(buildJsonObject {
+                                        put("type", "text")
+                                        put("text", baseText)
+                                        put("cache_control", cacheControlObj)
+                                    })
+                                })
+                            } else {
+                                put("content", baseText)
+                            }
                         } else {
                             val textWithFiles = buildString {
                                 if (baseText.isNotBlank()) append(baseText)
@@ -215,13 +251,24 @@ object RequestBuilder {
                             }
                             val binaryParts = attachments.filter { it.isImage || it.mimeType == "application/pdf" }
                             if (binaryParts.isEmpty()) {
-                                put("content", textWithFiles)
+                                if (attachCacheBreakpoint && textWithFiles.isNotEmpty()) {
+                                    put("content", buildJsonArray {
+                                        add(buildJsonObject {
+                                            put("type", "text")
+                                            put("text", textWithFiles)
+                                            put("cache_control", cacheControlObj)
+                                        })
+                                    })
+                                } else {
+                                    put("content", textWithFiles)
+                                }
                             } else {
                                 put("content", buildJsonArray {
                                     if (textWithFiles.isNotBlank()) {
                                         add(buildJsonObject {
                                             put("type", "text")
                                             put("text", textWithFiles)
+                                            if (attachCacheBreakpoint) put("cache_control", cacheControlObj)
                                         })
                                     }
                                     for (att in binaryParts) {
@@ -333,6 +380,13 @@ object RequestBuilder {
                     put("reasoning_effort", effort.trim())
                 }
             }
+
+            if (cachePolicy.openAiCacheKeyEnabled && !conversationId.isNullOrBlank()) {
+                put("prompt_cache_key", "oc_${conversationId.take(28)}")
+                if (cachePolicy.openAiCacheRetention24h) {
+                    put("prompt_cache_retention", "24h")
+                }
+            }
         }
 
         val extraObj = PolicyMerger.parseJsonObjectOrNull(policy.extraBodyJson)
@@ -434,7 +488,9 @@ object RequestBuilder {
                                         })
                                     }
                                 }
-                                is MessagePart.Error -> Unit
+                                is MessagePart.Error,
+                                is MessagePart.Blocked,
+                                is MessagePart.Citations -> Unit
                             }
                         }
                     }

@@ -2,6 +2,7 @@ package dev.onlychat.app
 
 import android.app.Application
 import dev.onlychat.app.api.LlmStreamingClient
+import ru.noties.jlatexmath.JLatexMathAndroid
 import dev.onlychat.app.data.db.DatabaseMaintenanceCoordinator
 import dev.onlychat.app.data.db.OnlyChatDatabase
 import dev.onlychat.app.data.model.ThinkingCapabilityRegistry
@@ -33,6 +34,7 @@ class OnlyChatApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        runCatching { JLatexMathAndroid.init(this) }
         ThinkingCapabilityRegistry.attachStore(
             object : ThinkingCacheStore {
                 override fun load(): String = uiPrefs.getLearnedThinkingCacheJson()
