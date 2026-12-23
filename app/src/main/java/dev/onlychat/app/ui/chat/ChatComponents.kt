@@ -607,40 +607,77 @@ private data class BlockedStyleSpec(
     val isWarningTone: Boolean
 )
 
-private fun resolveBlockedSpec(reasonCode: String): BlockedStyleSpec {
+private fun translateSafetyCategory(raw: String): String {
+    return raw
+        .replace("DANGEROUS_CONTENT", "危险内容")
+        .replace("HARASSMENT", "骚扰内容")
+        .replace("HATE_SPEECH", "仇恨言论")
+        .replace("SEXUALLY_EXPLICIT", "色情内容")
+        .replace("CIVIC_INTEGRITY", "公民诚信")
+        .replace("(BLOCKED)", "(已拦截)")
+        .replace("(HIGH)", "(高风险)")
+        .replace("(MEDIUM)", "(中风险)")
+}
+
+private fun resolveBlockedSpec(
+    reasonCode: String,
+    stage: String,
+    categories: List<String>
+): BlockedStyleSpec {
+    val stagePrefix = if (stage.isNotBlank()) "${stage}触发" else "触发"
+    val primaryCat = categories.firstOrNull()?.let(::translateSafetyCategory)
     return when (reasonCode.uppercase()) {
-        "SAFETY", "CONTENT_FILTER" -> BlockedStyleSpec(
-            title = "服务端安全过滤器已拦截",
-            advice = "模型或聚合商的安全审查拦截了本次内容。可尝试调整措辞、挂载「网络与系统工程师语境」模块或切换其他模型。",
+        "SAFETY" -> BlockedStyleSpec(
+            title = if (primaryCat != null) "${stagePrefix}「安全过滤器 · $primaryCat」"
+            else "${stagePrefix}「安全内容过滤器」",
+            advice = "模型安全分类器拦截了本次内容。可尝试调整措辞、挂载工程师语境模块或换用其他服务商/模型。",
             iconRes = R.drawable.ic_shield_alert,
             isWarningTone = false
         )
-        "PROHIBITED_CONTENT", "BLOCKLIST", "SPII" -> BlockedStyleSpec(
-            title = "触发服务端核心内容策略",
-            advice = "该拦截来自服务端不可关闭的底层核心分类器（safetySettings 设为 OFF 也无法关闭），建议换用其他模型或调整表达方式。",
+        "CONTENT_FILTER" -> BlockedStyleSpec(
+            title = "${stagePrefix}「上游内容审查过滤器」",
+            advice = "上游 API / 聚合商的内容审查过滤器中止了输出，可尝试切换其他提供商节点或模型。",
+            iconRes = R.drawable.ic_shield_alert,
+            isWarningTone = false
+        )
+        "PROHIBITED_CONTENT" -> BlockedStyleSpec(
+            title = "${stagePrefix}「服务端核心禁止内容拦截器」",
+            advice = "命中服务端不可关闭的底层核心拦截器（safetySettings 设为 OFF 依然会触发），建议改用其他服务商/模型。",
+            iconRes = R.drawable.ic_shield_alert,
+            isWarningTone = false
+        )
+        "BLOCKLIST" -> BlockedStyleSpec(
+            title = "${stagePrefix}「服务端敏感词黑名单拦截器」",
+            advice = "内容命中服务端固定词汇黑名单而中止输出，建议改写关键词或更换模型。",
+            iconRes = R.drawable.ic_shield_alert,
+            isWarningTone = false
+        )
+        "SPII" -> BlockedStyleSpec(
+            title = "${stagePrefix}「个人隐私信息 (SPII) 拦截器」",
+            advice = "服务端检测到敏感个人身份信息并拦截了输出。",
             iconRes = R.drawable.ic_shield_alert,
             isWarningTone = false
         )
         "RECITATION" -> BlockedStyleSpec(
-            title = "触发版权 / 复述保护拦截",
-            advice = "服务端检测到回复与受版权保护的原文高度重合而中止输出，可要求模型用自己的话概括。",
+            title = "${stagePrefix}「版权 / 原文复述保护拦截器」",
+            advice = "服务端检测到输出与受版权保护的原文高度重合而中止，可要求模型用自己的话概括。",
             iconRes = R.drawable.ic_warning,
             isWarningTone = true
         )
         "MAX_TOKENS", "LENGTH" -> BlockedStyleSpec(
-            title = "输出达到最大 Token 上限",
+            title = "触达「最大输出 Token 上限」",
             advice = "回复已被截断。可在策略面板调大 max_tokens 或发送「继续」。",
             iconRes = R.drawable.ic_warning,
             isWarningTone = true
         )
         "MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL" -> BlockedStyleSpec(
-            title = "工具 / 搜索调用异常中止",
-            advice = "模型生成的内置工具调用格式异常，建议重试或改用应用内置联网搜索。",
+            title = "${stagePrefix}「工具 / 搜索调用格式拦截」",
+            advice = "模型生成的原生工具调用格式异常导致中止，建议重试或改用应用内置联网搜索。",
             iconRes = R.drawable.ic_warning,
             isWarningTone = true
         )
         else -> BlockedStyleSpec(
-            title = "服务端返回空内容或异常中止",
+            title = "服务端返回空内容（未附带具体拦截器标识）",
             advice = "HTTP 请求成功但未产出有效正文，请点击「查看原始响应」检查服务端返回字段。",
             iconRes = R.drawable.ic_info,
             isWarningTone = true
@@ -652,6 +689,7 @@ private fun resolveBlockedSpec(reasonCode: String): BlockedStyleSpec {
 fun BlockedNoticeCardView(
     reasonCode: String,
     providerLabel: String,
+    stage: String = "",
     detail: String?,
     categories: List<String>,
     hasWireTrace: Boolean,
@@ -661,7 +699,8 @@ fun BlockedNoticeCardView(
     modifier: Modifier = Modifier
 ) {
     val haptics = rememberHaptics()
-    val spec = remember(reasonCode) { resolveBlockedSpec(reasonCode) }
+    val spec = remember(reasonCode, stage, categories) { resolveBlockedSpec(reasonCode, stage, categories) }
+    val translatedCategories = remember(categories) { categories.map(::translateSafetyCategory) }
     val containerColor = if (spec.isWarningTone) {
         MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
     } else {
@@ -734,12 +773,12 @@ fun BlockedNoticeCardView(
                     )
                 }
             }
-            if (categories.isNotEmpty()) {
+            if (translatedCategories.isNotEmpty()) {
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    categories.forEach { cat ->
+                    translatedCategories.forEach { cat ->
                         Surface(
                             shape = RoundedCornerShape(6.dp),
                             color = badgeBg

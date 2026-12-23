@@ -11,13 +11,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import dev.onlychat.app.data.model.MessageUsage
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -111,6 +117,20 @@ fun WireInspectorSheet(
             if (!trace.finishReason.isNullOrBlank()) {
                 appendLine("Finish Reason: ${trace.finishReason}")
             }
+            trace.usage?.let { u ->
+                appendLine()
+                appendLine("=== Usage & Prompt Cache ===")
+                u.promptTokens?.let { appendLine("Prompt Tokens: $it") }
+                u.cachedTokens?.let { c ->
+                    val pct = u.promptTokens?.takeIf { it > 0 }?.let { " (${(c * 100L / it).coerceIn(0, 100)}%)" }.orEmpty()
+                    appendLine("Cache Read Tokens: $c$pct")
+                }
+                u.cacheCreationTokens?.let { appendLine("Cache Write Tokens: $it") }
+                u.completionTokens?.let { appendLine("Completion Tokens: $it") }
+                u.reasoningTokens?.let { appendLine("Reasoning Tokens: $it") }
+                u.ttftMs?.let { appendLine("TTFT: ${it} ms") }
+                u.totalMs?.let { appendLine("Total Time: ${String.format("%.2f", it / 1000.0)} s") }
+            }
             if (!trace.errorMessage.isNullOrBlank()) {
                 appendLine()
                 appendLine("=== Error ===")
@@ -178,15 +198,15 @@ fun WireInspectorSheet(
                 }
             }
 
-            // Status & endpoint banner
+            // Status, cache & token mini-chart banner
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .padding(horizontal = 20.dp, vertical = 6.dp)
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(trace.method, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                         trace.responseStatus?.let { code ->
@@ -203,13 +223,25 @@ fun WireInspectorSheet(
                                 color = MaterialTheme.colorScheme.secondary
                             )
                         }
+                        trace.finishReason?.takeIf { it.isNotBlank() }?.let { fr ->
+                            val abnormal = fr.uppercase() !in setOf("STOP", "END_TURN", "COMPLETE")
+                            Text(
+                                text = fr.uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (abnormal) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                     SelectionContainer {
                         Text(
                             text = trace.url,
                             style = codeStyle,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2
                         )
+                    }
+                    trace.usage?.let { usage ->
+                        WireUsageMiniChart(usage = usage)
                     }
                 }
             }
@@ -297,5 +329,180 @@ fun WireInspectorSheet(
             }
             Spacer(Modifier.height(4.dp))
         }
+    }
+}
+
+@Composable
+private fun WireUsageMiniChart(usage: MessageUsage) {
+    val prompt = (usage.promptTokens ?: 0).coerceAtLeast(0)
+    val cached = (usage.cachedTokens ?: 0).coerceAtLeast(0)
+    val cacheWrite = (usage.cacheCreationTokens ?: 0).coerceAtLeast(0)
+    val completion = (usage.completionTokens ?: 0).coerceAtLeast(0)
+    val reasoning = (usage.reasoningTokens ?: 0).coerceAtLeast(0)
+    val hasTokenData = prompt > 0 || completion > 0 || cached > 0 || cacheWrite > 0
+    val hasTiming = usage.ttftMs != null || usage.totalMs != null
+    if (!hasTokenData && !hasTiming) return
+
+    val cacheHitColor = MaterialTheme.colorScheme.tertiary
+    val cacheWriteColor = MaterialTheme.colorScheme.secondary
+    val freshPromptColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+    val outputColor = MaterialTheme.colorScheme.primary
+    val reasoningColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.85f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(12.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        // 1. Explicit cache status headline
+        val cacheHeadline = when {
+            cached > 0 && prompt > 0 -> {
+                val pct = ((cached * 100L) / prompt).toInt().coerceIn(1, 100)
+                val writeExtra = if (cacheWrite > 0) " · 写入 $cacheWrite" else ""
+                "缓存命中：$cached / $prompt ($pct%)$writeExtra"
+            }
+            cached > 0 -> "缓存命中：$cached tokens"
+            cacheWrite > 0 -> "缓存写入：$cacheWrite tokens（可供后续轮次复用）"
+            prompt > 0 && usage.cachedTokens != null -> "未命中缓存（0% · 输入 $prompt）"
+            prompt > 0 -> "服务端未上报缓存字段（输入 $prompt）"
+            else -> null
+        }
+        if (cacheHeadline != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    painter = painterResource(if (cached > 0) R.drawable.ic_bolt else R.drawable.ic_layers),
+                    contentDescription = null,
+                    tint = if (cached > 0) cacheHitColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = cacheHeadline,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (cached > 0) cacheHitColor else MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+
+        // 2. Stacked horizontal bar chart for Prompt/Cache distribution
+        if (prompt > 0) {
+            val hitPart = cached.coerceAtMost(prompt)
+            val writePart = cacheWrite.coerceAtMost((prompt - hitPart).coerceAtLeast(0))
+            val freshPart = (prompt - hitPart - writePart).coerceAtLeast(0)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            ) {
+                if (hitPart > 0) {
+                    Box(
+                        modifier = Modifier
+                            .weight(hitPart.toFloat())
+                            .fillMaxHeight()
+                            .background(cacheHitColor)
+                    )
+                }
+                if (writePart > 0) {
+                    Box(
+                        modifier = Modifier
+                            .weight(writePart.toFloat())
+                            .fillMaxHeight()
+                            .background(cacheWriteColor)
+                    )
+                }
+                if (freshPart > 0) {
+                    Box(
+                        modifier = Modifier
+                            .weight(freshPart.toFloat())
+                            .fillMaxHeight()
+                            .background(freshPromptColor)
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (hitPart > 0) LegendDot(cacheHitColor, "缓存读 $hitPart")
+                if (writePart > 0) LegendDot(cacheWriteColor, "缓存写 $writePart")
+                if (freshPart > 0) LegendDot(freshPromptColor, "新输入 $freshPart")
+            }
+        }
+
+        // 3. Output / Reasoning bar & timing metrics
+        if (completion > 0 || reasoning > 0) {
+            val totalOut = (completion + reasoning).coerceAtLeast(1)
+            val bodyOut = if (completion >= reasoning && reasoning > 0) completion - reasoning else completion
+            val reasonPart = reasoning
+            if (reasonPart > 0 && bodyOut > 0) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(reasonPart.toFloat() / totalOut)
+                            .fillMaxHeight()
+                            .background(reasoningColor)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(bodyOut.toFloat() / totalOut)
+                            .fillMaxHeight()
+                            .background(outputColor)
+                    )
+                }
+            }
+        }
+
+        val metricsLine = buildList {
+            if (completion > 0) add("输出 $completion")
+            if (reasoning > 0) add("思考 $reasoning")
+            usage.ttftMs?.let { add("首字 ${it}ms") }
+            usage.totalMs?.let { ms ->
+                add(String.format("总耗时 %.1fs", ms / 1000.0))
+                if (completion > 0 && ms > 200L) {
+                    val tps = completion / (ms / 1000.0)
+                    add(String.format("%.1f tok/s", tps))
+                }
+            }
+        }.joinToString(" · ")
+        if (metricsLine.isNotBlank()) {
+            Text(
+                text = metricsLine,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun LegendDot(color: Color, label: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }

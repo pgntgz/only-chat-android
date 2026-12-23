@@ -45,6 +45,7 @@ sealed interface MessagePart {
     data class Blocked(
         val reasonCode: String,
         val providerLabel: String = "",
+        val stage: String = "",
         val detail: String? = null,
         val categories: List<String> = emptyList(),
         override val metadataJson: String? = null
@@ -102,7 +103,8 @@ data class WireTrace(
     val safetyRatingsJson: String? = null,
     val groundingSummaryJson: String? = null,
     val rawResponseTail: String? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val usage: MessageUsage? = null
 )
 
 object MessageRole {

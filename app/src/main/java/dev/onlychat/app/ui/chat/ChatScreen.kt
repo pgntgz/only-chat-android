@@ -936,6 +936,7 @@ fun ChatScreen(
                                 is ChatListItem.BlockedNotice -> BlockedNoticeCardView(
                                     reasonCode = item.reasonCode,
                                     providerLabel = item.providerLabel,
+                                    stage = item.stage,
                                     detail = item.detail,
                                     categories = item.categories,
                                     hasWireTrace = !item.wireTraceJson.isNullOrBlank(),
