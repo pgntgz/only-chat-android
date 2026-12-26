@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import dev.onlychat.app.data.model.CitationSource
 import dev.onlychat.app.data.model.MessagePart
+import dev.onlychat.app.data.model.ResearchLogStep
 import dev.onlychat.app.data.prefs.AttachmentStorage
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -824,6 +825,128 @@ fun BlockedNoticeCardView(
                     }
                 ) {
                     Text("重试", color = contentColor)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ResearchLogCardView(
+    rounds: Int,
+    backendLabel: String,
+    steps: List<ResearchLogStep>,
+    totalSources: Int,
+    liveStatus: String?,
+    modifier: Modifier = Modifier
+) {
+    val haptics = rememberHaptics()
+    val isLive = !liveStatus.isNullOrBlank()
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = Motion.spatialDefault(),
+        label = "researchLogChevron"
+    )
+    val headline = if (isLive) {
+        liveStatus.orEmpty()
+    } else {
+        buildString {
+            append("深度研究 · $rounds 轮检索")
+            if (totalSources > 0) append(" · $totalSources 篇来源")
+            if (backendLabel.isNotBlank()) append(" · $backendLabel")
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (isLive) MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f)
+        else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            0.5.dp,
+            if (isLive) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !isLive && steps.isNotEmpty()) {
+                        haptics.tick()
+                        expanded = !expanded
+                    }
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_public),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = headline,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (isLive) MaterialTheme.colorScheme.onTertiaryContainer
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (isLive) {
+                    TypingDots()
+                } else if (steps.isNotEmpty()) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_expand_more),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .rotate(chevronRotation)
+                    )
+                }
+            }
+            AnimatedVisibility(
+                visible = expanded && !isLive && steps.isNotEmpty(),
+                enter = expandVertically(Motion.spatialDefault()) + fadeIn(Motion.effectsDefault()),
+                exit = shrinkVertically(Motion.spatialDefault()) + fadeOut(Motion.effectsFast())
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    steps.forEach { st ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "第 ${st.round} 轮 · ${st.action}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.tertiary
+                                )
+                                if (st.detail.isNotBlank()) {
+                                    Text(
+                                        text = st.detail,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -201,11 +201,11 @@ class UiPrefs(context: Context) {
     private val _cacheFriendlyTrimming = MutableStateFlow(prefs.getBoolean(KEY_CACHE_FRIENDLY_TRIMMING, true))
     val cacheFriendlyTrimming: StateFlow<Boolean> = _cacheFriendlyTrimming.asStateFlow()
 
-    // v1.2.0 Built-in lightweight Web Search (Search-before-Generate, no MCP)
+    // v1.2.0 / v1.3.0 Built-in lightweight Web Search + Isolated Deep Research & Single Remote MCP
     private val _webSearchMode = MutableStateFlow(prefs.getString(KEY_WEB_SEARCH_MODE, "OFF").orEmpty().ifBlank { "OFF" })
     val webSearchMode: StateFlow<String> = _webSearchMode.asStateFlow()
 
-    private val _webSearchEngine = MutableStateFlow(prefs.getString(KEY_WEB_SEARCH_ENGINE, "SEARXNG").orEmpty().ifBlank { "SEARXNG" })
+    private val _webSearchEngine = MutableStateFlow(prefs.getString(KEY_WEB_SEARCH_ENGINE, "DUCKDUCKGO").orEmpty().ifBlank { "DUCKDUCKGO" })
     val webSearchEngine: StateFlow<String> = _webSearchEngine.asStateFlow()
 
     private val _webSearchBaseUrl = MutableStateFlow(prefs.getString(KEY_WEB_SEARCH_BASE_URL, "").orEmpty())
@@ -219,6 +219,26 @@ class UiPrefs(context: Context) {
 
     private val _webSearchRewriteQuery = MutableStateFlow(prefs.getBoolean(KEY_WEB_SEARCH_REWRITE_QUERY, true))
     val webSearchRewriteQuery: StateFlow<Boolean> = _webSearchRewriteQuery.asStateFlow()
+
+    private val _researchMaxRounds = MutableStateFlow(prefs.getInt(KEY_RESEARCH_MAX_ROUNDS, 3).coerceIn(2, 5))
+    val researchMaxRounds: StateFlow<Int> = _researchMaxRounds.asStateFlow()
+
+    private val _researchFetchPages = MutableStateFlow(prefs.getBoolean(KEY_RESEARCH_FETCH_PAGES, true))
+    val researchFetchPages: StateFlow<Boolean> = _researchFetchPages.asStateFlow()
+
+    private val _researchUseAuxPlanner = MutableStateFlow(prefs.getBoolean(KEY_RESEARCH_USE_AUX_PLANNER, true))
+    val researchUseAuxPlanner: StateFlow<Boolean> = _researchUseAuxPlanner.asStateFlow()
+
+    private val _remoteMcpUrl = MutableStateFlow(
+        prefs.getString(KEY_REMOTE_MCP_URL, "https://mcp.exa.ai/mcp").orEmpty().ifBlank { "https://mcp.exa.ai/mcp" }
+    )
+    val remoteMcpUrl: StateFlow<String> = _remoteMcpUrl.asStateFlow()
+
+    private val _remoteMcpAuthHeader = MutableStateFlow(prefs.getString(KEY_REMOTE_MCP_AUTH, "").orEmpty())
+    val remoteMcpAuthHeader: StateFlow<String> = _remoteMcpAuthHeader.asStateFlow()
+
+    private val _remoteMcpToolName = MutableStateFlow(prefs.getString(KEY_REMOTE_MCP_TOOL, "").orEmpty())
+    val remoteMcpToolName: StateFlow<String> = _remoteMcpToolName.asStateFlow()
 
     private val _compactPrompt = MutableStateFlow(
         prefs.getString(KEY_COMPACT_PROMPT, null)?.takeIf { it.isNotBlank() }
@@ -548,6 +568,40 @@ class UiPrefs(context: Context) {
         prefs.edit().putBoolean(KEY_WEB_SEARCH_REWRITE_QUERY, enabled).apply()
     }
 
+    fun setResearchMaxRounds(rounds: Int) {
+        val clamped = rounds.coerceIn(2, 5)
+        _researchMaxRounds.value = clamped
+        prefs.edit().putInt(KEY_RESEARCH_MAX_ROUNDS, clamped).apply()
+    }
+
+    fun setResearchFetchPages(enabled: Boolean) {
+        _researchFetchPages.value = enabled
+        prefs.edit().putBoolean(KEY_RESEARCH_FETCH_PAGES, enabled).apply()
+    }
+
+    fun setResearchUseAuxPlanner(enabled: Boolean) {
+        _researchUseAuxPlanner.value = enabled
+        prefs.edit().putBoolean(KEY_RESEARCH_USE_AUX_PLANNER, enabled).apply()
+    }
+
+    fun setRemoteMcpUrl(url: String) {
+        val clean = url.trim()
+        _remoteMcpUrl.value = clean
+        prefs.edit().putString(KEY_REMOTE_MCP_URL, clean).apply()
+    }
+
+    fun setRemoteMcpAuthHeader(auth: String) {
+        val clean = auth.trim()
+        _remoteMcpAuthHeader.value = clean
+        prefs.edit().putString(KEY_REMOTE_MCP_AUTH, clean).apply()
+    }
+
+    fun setRemoteMcpToolName(toolName: String) {
+        val clean = toolName.trim()
+        _remoteMcpToolName.value = clean
+        prefs.edit().putString(KEY_REMOTE_MCP_TOOL, clean).apply()
+    }
+
     fun snapshotOcbPrefs(): dev.onlychat.app.data.backup.OcbPrefsRecord =
         dev.onlychat.app.data.backup.OcbPrefsRecord(
             themeMode = _themeMode.value.name,
@@ -635,6 +689,12 @@ class UiPrefs(context: Context) {
         const val KEY_WEB_SEARCH_API_KEY = "web_search_api_key"
         const val KEY_WEB_SEARCH_MAX_RESULTS = "web_search_max_results"
         const val KEY_WEB_SEARCH_REWRITE_QUERY = "web_search_rewrite_query"
+        const val KEY_RESEARCH_MAX_ROUNDS = "research_max_rounds"
+        const val KEY_RESEARCH_FETCH_PAGES = "research_fetch_pages"
+        const val KEY_RESEARCH_USE_AUX_PLANNER = "research_use_aux_planner"
+        const val KEY_REMOTE_MCP_URL = "remote_mcp_url"
+        const val KEY_REMOTE_MCP_AUTH = "remote_mcp_auth_header"
+        const val KEY_REMOTE_MCP_TOOL = "remote_mcp_tool_name"
         const val KEY_COMPACT_PROMPT = "compact_prompt"
         const val KEY_AUX_MODEL_ID = "aux_model_id"
         const val KEY_AUX_THINKING_MODE = "aux_thinking_mode"

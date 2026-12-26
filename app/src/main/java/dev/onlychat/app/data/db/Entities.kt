@@ -103,6 +103,8 @@ data class ConversationEntity(
     val title: String,
     val assistantId: String = DEFAULT_ASSISTANT_ID,
     val systemPrompt: String = "",
+    val promptOverrideJson: String = "{}",
+    val isResearchMode: Boolean = false,
     val activeProviderId: String? = null,
     val activeModelId: String? = null,
     val policyOverrideJson: String = "{}",
@@ -176,7 +178,8 @@ data class ConversationSummary(
     val updatedAt: Long,
     val assistantId: String,
     val activeProviderId: String?,
-    val activeModelId: String?
+    val activeModelId: String?,
+    val isResearchMode: Boolean = false
 )
 
 data class SearchMatchRow(

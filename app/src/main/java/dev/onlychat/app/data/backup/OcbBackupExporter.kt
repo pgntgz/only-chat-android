@@ -429,7 +429,7 @@ object OcbBackupExporter {
             // 5. conversations.jsonl
             onProgress(OcbProgress("正在导出对话列表…"))
             val conversations = sql.query(
-                "SELECT `id`, `title`, `assistantId`, `systemPrompt`, `activeProviderId`, `activeModelId`, `policyOverrideJson`, `preview`, `isPinned`, `sourceApp`, `externalId`, `contentHash`, `createdAt`, `updatedAt` FROM `conversations` ORDER BY `id` ASC"
+                "SELECT `id`, `title`, `assistantId`, `systemPrompt`, `promptOverrideJson`, `isResearchMode`, `activeProviderId`, `activeModelId`, `policyOverrideJson`, `preview`, `isPinned`, `sourceApp`, `externalId`, `contentHash`, `createdAt`, `updatedAt` FROM `conversations` ORDER BY `id` ASC"
             ) { c ->
                 buildList {
                     while (c.step()) {
@@ -439,16 +439,18 @@ object OcbBackupExporter {
                                 title = c.getText(1),
                                 assistantId = c.getText(2),
                                 systemPrompt = c.getText(3),
-                                activeProviderId = c.getTextOrNull(4),
-                                activeModelId = c.getTextOrNull(5),
-                                policyOverrideJson = c.getText(6),
-                                preview = c.getText(7),
-                                isPinned = c.getLong(8) != 0L,
-                                sourceApp = c.getTextOrNull(9),
-                                externalId = c.getTextOrNull(10),
-                                contentHash = c.getTextOrNull(11),
-                                createdAtMs = c.getLongOrNull(12),
-                                updatedAtMs = c.getLongOrNull(13)
+                                promptOverrideJson = c.getTextOrNull(4) ?: "{}",
+                                isResearchMode = c.getLong(5) != 0L,
+                                activeProviderId = c.getTextOrNull(6),
+                                activeModelId = c.getTextOrNull(7),
+                                policyOverrideJson = c.getText(8),
+                                preview = c.getText(9),
+                                isPinned = c.getLong(10) != 0L,
+                                sourceApp = c.getTextOrNull(11),
+                                externalId = c.getTextOrNull(12),
+                                contentHash = c.getTextOrNull(13),
+                                createdAtMs = c.getLongOrNull(14),
+                                updatedAtMs = c.getLongOrNull(15)
                             )
                         )
                     }
@@ -578,7 +580,7 @@ object OcbBackupExporter {
             // 10. manifest.json written LAST
             val manifest = OcbManifest(
                 appVersion = options.appVersion,
-                dbSchemaVersion = 7,
+                dbSchemaVersion = 8,
                 createdAtMs = options.createdAtMs,
                 includeSecrets = options.includeSecrets,
                 includeWireTraces = options.includeWireTraces,

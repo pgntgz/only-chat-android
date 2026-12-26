@@ -425,4 +425,26 @@ object PolicyMerger {
             if (!changed) rawJson else JsonObject(map).toString()
         }.getOrDefault(rawJson)
     }
+
+    private val dataUriBase64Regex = Regex("""data:([a-zA-Z0-9.+/-]+);base64,[A-Za-z0-9+/=]{256,}""")
+    private val inlineDataFieldRegex = Regex("""("data"\s*:\s*")([A-Za-z0-9+/=]{512,})(")""")
+
+    /**
+     * Replaces huge inline Base64 attachment payloads in persisted WireTrace request bodies
+     * with compact human-readable placeholders so DB size & Wire Inspector stay snappy.
+     * Never mutates the actual HTTP request sent over the wire.
+     */
+    fun stripBase64ForWireTrace(rawBodyJson: String): String {
+        if (rawBodyJson.length < 512) return rawBodyJson
+        var out = dataUriBase64Regex.replace(rawBodyJson) { m ->
+            val mime = m.groupValues[1]
+            val approxKb = ((m.value.length * 3) / 4) / 1024
+            "[Base64 $mime omitted, ~${approxKb.coerceAtLeast(1)} KB]"
+        }
+        out = inlineDataFieldRegex.replace(out) { m ->
+            val approxKb = ((m.groupValues[2].length * 3) / 4) / 1024
+            "${m.groupValues[1]}[Base64 binary omitted, ~${approxKb.coerceAtLeast(1)} KB]${m.groupValues[3]}"
+        }
+        return out
+    }
 }

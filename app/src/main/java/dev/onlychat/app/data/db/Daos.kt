@@ -131,7 +131,7 @@ interface AssistantDao {
 interface ConversationDao {
     @Query(
         """
-        SELECT id, title, preview, isPinned, updatedAt, assistantId, activeProviderId, activeModelId
+        SELECT id, title, preview, isPinned, updatedAt, assistantId, activeProviderId, activeModelId, isResearchMode
         FROM conversations
         ORDER BY isPinned DESC, updatedAt DESC
         """
@@ -206,6 +206,12 @@ interface ConversationDao {
 
     @Query("UPDATE conversations SET assistantId = :assistantId, updatedAt = :updatedAt WHERE id = :id")
     suspend fun updateAssistant(id: String, assistantId: String, updatedAt: Long)
+
+    @Query("UPDATE conversations SET promptOverrideJson = :promptOverrideJson, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updatePromptOverride(id: String, promptOverrideJson: String, updatedAt: Long)
+
+    @Query("UPDATE conversations SET isResearchMode = :isResearchMode, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateResearchMode(id: String, isResearchMode: Boolean, updatedAt: Long)
 
     @Query("UPDATE conversations SET assistantId = :toAssistantId WHERE assistantId = :fromAssistantId")
     suspend fun reassignAssistant(fromAssistantId: String, toAssistantId: String)

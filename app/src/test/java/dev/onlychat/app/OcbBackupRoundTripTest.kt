@@ -103,6 +103,8 @@ class OcbBackupRoundTripTest {
                 `title` TEXT NOT NULL,
                 `assistantId` TEXT NOT NULL,
                 `systemPrompt` TEXT NOT NULL,
+                `promptOverrideJson` TEXT NOT NULL DEFAULT '{}',
+                `isResearchMode` INTEGER NOT NULL DEFAULT 0,
                 `activeProviderId` TEXT,
                 `activeModelId` TEXT,
                 `policyOverrideJson` TEXT NOT NULL,
@@ -171,7 +173,7 @@ class OcbBackupRoundTripTest {
         conn.execSQL("INSERT INTO `model_presets` VALUES ('m1', 'p1', 'anthropic/claude-opus-5.5', 'Claude Opus', '{}', 200000, 1, 500)")
         val insAsst = conn.prepare("INSERT INTO `assistants` VALUES ('a1', 'Tester', '', 'Prompt', '[\"pm1\"]', 'p1', 'm1', '{}', ?, 1, NULL, NULL, 0, 100, 500)")
         insAsst.bindText(1, avFile.absolutePath); insAsst.step(); insAsst.close()
-        conn.execSQL("INSERT INTO `conversations` VALUES ('c1', '测试对话', 'a1', '', 'p1', 'm1', '{}', 'hello', 1, NULL, NULL, 'hash1', 1000, 2000)")
+        conn.execSQL("INSERT INTO `conversations` VALUES ('c1', '测试对话', 'a1', '', '{}', 0, 'p1', 'm1', '{}', 'hello', 1, NULL, NULL, 'hash1', 1000, 2000)")
         conn.execSQL("INSERT INTO `message_nodes` VALUES ('n1', 'c1', 0, 1, 1, 1000)")
 
         val userParts = """[{"type":"attachment","uriPath":"${imgFile.absolutePath.replace("\\", "\\\\")}","displayName":"sample.png","mimeType":"image/png","sizeBytes":7,"isImage":true},{"type":"text","text":"看看图"}]"""
@@ -424,7 +426,7 @@ class OcbBackupRoundTripTest {
                 val dst = driver.open(":memory:")
                 return try {
                     createV7Schema(dst)
-                    dst.execSQL("INSERT INTO `conversations` VALUES ('c1', '本地标题', 'a1', '', 'p1', 'm1', '{}', 'local', 0, NULL, NULL, NULL, 500, $localUpdatedAt)")
+                    dst.execSQL("INSERT INTO `conversations` VALUES ('c1', '本地标题', 'a1', '', '{}', 0, 'p1', 'm1', '{}', 'local', 0, NULL, NULL, NULL, 500, $localUpdatedAt)")
                     val staged = OcbBackupImporter.stageAndVerify(ByteArrayInputStream(zipBytes), stagingRoot, null)
                     OcbBackupImporter.commitImportOnConnection(dst, staged, strategy, dstDir)
                     val stmt = dst.prepare("SELECT `title` FROM `conversations` ORDER BY `id` ASC")

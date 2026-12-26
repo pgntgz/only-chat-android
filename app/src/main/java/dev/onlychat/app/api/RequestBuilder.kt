@@ -490,7 +490,8 @@ object RequestBuilder {
                                 }
                                 is MessagePart.Error,
                                 is MessagePart.Blocked,
-                                is MessagePart.Citations -> Unit
+                                is MessagePart.Citations,
+                                is MessagePart.ResearchLog -> Unit
                             }
                         }
                     }

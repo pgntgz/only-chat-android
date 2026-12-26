@@ -674,9 +674,10 @@ object SyncEngine {
             rw.execParams("DELETE FROM `message_nodes` WHERE `conversationId` = ?", listOf(convId))
         }
         rw.execParams(
-            "INSERT OR REPLACE INTO `conversations` (`id`, `title`, `assistantId`, `systemPrompt`, `activeProviderId`, `activeModelId`, `policyOverrideJson`, `preview`, `isPinned`, `sourceApp`, `externalId`, `contentHash`, `createdAt`, `updatedAt`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO `conversations` (`id`, `title`, `assistantId`, `systemPrompt`, `promptOverrideJson`, `isResearchMode`, `activeProviderId`, `activeModelId`, `policyOverrideJson`, `preview`, `isPinned`, `sourceApp`, `externalId`, `contentHash`, `createdAt`, `updatedAt`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             listOf(
-                convId, title, c.assistantId, c.systemPrompt, c.activeProviderId, c.activeModelId,
+                convId, title, c.assistantId, c.systemPrompt, c.promptOverrideJson,
+                if (c.isResearchMode) 1L else 0L, c.activeProviderId, c.activeModelId,
                 c.policyOverrideJson, c.preview, if (c.isPinned) 1L else 0L, c.sourceApp,
                 if (mintNewNodeIds) null else c.externalId,
                 if (mintNewNodeIds) null else c.contentHash,
@@ -787,15 +788,16 @@ object SyncEngine {
 
         override suspend fun readAllConversations(): Map<String, SyncConversationSnapshot> {
             val convs = database.useReaderConnection { conn ->
-                conn.usePrepared("SELECT `id`, `title`, `assistantId`, `systemPrompt`, `activeProviderId`, `activeModelId`, `policyOverrideJson`, `preview`, `isPinned`, `sourceApp`, `externalId`, `contentHash`, `createdAt`, `updatedAt` FROM `conversations` ORDER BY `id` ASC") { s ->
+                conn.usePrepared("SELECT `id`, `title`, `assistantId`, `systemPrompt`, `promptOverrideJson`, `isResearchMode`, `activeProviderId`, `activeModelId`, `policyOverrideJson`, `preview`, `isPinned`, `sourceApp`, `externalId`, `contentHash`, `createdAt`, `updatedAt` FROM `conversations` ORDER BY `id` ASC") { s ->
                     buildList {
                         while (s.step()) {
                             add(OcbConversationRecord(
                                 s.getText(0), s.getText(1), s.getText(2), s.getText(3),
-                                if (s.isNull(4)) null else s.getText(4), if (s.isNull(5)) null else s.getText(5),
-                                s.getText(6), s.getText(7), s.getLong(8) != 0L,
-                                if (s.isNull(9)) null else s.getText(9), if (s.isNull(10)) null else s.getText(10),
-                                if (s.isNull(11)) null else s.getText(11), s.getLong(12), s.getLong(13)
+                                if (s.isNull(4)) "{}" else s.getText(4), s.getLong(5) != 0L,
+                                if (s.isNull(6)) null else s.getText(6), if (s.isNull(7)) null else s.getText(7),
+                                s.getText(8), s.getText(9), s.getLong(10) != 0L,
+                                if (s.isNull(11)) null else s.getText(11), if (s.isNull(12)) null else s.getText(12),
+                                if (s.isNull(13)) null else s.getText(13), s.getLong(14), s.getLong(15)
                             ))
                         }
                     }
@@ -920,14 +922,15 @@ object SyncEngine {
         }
 
         override suspend fun readAllConversations(): Map<String, SyncConversationSnapshot> {
-            val convs = q("SELECT `id`, `title`, `assistantId`, `systemPrompt`, `activeProviderId`, `activeModelId`, `policyOverrideJson`, `preview`, `isPinned`, `sourceApp`, `externalId`, `contentHash`, `createdAt`, `updatedAt` FROM `conversations` ORDER BY `id` ASC") { s ->
+            val convs = q("SELECT `id`, `title`, `assistantId`, `systemPrompt`, `promptOverrideJson`, `isResearchMode`, `activeProviderId`, `activeModelId`, `policyOverrideJson`, `preview`, `isPinned`, `sourceApp`, `externalId`, `contentHash`, `createdAt`, `updatedAt` FROM `conversations` ORDER BY `id` ASC") { s ->
                 buildList {
                     while (s.step()) add(OcbConversationRecord(
                         s.getText(0), s.getText(1), s.getText(2), s.getText(3),
-                        if (s.isNull(4)) null else s.getText(4), if (s.isNull(5)) null else s.getText(5),
-                        s.getText(6), s.getText(7), s.getLong(8) != 0L,
-                        if (s.isNull(9)) null else s.getText(9), if (s.isNull(10)) null else s.getText(10),
-                        if (s.isNull(11)) null else s.getText(11), s.getLong(12), s.getLong(13)
+                        if (s.isNull(4)) "{}" else s.getText(4), s.getLong(5) != 0L,
+                        if (s.isNull(6)) null else s.getText(6), if (s.isNull(7)) null else s.getText(7),
+                        s.getText(8), s.getText(9), s.getLong(10) != 0L,
+                        if (s.isNull(11)) null else s.getText(11), if (s.isNull(12)) null else s.getText(12),
+                        if (s.isNull(13)) null else s.getText(13), s.getLong(14), s.getLong(15)
                     ))
                 }
             }

@@ -23,7 +23,7 @@ import kotlinx.coroutines.Dispatchers
         MessageVariantEntity::class,
         SyncTombstoneEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = true
 )
 abstract class OnlyChatDatabase : RoomDatabase() {
@@ -37,6 +37,7 @@ abstract class OnlyChatDatabase : RoomDatabase() {
 
     companion object {
         const val FTS_TABLE_NAME = "message_search_fts"
+        const val FTS_MAP_TABLE_NAME = "fts_doc_map"
 
         val CREATE_FTS5_SQL = """
             CREATE VIRTUAL TABLE IF NOT EXISTS `$FTS_TABLE_NAME` USING fts5(
@@ -48,6 +49,28 @@ abstract class OnlyChatDatabase : RoomDatabase() {
                 contentTokens,
                 tokenize = 'unicode61 remove_diacritics 2'
             )
+        """.trimIndent()
+
+        val CREATE_FTS_MAP_SQL = listOf(
+            """
+            CREATE TABLE IF NOT EXISTS `$FTS_MAP_TABLE_NAME` (
+                `docKey` TEXT NOT NULL PRIMARY KEY,
+                `ftsRowId` INTEGER NOT NULL,
+                `nodeId` TEXT NOT NULL,
+                `conversationId` TEXT NOT NULL,
+                `assistantId` TEXT NOT NULL
+            )
+            """.trimIndent(),
+            "CREATE INDEX IF NOT EXISTS `index_fts_doc_map_nodeId` ON `$FTS_MAP_TABLE_NAME` (`nodeId`)",
+            "CREATE INDEX IF NOT EXISTS `index_fts_doc_map_conversationId` ON `$FTS_MAP_TABLE_NAME` (`conversationId`)",
+            "CREATE INDEX IF NOT EXISTS `index_fts_doc_map_assistantId` ON `$FTS_MAP_TABLE_NAME` (`assistantId`)"
+        )
+
+        val POPULATE_FTS_MAP_SQL = """
+            INSERT OR REPLACE INTO `$FTS_MAP_TABLE_NAME`
+                (`docKey`, `ftsRowId`, `nodeId`, `conversationId`, `assistantId`)
+            SELECT `variantId`, `rowid`, `nodeId`, `conversationId`, `assistantId`
+            FROM `$FTS_TABLE_NAME`
         """.trimIndent()
 
         val DROP_LEGACY_FTS4_SQL = listOf(
@@ -62,12 +85,14 @@ abstract class OnlyChatDatabase : RoomDatabase() {
             override fun onCreate(connection: SQLiteConnection) {
                 super.onCreate(connection)
                 connection.execSQL(CREATE_FTS5_SQL)
+                CREATE_FTS_MAP_SQL.forEach { connection.execSQL(it) }
             }
 
             override fun onOpen(connection: SQLiteConnection) {
                 super.onOpen(connection)
                 // Self-heal if table was missing on any edge-case database
                 connection.execSQL(CREATE_FTS5_SQL)
+                CREATE_FTS_MAP_SQL.forEach { connection.execSQL(it) }
             }
         }
 
@@ -337,6 +362,20 @@ abstract class OnlyChatDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
+                    "ALTER TABLE `conversations` ADD COLUMN `promptOverrideJson` TEXT NOT NULL DEFAULT '{}'"
+                )
+                connection.execSQL(
+                    "ALTER TABLE `conversations` ADD COLUMN `isResearchMode` INTEGER NOT NULL DEFAULT 0"
+                )
+                CREATE_FTS_MAP_SQL.forEach { connection.execSQL(it) }
+                connection.execSQL("DELETE FROM `$FTS_MAP_TABLE_NAME`")
+                connection.execSQL(POPULATE_FTS_MAP_SQL)
+            }
+        }
+
         @Volatile
         private var INSTANCE: OnlyChatDatabase? = null
 
@@ -356,7 +395,8 @@ abstract class OnlyChatDatabase : RoomDatabase() {
                         MIGRATION_3_4,
                         MIGRATION_4_5,
                         MIGRATION_5_6,
-                        MIGRATION_6_7
+                        MIGRATION_6_7,
+                        MIGRATION_7_8
                     )
                     .build()
                     .also { INSTANCE = it }

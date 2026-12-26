@@ -244,12 +244,12 @@ object SettingsRegistry {
         ),
         SettingsSearchEntry(
             id = "web_search_config",
-            title = "应用内置联网搜索",
-            subtitle = "配置 SearXNG / Tavily / Exa / Brave / 博查前置检索",
+            title = "联网搜索与深度研究（远程 MCP）",
+            subtitle = "配置 DuckDuckGo / Wikipedia / 远程研究 MCP / SearXNG 等多步研究参数",
             categoryTitle = "对话与上下文",
             route = SettingsRoutes.CHAT_CONTEXT,
             focusKey = "web_search_config",
-            keywords = listOf("search", "web", "searxng", "tavily", "exa", "brave", "bocha", "lwss", "联网", "搜索", "博查")
+            keywords = listOf("search", "web", "mcp", "research", "duckduckgo", "wikipedia", "searxng", "tavily", "exa", "brave", "bocha", "lwss", "yj", "联网", "搜索", "研究", "深度研究", "远程", "博查")
         ),
         SettingsSearchEntry(
             id = "compact_prompt",

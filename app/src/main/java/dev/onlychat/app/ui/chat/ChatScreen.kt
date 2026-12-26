@@ -98,6 +98,7 @@ import dev.onlychat.app.data.db.ConversationSummary
 import dev.onlychat.app.data.db.ModelPresetEntity
 import dev.onlychat.app.data.db.ProviderEntity
 import dev.onlychat.app.data.model.ApiPolicy
+import dev.onlychat.app.data.model.ConversationPromptOverride
 import dev.onlychat.app.data.model.GeminiThinkingMode
 import dev.onlychat.app.data.model.MessagePart
 import dev.onlychat.app.data.model.NanoGptRoutingSuffix
@@ -137,6 +138,8 @@ fun ChatScreen(
     onSelectConversation: (String) -> Unit,
     onConsumePendingJumpNode: () -> Unit = {},
     onNewConversation: () -> Unit,
+    onNewResearchConversation: () -> Unit = {},
+    onToggleResearchMode: () -> Unit = {},
     onDeleteConversation: (String) -> Unit,
     onTogglePin: (String, Boolean) -> Unit,
     onRenameConversation: (String, String) -> Unit,
@@ -164,12 +167,14 @@ fun ChatScreen(
     onToggleModelFavorite: (String, Boolean) -> Unit,
     onSavePolicy: (ApiPolicy) -> Unit,
     onSaveSystemPrompt: (String) -> Unit,
+    onSavePromptConfig: (String, ConversationPromptOverride) -> Unit = { legacy, _ -> onSaveSystemPrompt(legacy) },
     onInspectWire: (String?) -> Unit,
     onCloseWireInspector: () -> Unit,
     onClearBanner: () -> Unit,
     onSelectAssistant: (String) -> Unit,
     onEditAssistant: (String) -> Unit,
     onMoveConversation: (String, String) -> Unit,
+    onCopyConversation: (String, String, Boolean) -> Unit = { _, _, _ -> },
     onOpenAssistants: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenHome: () -> Unit,
@@ -189,6 +194,7 @@ fun ChatScreen(
     var showPolicySheet by remember { mutableStateOf(false) }
     var showModelPicker by remember { mutableStateOf(false) }
     var showSystemPromptDialog by remember { mutableStateOf(false) }
+    var showTransferSheet by remember { mutableStateOf(false) }
     var showTimelinePanel by remember { mutableStateOf(false) }
     var showCompactionSheet by remember { mutableStateOf(false) }
     var editingCompaction by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -422,7 +428,11 @@ fun ChatScreen(
     }
 
     val activeSystemPrompt = state.activeConversation?.systemPrompt.orEmpty()
-    val hasSysPromptHeader = activeSystemPrompt.isNotBlank()
+    val hasSysPromptHeader = activeSystemPrompt.isNotBlank() || state.activePromptOverride.isCustomized
+    val isResearchConversation = state.activeConversation?.isResearchMode == true
+    val convCountByAssistant = remember(state.summaries) {
+        state.summaries.groupingBy { it.assistantId }.eachCount()
+    }
 
     val jumpToNode: (String) -> Unit = { targetNodeId ->
         val idxInItems = state.items.indexOfFirst { it.ownerNodeId == targetNodeId }
@@ -463,6 +473,10 @@ fun ChatScreen(
                     onNewConversation()
                     scope.launch { drawerState.close() }
                 },
+                onNewResearchConversation = {
+                    onNewResearchConversation()
+                    scope.launch { drawerState.close() }
+                },
                 onSelectConversation = { id ->
                     onSelectConversation(id)
                     scope.launch { drawerState.close() }
@@ -471,6 +485,7 @@ fun ChatScreen(
                 onRenameConversation = onRenameConversation,
                 onRegenerateTitle = onRegenerateTitle,
                 onMoveConversation = onMoveConversation,
+                onCopyConversation = onCopyConversation,
                 onRequestDelete = handleRequestDelete,
                 onOpenAssistants = {
                     scope.launch { drawerState.close() }
@@ -629,11 +644,51 @@ fun ChatScreen(
                                             modifier = Modifier.size(22.dp)
                                         )
                                     },
-                                    text = { Text("本对话系统提示词") },
+                                    text = { Text("本对话提示词与模块") },
                                     onClick = {
                                         showOverflowMenu = false
                                         haptics.tick()
                                         showSystemPromptDialog = true
+                                    }
+                                )
+                                if (state.activeConversation != null) {
+                                    DropdownMenuItem(
+                                        leadingIcon = {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_folder_open),
+                                                contentDescription = null,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        },
+                                        text = { Text("转移 / 复制到角色") },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            haptics.tick()
+                                            showTransferSheet = true
+                                        }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_public),
+                                            contentDescription = null,
+                                            tint = if (isResearchConversation) MaterialTheme.colorScheme.tertiary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    },
+                                    text = {
+                                        Text(
+                                            if (isResearchConversation) "退出深度研究模式" else "切换为深度研究模式",
+                                            color = if (isResearchConversation) MaterialTheme.colorScheme.tertiary
+                                            else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        haptics.tick()
+                                        onToggleResearchMode()
                                     }
                                 )
                                 DropdownMenuItem(
@@ -794,6 +849,48 @@ fun ChatScreen(
                     )
                 }
                 MaterialTheme(colorScheme = chatColorScheme) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    if (isResearchConversation) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_public),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "深度研究模式 · ${appWebSearchEngineLabel.ifBlank { "内置检索" }}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "配置",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .clickable {
+                                            haptics.tick()
+                                            onOpenWebSearchSettings()
+                                        }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 if (state.items.isEmpty()) {
                     EmptyChatState(
                         modifier = Modifier.fillMaxSize(),
@@ -826,7 +923,12 @@ fun ChatScreen(
                     ) {
                         if (hasSysPromptHeader) {
                             item(key = "sys_prompt_chip", contentType = "sys_prompt") {
-                                val firstLine = activeSystemPrompt.lineSequence().firstOrNull().orEmpty()
+                                val badge = state.activePromptOverride.summaryBadge()
+                                val chipLabel = when {
+                                    badge != null && activeSystemPrompt.isBlank() -> "本对话提示词 · $badge"
+                                    badge != null -> "$badge · ${activeSystemPrompt.lineSequence().firstOrNull().orEmpty()}"
+                                    else -> activeSystemPrompt.lineSequence().firstOrNull().orEmpty()
+                                }
                                 AssistChip(
                                     onClick = {
                                         haptics.tick()
@@ -841,7 +943,7 @@ fun ChatScreen(
                                     },
                                     label = {
                                         Text(
-                                            text = firstLine,
+                                            text = chipLabel,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -948,6 +1050,14 @@ fun ChatScreen(
                                     onRetry = { onRegenerateNode(item.nodeId) },
                                     modifier = itemMod
                                 )
+                                is ChatListItem.ResearchLogCard -> ResearchLogCardView(
+                                    rounds = item.rounds,
+                                    backendLabel = item.backendLabel,
+                                    steps = item.steps,
+                                    totalSources = item.totalSources,
+                                    liveStatus = item.liveStatus,
+                                    modifier = itemMod
+                                )
                                 is ChatListItem.CitationsCard -> CitationsCardView(
                                     queries = item.queries,
                                     sources = item.sources,
@@ -980,7 +1090,7 @@ fun ChatScreen(
                     }
 
                     // Scroll-to-bottom FAB when user scrolls up
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = !isAtBottom,
                         enter = scaleIn(Motion.expressiveFast()) + fadeIn(Motion.effectsFast()),
                         exit = scaleOut(Motion.expressiveFast()) + fadeOut(Motion.effectsFast()),
@@ -1014,6 +1124,8 @@ fun ChatScreen(
                     }
                 }
                 }
+                }
+                }
             }
         }
     }
@@ -1044,9 +1156,29 @@ fun ChatScreen(
     if (showSystemPromptDialog) {
         SystemPromptDialog(
             initialPrompt = state.activeConversation?.systemPrompt.orEmpty(),
-            assistantName = state.activeAssistant?.name,
-            onSave = onSaveSystemPrompt,
+            initialOverride = state.activePromptOverride,
+            assistant = state.activeAssistant,
+            allModules = state.promptModules,
+            assistantModuleIds = state.activeAssistantModuleIds,
+            onSave = onSavePromptConfig,
             onDismiss = { showSystemPromptDialog = false }
+        )
+    }
+
+    if (showTransferSheet && state.activeConversation != null) {
+        val conv = state.activeConversation
+        TransferConversationSheet(
+            conversationTitle = conv.title,
+            currentAssistantId = conv.assistantId,
+            assistants = state.assistants,
+            convCountByAssistant = convCountByAssistant,
+            onConfirmMove = { targetAssistantId ->
+                onMoveConversation(conv.id, targetAssistantId)
+            },
+            onConfirmCopy = { targetAssistantId, keepOverride ->
+                onCopyConversation(conv.id, targetAssistantId, keepOverride)
+            },
+            onDismiss = { showTransferSheet = false }
         )
     }
 
@@ -1269,6 +1401,8 @@ private fun ChatComposerSection(
         ProviderType.OPENAI_COMPAT -> false
     }
     val effectiveWebMode = when {
+        state.activeConversation?.isResearchMode == true -> WebSearchMode.DEEP_RESEARCH
+        appWebSearchMode == WebSearchMode.DEEP_RESEARCH -> WebSearchMode.DEEP_RESEARCH
         appWebSearchMode == WebSearchMode.APP_BUILTIN -> WebSearchMode.APP_BUILTIN
         nativeWebActive -> WebSearchMode.PROVIDER_NATIVE
         else -> WebSearchMode.OFF
@@ -1370,8 +1504,9 @@ private fun ChatComposerSection(
                     }
                     onSavePolicy(enabled)
                 }
-                WebSearchMode.APP_BUILTIN -> {
-                    onSelectAppWebSearchMode(WebSearchMode.APP_BUILTIN)
+                WebSearchMode.APP_BUILTIN,
+                WebSearchMode.DEEP_RESEARCH -> {
+                    onSelectAppWebSearchMode(targetMode)
                     if (nativeWebActive) {
                         val cleared = when (providerType) {
                             ProviderType.OPENROUTER -> p.copy(openRouter = p.openRouter.copy(webSearch = false))

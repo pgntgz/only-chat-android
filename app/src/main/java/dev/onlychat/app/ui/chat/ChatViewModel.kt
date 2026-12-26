@@ -20,6 +20,7 @@ import dev.onlychat.app.data.db.PromptModuleEntity
 import dev.onlychat.app.data.db.ProviderEntity
 import dev.onlychat.app.data.model.ApiPolicy
 import dev.onlychat.app.data.model.CitationSource
+import dev.onlychat.app.data.model.ConversationPromptOverride
 import dev.onlychat.app.data.model.DEFAULT_ASSISTANT_ID
 import dev.onlychat.app.data.model.GeminiThinkingMode
 import dev.onlychat.app.data.model.MessagePart
@@ -30,6 +31,7 @@ import dev.onlychat.app.data.model.ModelSnapshot
 import dev.onlychat.app.data.model.PolicyMerger
 import dev.onlychat.app.data.model.PromptAssembler
 import dev.onlychat.app.data.model.ProviderType
+import dev.onlychat.app.data.model.ResearchLogStep
 import dev.onlychat.app.data.model.ThinkingCapabilityRegistry
 import dev.onlychat.app.data.model.VariantStatus
 import dev.onlychat.app.data.model.WireTrace
@@ -39,6 +41,9 @@ import dev.onlychat.app.data.repository.ChatRepository
 import dev.onlychat.app.data.repository.SearchQueryParser
 import dev.onlychat.app.data.search.SearchIndexState
 import dev.onlychat.app.data.search.SearchMatchTier
+import dev.onlychat.app.data.websearch.RemoteMcpTool
+import dev.onlychat.app.data.websearch.ResearchPipeline
+import dev.onlychat.app.data.websearch.ResearchSettings
 import dev.onlychat.app.data.websearch.WebSearchClient
 import dev.onlychat.app.data.websearch.WebSearchConfig
 import dev.onlychat.app.data.websearch.WebSearchEngine
@@ -171,6 +176,21 @@ sealed interface ChatListItem {
     }
 
     @Immutable
+    data class ResearchLogCard(
+        val nodeId: String,
+        val variantId: String,
+        val rounds: Int,
+        val backendLabel: String,
+        val steps: List<ResearchLogStep>,
+        val totalSources: Int,
+        val liveStatus: String? = null
+    ) : ChatListItem {
+        override val stableKey = "rlog:$variantId"
+        override val contentType = "research_log"
+        override val ownerNodeId = nodeId
+    }
+
+    @Immutable
     data class AssistantFooter(
         val nodeId: String,
         val variantId: String,
@@ -197,7 +217,8 @@ data class StreamingSnapshot(
     val variantId: String,
     val reasoning: String,
     val text: String,
-    val seq: Long = 0L
+    val seq: Long = 0L,
+    val researchStatus: String? = null
 )
 
 @Immutable
@@ -225,6 +246,8 @@ data class ChatUiState(
     val searchError: String? = null,
     val activeConversation: ConversationEntity? = null,
     val activeAssistant: AssistantEntity? = null,
+    val activeAssistantModuleIds: List<String> = emptyList(),
+    val activePromptOverride: ConversationPromptOverride = ConversationPromptOverride(),
     val effectiveSystemPrompt: String = "",
     val activeProvider: ProviderEntity? = null,
     val activeModel: ModelPresetEntity? = null,
@@ -280,7 +303,9 @@ class ChatViewModel(
     val searchIndexState: StateFlow<SearchIndexState> = repository.searchIndexState
 
     private var activeStreamJob: Job? = null
+    private val isCloningConversation = java.util.concurrent.atomic.AtomicBoolean(false)
     private val webSearchClient = WebSearchClient()
+    private val researchPipeline = ResearchPipeline(webSearchClient)
     private val streamSeqCounter = java.util.concurrent.atomic.AtomicLong(0L)
     private val markdownCache = android.util.LruCache<String, List<MarkdownBlock>>(256)
     private val variantItemsCache = LinkedHashMap<VariantCacheKey, List<ChatListItem>>(256, 0.75f, true)
@@ -357,11 +382,14 @@ class ChatViewModel(
                     ?: assistantList.firstOrNull()
 
                 val moduleMap = moduleList.associateBy { it.id }
+                val assistantModuleIds = resolvedAssistant?.let { repository.decodeModuleIds(it.moduleIdsJson) }.orEmpty()
+                val convPromptOverride = ConversationPromptOverride.decode(conv?.promptOverrideJson)
                 val effectiveSysPrompt = PromptAssembler.resolveEffectivePrompt(
                     conversationOverride = conv?.systemPrompt.orEmpty(),
                     assistant = resolvedAssistant,
                     moduleMap = moduleMap,
-                    moduleIds = resolvedAssistant?.let { repository.decodeModuleIds(it.moduleIdsJson) }.orEmpty()
+                    moduleIds = assistantModuleIds,
+                    promptOverride = convPromptOverride
                 )
 
                 val resolvedProvider = provList.firstOrNull { it.id == conv?.activeProviderId }
@@ -420,6 +448,8 @@ class ChatViewModel(
                     searchError = sErr,
                     activeConversation = conv,
                     activeAssistant = resolvedAssistant,
+                    activeAssistantModuleIds = assistantModuleIds,
+                    activePromptOverride = convPromptOverride,
                     effectiveSystemPrompt = effectiveSysPrompt,
                     activeProvider = resolvedProvider,
                     activeModel = resolvedModel,
@@ -619,6 +649,31 @@ class ChatViewModel(
             emptyList()
         } else {
             repository.decodeParts(variant.partsJson)
+        }
+        val liveResearch = streamSnap?.researchStatus?.takeIf { it.isNotBlank() }
+        if (liveResearch != null) {
+            out += ChatListItem.ResearchLogCard(
+                nodeId = nodeId,
+                variantId = variant.id,
+                rounds = 0,
+                backendLabel = "",
+                steps = emptyList(),
+                totalSources = 0,
+                liveStatus = liveResearch
+            )
+        } else {
+            val rLog = parts.filterIsInstance<MessagePart.ResearchLog>().firstOrNull()
+            if (rLog != null && (rLog.steps.isNotEmpty() || rLog.totalSources > 0)) {
+                out += ChatListItem.ResearchLogCard(
+                    nodeId = nodeId,
+                    variantId = variant.id,
+                    rounds = rLog.rounds,
+                    backendLabel = rLog.backendLabel,
+                    steps = rLog.steps,
+                    totalSources = rLog.totalSources,
+                    liveStatus = null
+                )
+            }
         }
         val reasoningText = if (streamSnap != null) {
             streamSnap.reasoning
@@ -946,8 +1001,35 @@ class ChatViewModel(
     fun moveConversationToAssistant(conversationId: String, assistantId: String) {
         viewModelScope.launch {
             repository.moveConversationToAssistant(conversationId, assistantId)
+            if (activeConvId.value == conversationId) {
+                selectedAssistantFilterId.value = assistantId
+            }
             val targetName = _uiState.value.assistants.firstOrNull { it.id == assistantId }?.name ?: "默认助手"
             statusBanner.value = "已移动到「$targetName」"
+        }
+    }
+
+    fun copyConversationToAssistant(
+        conversationId: String,
+        targetAssistantId: String,
+        keepPromptOverride: Boolean = false
+    ) {
+        if (!isCloningConversation.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            try {
+                val res = repository.copyConversationToAssistant(
+                    sourceConversationId = conversationId,
+                    targetAssistantId = targetAssistantId,
+                    keepPromptOverride = keepPromptOverride
+                ) ?: return@launch
+                selectedAssistantFilterId.value = targetAssistantId
+                activeConvId.value = res.conversation.id
+                val targetName = _uiState.value.assistants.firstOrNull { it.id == targetAssistantId }?.name ?: "默认助手"
+                statusBanner.value = "已复制到「$targetName」并切换至副本"
+                appScope.launch { repository.indexNewConversationAsync(res) }
+            } finally {
+                isCloningConversation.set(false)
+            }
         }
     }
 
@@ -961,9 +1043,37 @@ class ChatViewModel(
                 title = "新对话",
                 assistantId = targetAssistantId,
                 providerId = targetAssistant?.defaultProviderId ?: s.activeProvider?.id,
-                modelId = targetAssistant?.defaultModelId ?: s.activeModel?.id
+                modelId = targetAssistant?.defaultModelId ?: s.activeModel?.id,
+                isResearchMode = false
             )
             activeConvId.value = conv.id
+        }
+    }
+
+    fun newResearchConversation() {
+        viewModelScope.launch {
+            stopStreaming()
+            val s = _uiState.value
+            val targetAssistantId = s.selectedAssistantFilterId
+            val targetAssistant = s.assistants.firstOrNull { it.id == targetAssistantId }
+            val conv = repository.createConversation(
+                title = "新研究",
+                assistantId = targetAssistantId,
+                providerId = targetAssistant?.defaultProviderId ?: s.activeProvider?.id,
+                modelId = targetAssistant?.defaultModelId ?: s.activeModel?.id,
+                isResearchMode = true
+            )
+            activeConvId.value = conv.id
+            statusBanner.value = "已进入隔离的深度研究模式"
+        }
+    }
+
+    fun toggleActiveConversationResearchMode() {
+        viewModelScope.launch {
+            val conv = ensureActiveConversation()
+            val next = !conv.isResearchMode
+            repository.updateConversationResearchMode(conv.id, next)
+            statusBanner.value = if (next) "已为本对话开启深度研究模式" else "已切回普通对话模式"
         }
     }
 
@@ -1083,12 +1193,19 @@ class ChatViewModel(
         }
     }
 
+    fun updatePromptConfig(legacyPrompt: String, override: ConversationPromptOverride) {
+        viewModelScope.launch {
+            val conv = ensureActiveConversation()
+            repository.updateConversationPromptConfig(conv.id, legacyPrompt, override)
+        }
+    }
+
     fun sendMessage(userText: String, attachments: List<MessagePart.Attachment> = emptyList()) {
         val trimmed = userText.trim()
         if ((trimmed.isEmpty() && attachments.isEmpty()) || activeStreamJob?.isActive == true) return
         viewModelScope.launch {
             val conv = ensureActiveConversation()
-            val isFirstTitle = conv.title == "新对话"
+            val isFirstTitle = conv.title == "新对话" || conv.title == "新研究"
             val initialSnippet = trimmed.ifBlank {
                 attachments.firstOrNull()?.displayName ?: "附件对话"
             }.replace('\n', ' ').take(24)
@@ -1144,12 +1261,21 @@ class ChatViewModel(
 
     fun branchAndEditUserMessageAndResend(nodeId: String, newText: String) {
         if (activeStreamJob?.isActive == true) return
-        val convId = activeConvId.value ?: return
+        if (!isCloningConversation.compareAndSet(false, true)) return
+        val convId = activeConvId.value ?: run {
+            isCloningConversation.set(false)
+            return
+        }
         viewModelScope.launch {
-            val newConv = repository.branchConversationAndEditUser(convId, nodeId, newText) ?: return@launch
-            activeConvId.value = newConv.id
-            statusBanner.value = "已在新分支「${newConv.title}」重发"
-            generateAssistantReply(newConv.id, existingNodeId = null)
+            try {
+                val res = repository.branchConversationAndEditUserFast(convId, nodeId, newText) ?: return@launch
+                activeConvId.value = res.conversation.id
+                statusBanner.value = "已在新分支「${res.conversation.title}」重发"
+                appScope.launch { repository.indexNewConversationAsync(res) }
+                generateAssistantReply(res.conversation.id, existingNodeId = null)
+            } finally {
+                isCloningConversation.set(false)
+            }
         }
     }
 
@@ -1161,12 +1287,21 @@ class ChatViewModel(
 
     fun branchFromNode(nodeId: String) {
         if (activeStreamJob?.isActive == true) return
-        val convId = activeConvId.value ?: return
+        if (!isCloningConversation.compareAndSet(false, true)) return
+        val convId = activeConvId.value ?: run {
+            isCloningConversation.set(false)
+            return
+        }
         viewModelScope.launch {
-            val newConv = repository.branchConversationFromNode(convId, nodeId)
-            if (newConv != null) {
-                activeConvId.value = newConv.id
-                statusBanner.value = "已创建分支「${newConv.title}」"
+            try {
+                val res = repository.branchConversationFromNodeFast(convId, nodeId)
+                if (res != null) {
+                    activeConvId.value = res.conversation.id
+                    statusBanner.value = "已创建分支「${res.conversation.title}」"
+                    appScope.launch { repository.indexNewConversationAsync(res) }
+                }
+            } finally {
+                isCloningConversation.set(false)
             }
         }
     }
@@ -1251,6 +1386,10 @@ class ChatViewModel(
 
     suspend fun testWebSearch(config: WebSearchConfig, query: String): Result<List<CitationSource>> {
         return webSearchClient.search(config, query)
+    }
+
+    suspend fun testRemoteMcp(endpointUrl: String, authHeader: String): Result<Pair<String, List<RemoteMcpTool>>> {
+        return webSearchClient.testRemoteMcp(endpointUrl, authHeader)
     }
 
     fun importFetchedModels(providerId: String, fetched: List<FetchedModel>) {
@@ -1414,11 +1553,13 @@ class ChatViewModel(
 
         val assistant = repository.getAssistant(conv.assistantId)
         val moduleMap = repository.getAllPromptModules().associateBy { it.id }
+        val convPromptOverride = ConversationPromptOverride.decode(conv.promptOverrideJson)
         val effectivePrompt = PromptAssembler.resolveEffectivePrompt(
             conversationOverride = conv.systemPrompt,
             assistant = assistant,
             moduleMap = moduleMap,
-            moduleIds = assistant?.let { repository.decodeModuleIds(it.moduleIdsJson) }.orEmpty()
+            moduleIds = assistant?.let { repository.decodeModuleIds(it.moduleIdsJson) }.orEmpty(),
+            promptOverride = convPromptOverride
         )
 
         val autoFallbackChain: List<MinThinkingSpec?> = if (s.effectivePolicy.autoMinThinking == true) {
@@ -1469,6 +1610,7 @@ class ChatViewModel(
         val collectedQueries = linkedSetOf<String>()
         val collectedSources = linkedMapOf<String, CitationSource>()
         var citationEngine = ""
+        var researchLogPart: MessagePart.ResearchLog? = null
         var lastUiEmit = 0L
 
         streamingOverlay.value = StreamingSnapshot(placeholder.id, "", "", streamSeqCounter.incrementAndGet())
@@ -1478,25 +1620,89 @@ class ChatViewModel(
         thisJob = appScope.launch {
             var finalStatus = VariantStatus.SUCCESS
             try {
-                // Optional M5: App built-in Search-before-Generate (no MCP, preserves prompt cache prefix)
+                // Optional M5 / v1.3.0: Built-in Search-before-Generate OR Isolated Deep Research Pipeline
                 var requestTurns = turns
-                val searchMode = runCatching { WebSearchMode.valueOf(uiPrefs.webSearchMode.value) }
+                val globalSearchMode = runCatching { WebSearchMode.valueOf(uiPrefs.webSearchMode.value) }
                     .getOrDefault(WebSearchMode.OFF)
-                if (searchMode == WebSearchMode.APP_BUILTIN) {
-                    val searchEngine = runCatching { WebSearchEngine.valueOf(uiPrefs.webSearchEngine.value) }
-                        .getOrDefault(WebSearchEngine.SEARXNG)
-                    val searchConfig = WebSearchConfig(
-                        engine = searchEngine,
-                        baseUrl = uiPrefs.webSearchBaseUrl.value,
-                        apiKey = uiPrefs.webSearchApiKey.value,
-                        maxResults = uiPrefs.webSearchMaxResults.value,
-                        rewriteQueryWithAux = uiPrefs.webSearchRewriteQuery.value
-                    )
-                    val lastUserIdx = requestTurns.indexOfLast { it.role == MessageRole.USER }
-                    val rawUserQuery = if (lastUserIdx >= 0) {
-                        requestTurns[lastUserIdx].parts.filterIsInstance<MessagePart.Text>()
-                            .joinToString("\n") { it.text }.trim()
-                    } else ""
+                val runDeepResearch = conv.isResearchMode || globalSearchMode == WebSearchMode.DEEP_RESEARCH
+                val searchEngine = runCatching { WebSearchEngine.valueOf(uiPrefs.webSearchEngine.value) }
+                    .getOrDefault(WebSearchEngine.DUCKDUCKGO)
+                val searchConfig = WebSearchConfig(
+                    engine = searchEngine,
+                    baseUrl = uiPrefs.webSearchBaseUrl.value,
+                    apiKey = uiPrefs.webSearchApiKey.value,
+                    maxResults = uiPrefs.webSearchMaxResults.value,
+                    rewriteQueryWithAux = uiPrefs.webSearchRewriteQuery.value,
+                    mcpUrl = uiPrefs.remoteMcpUrl.value,
+                    mcpAuthHeader = uiPrefs.remoteMcpAuthHeader.value,
+                    mcpToolName = uiPrefs.remoteMcpToolName.value
+                )
+
+                val lastUserIdx = requestTurns.indexOfLast { it.role == MessageRole.USER }
+                val rawUserQuery = if (lastUserIdx >= 0) {
+                    requestTurns[lastUserIdx].parts.filterIsInstance<MessagePart.Text>()
+                        .joinToString("\n") { it.text }.trim()
+                } else ""
+
+                if (runDeepResearch) {
+                    if (!searchConfig.isReady()) {
+                        statusBanner.value = "研究后端（${searchEngine.label}）尚未配置，本次直接回复"
+                    } else if (rawUserQuery.isNotBlank()) {
+                        val recentCtx = requestTurns.takeLast(4).joinToString("\n") { t ->
+                            val txt = t.parts.filterIsInstance<MessagePart.Text>().joinToString(" ") { it.text }.take(220)
+                            "${t.role}: $txt"
+                        }
+                        val researchSettings = ResearchSettings(
+                            maxRounds = uiPrefs.researchMaxRounds.value,
+                            fetchWebPages = uiPrefs.researchFetchPages.value,
+                            useAuxForPlanning = uiPrefs.researchUseAuxPlanner.value
+                        )
+                        val outcome = researchPipeline.run(
+                            userQuestion = rawUserQuery,
+                            recentContextSummary = recentCtx,
+                            searchConfig = searchConfig,
+                            settings = researchSettings,
+                            runPlannerLlm = { prompt, maxTok ->
+                                runAuxPrompt(
+                                    prompt = prompt,
+                                    maxTokens = maxTok,
+                                    preferAuxModel = researchSettings.useAuxForPlanning
+                                )
+                            },
+                            onProgress = { prog ->
+                                if (activeStreamJob === thisJob) {
+                                    streamingOverlay.value = StreamingSnapshot(
+                                        variantId = placeholder.id,
+                                        reasoning = "",
+                                        text = "",
+                                        seq = streamSeqCounter.incrementAndGet(),
+                                        researchStatus = prog.statusText
+                                    )
+                                }
+                            }
+                        )
+                        researchLogPart = MessagePart.ResearchLog(
+                            rounds = outcome.roundsExecuted,
+                            backendLabel = outcome.backendLabel,
+                            steps = outcome.steps,
+                            totalSources = outcome.sources.size
+                        )
+                        collectedQueries.addAll(outcome.queries)
+                        outcome.sources.forEach { src ->
+                            if (!collectedSources.containsKey(src.url)) {
+                                collectedSources[src.url] = src
+                            }
+                        }
+                        citationEngine = "深度研究 · ${outcome.backendLabel}"
+                        if (outcome.referenceBlock.isNotBlank()) {
+                            val targetTurn = requestTurns[lastUserIdx]
+                            val augmentedParts = targetTurn.parts + MessagePart.Text("\n\n${outcome.referenceBlock}")
+                            requestTurns = requestTurns.toMutableList().apply {
+                                this[lastUserIdx] = targetTurn.copy(parts = augmentedParts)
+                            }
+                        }
+                    }
+                } else if (globalSearchMode == WebSearchMode.APP_BUILTIN) {
                     if (!searchConfig.isReady()) {
                         statusBanner.value = "内置搜索（${searchEngine.label}）尚未配置，本次跳过检索"
                     } else if (rawUserQuery.isNotBlank()) {
@@ -1672,6 +1878,7 @@ class ChatViewModel(
             } finally {
                 val totalMs = System.currentTimeMillis() - startTime
                 val parts = mutableListOf<MessagePart>()
+                researchLogPart?.let { parts += it }
                 if (reasoningBuf.isNotEmpty() || lastReasoningMeta != null) {
                     parts += MessagePart.Reasoning(
                         text = reasoningBuf.toString(),
@@ -1772,6 +1979,7 @@ class ChatViewModel(
             val conv = repository.getConversation(conversationId) ?: return@launch
             val canReplace = conv.title.isBlank() ||
                 conv.title == "新对话" ||
+                conv.title == "新研究" ||
                 (placeholderTitle != null && conv.title == placeholderTitle)
             if (!canReplace) return@launch
             val cleaned = generateTitleForContent(userText, assistantText).getOrNull()
@@ -1783,11 +1991,12 @@ class ChatViewModel(
 
     private suspend fun runAuxPrompt(
         prompt: String,
-        maxTokens: Int = 1024
+        maxTokens: Int = 1024,
+        preferAuxModel: Boolean = true
     ): Result<String> {
         val s = _uiState.value
         val auxId = uiPrefs.auxModelId.value
-        val model = (if (auxId.isNotBlank()) s.models.firstOrNull { it.id == auxId } else null)
+        val model = (if (preferAuxModel && auxId.isNotBlank()) s.models.firstOrNull { it.id == auxId } else null)
             ?: s.activeModel
             ?: return Result.failure(IllegalStateException("未选择可用模型"))
         val provider = s.providers.firstOrNull { it.id == model.providerId }

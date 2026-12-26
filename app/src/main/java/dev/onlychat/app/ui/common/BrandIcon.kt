@@ -166,9 +166,18 @@ fun brandForModelOrProvider(
             iconRes = R.drawable.ic_brand_xai,
             tint = null
         )
-        n.contains("ollama") -> BrandSpec(
+        n.contains("ollama") || n.contains("lm studio") || n.contains("llama.cpp") -> BrandSpec(
             iconRes = R.drawable.ic_brand_ollama,
             tint = null
+        )
+        n.contains("venice") -> BrandSpec(
+            iconRes = R.drawable.ic_shield_alert,
+            tint = Color(0xFFDD4B39)
+        )
+        n.contains("chutes") || n.contains("featherless") || n.contains("cerebras") ||
+            n.contains("deepinfra") || n.contains("nebius") || n.contains("requesty") -> BrandSpec(
+            iconRes = R.drawable.ic_route,
+            tint = Color(0xFF6366F1)
         )
         n.contains("nvidia") -> BrandSpec(
             iconRes = R.drawable.ic_brand_nvidia,

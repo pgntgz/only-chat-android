@@ -1,5 +1,7 @@
 package dev.onlychat.app.data.repository
 
+import androidx.room.immediateTransaction
+import androidx.room.useWriterConnection
 import dev.onlychat.app.data.db.AssistantEntity
 import dev.onlychat.app.data.db.ConversationEntity
 import dev.onlychat.app.data.db.ConversationSummary
@@ -12,6 +14,7 @@ import dev.onlychat.app.data.db.PromptModuleEntity
 import dev.onlychat.app.data.db.ProviderEntity
 import dev.onlychat.app.data.db.SyncTombstoneEntity
 import dev.onlychat.app.data.model.ApiPolicy
+import dev.onlychat.app.data.model.ConversationPromptOverride
 import dev.onlychat.app.data.model.DEFAULT_ASSISTANT_ID
 import dev.onlychat.app.data.model.MessagePart
 import dev.onlychat.app.data.model.MessageRole
@@ -24,9 +27,11 @@ import dev.onlychat.app.api.FetchedModel
 import dev.onlychat.app.data.search.FtsSearchHit
 import dev.onlychat.app.data.search.SearchIndexManager
 import dev.onlychat.app.data.search.SearchIndexState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.util.UUID
@@ -493,7 +498,8 @@ class ChatRepository(
         assistantId: String = DEFAULT_ASSISTANT_ID,
         providerId: String? = null,
         modelId: String? = null,
-        systemPrompt: String = ""
+        systemPrompt: String = "",
+        isResearchMode: Boolean = false
     ): ConversationEntity {
         val now = System.currentTimeMillis()
         val conv = ConversationEntity(
@@ -501,6 +507,8 @@ class ChatRepository(
             title = title,
             assistantId = assistantId,
             systemPrompt = systemPrompt,
+            promptOverrideJson = "{}",
+            isResearchMode = isResearchMode,
             activeProviderId = providerId,
             activeModelId = modelId,
             createdAt = now,
@@ -520,6 +528,25 @@ class ChatRepository(
     suspend fun updateConversationSystemPrompt(id: String, systemPrompt: String) {
         val existing = db.conversationDao().getById(id) ?: return
         db.conversationDao().update(existing.copy(systemPrompt = systemPrompt, updatedAt = System.currentTimeMillis()))
+    }
+
+    suspend fun updateConversationPromptConfig(
+        id: String,
+        legacySystemPrompt: String,
+        promptOverride: ConversationPromptOverride
+    ) {
+        val existing = db.conversationDao().getById(id) ?: return
+        db.conversationDao().update(
+            existing.copy(
+                systemPrompt = legacySystemPrompt,
+                promptOverrideJson = ConversationPromptOverride.encode(promptOverride),
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun updateConversationResearchMode(id: String, isResearchMode: Boolean) {
+        db.conversationDao().updateResearchMode(id, isResearchMode, System.currentTimeMillis())
     }
 
     suspend fun updateConversationPolicy(id: String, policy: ApiPolicy) {
@@ -703,15 +730,159 @@ class ChatRepository(
 
     suspend fun getNode(nodeId: String): MessageNodeEntity? = db.messageDao().getNodeById(nodeId)
 
-    suspend fun branchConversationFromNode(
+    data class ClonedConversationResult(
+        val conversation: ConversationEntity,
+        val variants: List<MessageVariantEntity>
+    )
+
+    suspend fun indexNewConversationAsync(result: ClonedConversationResult) {
+        searchIndexManager?.indexNewBatch(
+            conversations = listOf(result.conversation),
+            variants = result.variants,
+            assistantIdByConv = mapOf(result.conversation.id to result.conversation.assistantId)
+        )
+    }
+
+    private suspend fun writeClonedConversationAtomic(
+        newConv: ConversationEntity,
+        newNodes: List<MessageNodeEntity>,
+        newVariants: List<MessageVariantEntity>
+    ) = withContext(Dispatchers.IO) {
+        db.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                usePrepared(
+                    """
+                    INSERT OR REPLACE INTO `conversations`
+                        (`id`, `title`, `assistantId`, `systemPrompt`, `promptOverrideJson`, `isResearchMode`, `activeProviderId`, `activeModelId`, `policyOverrideJson`, `preview`, `isPinned`, `sourceApp`, `externalId`, `contentHash`, `createdAt`, `updatedAt`)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """.trimIndent()
+                ) { s ->
+                    s.bindText(1, newConv.id)
+                    s.bindText(2, newConv.title)
+                    s.bindText(3, newConv.assistantId)
+                    s.bindText(4, newConv.systemPrompt)
+                    s.bindText(5, newConv.promptOverrideJson)
+                    s.bindLong(6, if (newConv.isResearchMode) 1L else 0L)
+                    if (newConv.activeProviderId != null) s.bindText(7, newConv.activeProviderId) else s.bindNull(7)
+                    if (newConv.activeModelId != null) s.bindText(8, newConv.activeModelId) else s.bindNull(8)
+                    s.bindText(9, newConv.policyOverrideJson)
+                    s.bindText(10, newConv.preview)
+                    s.bindLong(11, if (newConv.isPinned) 1L else 0L)
+                    if (newConv.sourceApp != null) s.bindText(12, newConv.sourceApp) else s.bindNull(12)
+                    if (newConv.externalId != null) s.bindText(13, newConv.externalId) else s.bindNull(13)
+                    if (newConv.contentHash != null) s.bindText(14, newConv.contentHash) else s.bindNull(14)
+                    s.bindLong(15, newConv.createdAt)
+                    s.bindLong(16, newConv.updatedAt)
+                    s.step()
+                }
+                if (newNodes.isNotEmpty()) {
+                    usePrepared(
+                        """
+                        INSERT INTO `message_nodes`
+                            (`id`, `conversationId`, `nodeIndex`, `selectedVariantIndex`, `isBookmarked`, `createdAt`)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """.trimIndent()
+                    ) { s ->
+                        for (n in newNodes) {
+                            s.reset()
+                            s.bindText(1, n.id)
+                            s.bindText(2, n.conversationId)
+                            s.bindLong(3, n.nodeIndex.toLong())
+                            s.bindLong(4, n.selectedVariantIndex.toLong())
+                            s.bindLong(5, if (n.isBookmarked) 1L else 0L)
+                            s.bindLong(6, n.createdAt)
+                            s.step()
+                        }
+                    }
+                }
+                if (newVariants.isNotEmpty()) {
+                    usePrepared(
+                        """
+                        INSERT INTO `message_variants`
+                            (`id`, `nodeId`, `conversationId`, `variantIndex`, `role`, `partsJson`, `plainText`, `status`, `modelSnapshotJson`, `usageJson`, `wireTraceJson`, `isContextCheckpoint`, `createdAt`, `finishedAt`)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """.trimIndent()
+                    ) { s ->
+                        for (v in newVariants) {
+                            s.reset()
+                            s.bindText(1, v.id)
+                            s.bindText(2, v.nodeId)
+                            s.bindText(3, v.conversationId)
+                            s.bindLong(4, v.variantIndex.toLong())
+                            s.bindText(5, v.role)
+                            s.bindText(6, v.partsJson)
+                            s.bindText(7, v.plainText)
+                            s.bindText(8, v.status)
+                            if (v.modelSnapshotJson != null) s.bindText(9, v.modelSnapshotJson) else s.bindNull(9)
+                            if (v.usageJson != null) s.bindText(10, v.usageJson) else s.bindNull(10)
+                            if (v.wireTraceJson != null) s.bindText(11, v.wireTraceJson) else s.bindNull(11)
+                            s.bindLong(12, if (v.isContextCheckpoint) 1L else 0L)
+                            s.bindLong(13, v.createdAt)
+                            if (v.finishedAt != null) s.bindLong(14, v.finishedAt) else s.bindNull(14)
+                            s.step()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun copyConversationToAssistant(
+        sourceConversationId: String,
+        targetAssistantId: String,
+        keepPromptOverride: Boolean = true
+    ): ClonedConversationResult? = withContext(Dispatchers.IO) {
+        val source = db.conversationDao().getById(sourceConversationId) ?: return@withContext null
+        val allNodes = db.messageDao().getNodesWithVariants(sourceConversationId)
+            .sortedBy { it.node.nodeIndex }
+        val now = System.currentTimeMillis()
+        val newConvId = UUID.randomUUID().toString()
+        val copyTitle = if (source.title.endsWith(" (副本)")) source.title else "${source.title.take(24)} (副本)"
+        val newConv = source.copy(
+            id = newConvId,
+            title = copyTitle,
+            assistantId = targetAssistantId,
+            systemPrompt = if (keepPromptOverride) source.systemPrompt else "",
+            promptOverrideJson = if (keepPromptOverride) source.promptOverrideJson else "{}",
+            isPinned = false,
+            sourceApp = null,
+            externalId = null,
+            contentHash = null,
+            createdAt = now,
+            updatedAt = now
+        )
+        val newNodes = ArrayList<MessageNodeEntity>(allNodes.size)
+        val newVariants = ArrayList<MessageVariantEntity>(allNodes.size * 2)
+        allNodes.forEachIndexed { idx, nw ->
+            val newNodeId = UUID.randomUUID().toString()
+            newNodes += nw.node.copy(
+                id = newNodeId,
+                conversationId = newConvId,
+                nodeIndex = idx
+            )
+            nw.variants.sortedBy { it.variantIndex }.forEach { v ->
+                newVariants += v.copy(
+                    id = UUID.randomUUID().toString(),
+                    nodeId = newNodeId,
+                    conversationId = newConvId,
+                    // Avoid duplicating huge historical requestBody logs across copies
+                    wireTraceJson = null
+                )
+            }
+        }
+        writeClonedConversationAtomic(newConv, newNodes, newVariants)
+        ClonedConversationResult(newConv, newVariants)
+    }
+
+    suspend fun branchConversationFromNodeFast(
         sourceConversationId: String,
         targetNodeId: String
-    ): ConversationEntity? {
-        val source = db.conversationDao().getById(sourceConversationId) ?: return null
+    ): ClonedConversationResult? = withContext(Dispatchers.IO) {
+        val source = db.conversationDao().getById(sourceConversationId) ?: return@withContext null
         val allNodes = db.messageDao().getNodesWithVariants(sourceConversationId)
             .sortedBy { it.node.nodeIndex }
         val cutoffPos = allNodes.indexOfFirst { it.node.id == targetNodeId }
-        if (cutoffPos < 0) return null
+        if (cutoffPos < 0) return@withContext null
         val slice = allNodes.subList(0, cutoffPos + 1)
 
         val now = System.currentTimeMillis()
@@ -727,10 +898,9 @@ class ChatRepository(
             createdAt = now,
             updatedAt = now
         )
-        db.conversationDao().upsert(newConv)
 
-        val newNodes = mutableListOf<MessageNodeEntity>()
-        val newVariants = mutableListOf<MessageVariantEntity>()
+        val newNodes = ArrayList<MessageNodeEntity>(slice.size)
+        val newVariants = ArrayList<MessageVariantEntity>(slice.size * 2)
         slice.forEachIndexed { idx, nw ->
             val newNodeId = UUID.randomUUID().toString()
             newNodes += nw.node.copy(
@@ -742,34 +912,40 @@ class ChatRepository(
                 newVariants += v.copy(
                     id = UUID.randomUUID().toString(),
                     nodeId = newNodeId,
-                    conversationId = newConvId
+                    conversationId = newConvId,
+                    // Historical wire traces stay intact in the source conversation; omitting them here
+                    // prevents 20-50MB DB bloat and makes branching near-instant.
+                    wireTraceJson = null
                 )
             }
         }
-        db.messageDao().insertNodes(newNodes)
-        db.messageDao().insertVariants(newVariants)
-        searchIndexManager?.indexImportBatch(
-            conversations = listOf(newConv),
-            variants = newVariants,
-            assistantIdByConv = mapOf(newConv.id to newConv.assistantId)
-        )
-        return newConv
+        writeClonedConversationAtomic(newConv, newNodes, newVariants)
+        ClonedConversationResult(newConv, newVariants)
+    }
+
+    suspend fun branchConversationFromNode(
+        sourceConversationId: String,
+        targetNodeId: String
+    ): ConversationEntity? {
+        val res = branchConversationFromNodeFast(sourceConversationId, targetNodeId) ?: return null
+        indexNewConversationAsync(res)
+        return res.conversation
     }
 
     /**
      * Forks the conversation up to [targetNodeId] (inclusive), replaces that user node's
      * text with [newText] (preserving attachments), and leaves the original conversation intact.
      */
-    suspend fun branchConversationAndEditUser(
+    suspend fun branchConversationAndEditUserFast(
         sourceConversationId: String,
         targetNodeId: String,
         newText: String
-    ): ConversationEntity? {
-        val source = db.conversationDao().getById(sourceConversationId) ?: return null
+    ): ClonedConversationResult? = withContext(Dispatchers.IO) {
+        val source = db.conversationDao().getById(sourceConversationId) ?: return@withContext null
         val allNodes = db.messageDao().getNodesWithVariants(sourceConversationId)
             .sortedBy { it.node.nodeIndex }
         val cutoffPos = allNodes.indexOfFirst { it.node.id == targetNodeId }
-        if (cutoffPos < 0) return null
+        if (cutoffPos < 0) return@withContext null
         val slice = allNodes.subList(0, cutoffPos + 1)
 
         val now = System.currentTimeMillis()
@@ -786,10 +962,9 @@ class ChatRepository(
             createdAt = now,
             updatedAt = now
         )
-        db.conversationDao().upsert(newConv)
 
-        val newNodes = mutableListOf<MessageNodeEntity>()
-        val newVariants = mutableListOf<MessageVariantEntity>()
+        val newNodes = ArrayList<MessageNodeEntity>(slice.size)
+        val newVariants = ArrayList<MessageVariantEntity>(slice.size * 2)
         slice.forEachIndexed { idx, nw ->
             val newNodeId = UUID.randomUUID().toString()
             val isTarget = nw.node.id == targetNodeId
@@ -814,25 +989,31 @@ class ChatRepository(
                                 if (it.isImage) "[图片: ${it.displayName}]" else "[文件: ${it.displayName}]"
                             }
                         },
+                        wireTraceJson = null,
                         finishedAt = now
                     )
                 } else if (!isTarget) {
                     newVariants += v.copy(
                         id = UUID.randomUUID().toString(),
                         nodeId = newNodeId,
-                        conversationId = newConvId
+                        conversationId = newConvId,
+                        wireTraceJson = null
                     )
                 }
             }
         }
-        db.messageDao().insertNodes(newNodes)
-        db.messageDao().insertVariants(newVariants)
-        searchIndexManager?.indexImportBatch(
-            conversations = listOf(newConv),
-            variants = newVariants,
-            assistantIdByConv = mapOf(newConv.id to newConv.assistantId)
-        )
-        return newConv
+        writeClonedConversationAtomic(newConv, newNodes, newVariants)
+        ClonedConversationResult(newConv, newVariants)
+    }
+
+    suspend fun branchConversationAndEditUser(
+        sourceConversationId: String,
+        targetNodeId: String,
+        newText: String
+    ): ConversationEntity? {
+        val res = branchConversationAndEditUserFast(sourceConversationId, targetNodeId, newText) ?: return null
+        indexNewConversationAsync(res)
+        return res.conversation
     }
 
     suspend fun updateVariant(variant: MessageVariantEntity, updatePreview: Boolean = false) {
