@@ -3,12 +3,18 @@ package dev.onlychat.app.ui.chat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.Dp
+import dev.onlychat.app.data.prefs.StreamingAnimationStyle
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -407,16 +413,98 @@ fun UserBubbleView(
     }
 }
 
+@Composable
+fun SpinningBrandIndicator(
+    modelId: String?,
+    providerType: ProviderType? = null,
+    providerName: String? = null,
+    isActive: Boolean,
+    size: Dp = 20.dp,
+    showOrbitRing: Boolean = false,
+    durationMillis: Int = 2200,
+    modifier: Modifier = Modifier
+) {
+    val ringColor = MaterialTheme.colorScheme.primary
+    if (!isActive) {
+        BrandBadge(
+            modelId = modelId,
+            providerType = providerType,
+            providerName = providerName,
+            size = size,
+            modifier = modifier
+        )
+        return
+    }
+    val transition = rememberInfiniteTransition(label = "brandSpin")
+    val angle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = durationMillis, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "brandAngle"
+    )
+    val pulse by transition.animateFloat(
+        initialValue = 0.92f,
+        targetValue = 1.04f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "brandPulse"
+    )
+    val boxSize = if (showOrbitRing) size + 6.dp else size
+    Box(
+        modifier = modifier.size(boxSize),
+        contentAlignment = Alignment.Center
+    ) {
+        if (showOrbitRing) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+                drawArc(
+                    color = ringColor.copy(alpha = 0.18f),
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    style = Stroke(width = 1.6.dp.toPx())
+                )
+                drawArc(
+                    color = ringColor,
+                    startAngle = -angle * 1.35f,
+                    sweepAngle = 115f,
+                    useCenter = false,
+                    style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+        }
+        BrandBadge(
+            modelId = modelId,
+            providerType = providerType,
+            providerName = providerName,
+            size = size,
+            modifier = Modifier.graphicsLayer {
+                rotationZ = angle
+                scaleX = pulse
+                scaleY = pulse
+            }
+        )
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AssistantHeaderView(
     modelLabel: String,
     isStreaming: Boolean,
     isBookmarked: Boolean = false,
+    providerType: ProviderType? = null,
+    providerName: String? = null,
+    streamingAnimStyle: StreamingAnimationStyle = StreamingAnimationStyle.LOGO_SPIN,
     onLongClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val haptics = rememberHaptics()
+    val spinActive = isStreaming && streamingAnimStyle != StreamingAnimationStyle.NONE
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -432,9 +520,14 @@ fun AssistantHeaderView(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        BrandBadge(
+        SpinningBrandIndicator(
             modelId = modelLabel,
-            size = 20.dp
+            providerType = providerType,
+            providerName = providerName,
+            isActive = spinActive,
+            size = 20.dp,
+            showOrbitRing = false,
+            durationMillis = 2400
         )
         Text(
             text = modelLabel,
@@ -452,7 +545,7 @@ fun AssistantHeaderView(
                 modifier = Modifier.size(15.dp)
             )
         }
-        if (isStreaming) {
+        if (isStreaming && streamingAnimStyle != StreamingAnimationStyle.NONE && streamingAnimStyle != StreamingAnimationStyle.LOGO_SPIN) {
             TypingDots()
         }
     }
@@ -462,6 +555,10 @@ fun AssistantHeaderView(
 fun ThinkingCardView(
     text: String,
     isStreaming: Boolean,
+    modelId: String? = null,
+    providerType: ProviderType? = null,
+    providerName: String? = null,
+    animateBrandLogo: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val haptics = rememberHaptics()
@@ -476,7 +573,7 @@ fun ThinkingCardView(
     val shimmerAlpha = if (isStreaming) {
         val t = rememberInfiniteTransition(label = "thinkingShimmer")
         t.animateFloat(
-            initialValue = 0.45f,
+            initialValue = 0.55f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
                 animation = tween(800),
@@ -502,16 +599,28 @@ fun ThinkingCardView(
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    painter = painterResource(
-                        if (expanded) R.drawable.ic_psychology_filled else R.drawable.ic_psychology
-                    ),
-                    contentDescription = null,
-                    tint = if (expanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .size(24.dp)
-                        .alpha(shimmerAlpha)
-                )
+                if (isStreaming && animateBrandLogo) {
+                    SpinningBrandIndicator(
+                        modelId = modelId,
+                        providerType = providerType,
+                        providerName = providerName,
+                        isActive = true,
+                        size = 20.dp,
+                        showOrbitRing = true,
+                        durationMillis = 1900
+                    )
+                } else {
+                    Icon(
+                        painter = painterResource(
+                            if (expanded) R.drawable.ic_psychology_filled else R.drawable.ic_psychology
+                        ),
+                        contentDescription = null,
+                        tint = if (expanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(24.dp)
+                            .alpha(shimmerAlpha)
+                    )
+                }
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = if (isStreaming) "正在思考…" else "思考过程 · ${text.length} 字",

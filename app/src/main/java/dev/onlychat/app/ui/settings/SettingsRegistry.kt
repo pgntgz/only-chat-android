@@ -200,11 +200,29 @@ object SettingsRegistry {
         SettingsSearchEntry(
             id = "auto_scroll",
             title = "流式输出自动跟随",
-            subtitle = "生成时保持贴底，手动上滑自动暂停",
+            subtitle = "生成时保持贴底，触碰或上滑立即停止自动跟随",
             categoryTitle = "对话与上下文",
             route = SettingsRoutes.CHAT_CONTEXT,
             focusKey = "auto_scroll",
             keywords = listOf("scroll", "stream", "follow", "ls", "gd", "跟随", "滚动", "流式")
+        ),
+        SettingsSearchEntry(
+            id = "streaming_anim",
+            title = "流式与思考动效",
+            subtitle = "平滑打字机 / 柔光渐显 / 模型与服务商图标旋转动画",
+            categoryTitle = "对话与上下文",
+            route = SettingsRoutes.CHAT_CONTEXT,
+            focusKey = "streaming_anim",
+            keywords = listOf("animation", "typewriter", "fade", "spin", "logo", "thinking", "dh", "dx", "动画", "动效", "打字机", "旋转", "思考")
+        ),
+        SettingsSearchEntry(
+            id = "post_stream_scroll",
+            title = "输出完成后滚动",
+            subtitle = "选择停留在底部、自动回到本条回复顶端或原地停留",
+            categoryTitle = "对话与上下文",
+            route = SettingsRoutes.CHAT_CONTEXT,
+            focusKey = "post_stream_scroll",
+            keywords = listOf("scroll", "top", "bottom", "finish", "dd", "gd", "顶端", "顶部", "回顶", "滚动")
         ),
         SettingsSearchEntry(
             id = "auto_title",
@@ -244,12 +262,12 @@ object SettingsRegistry {
         ),
         SettingsSearchEntry(
             id = "web_search_config",
-            title = "联网搜索与深度研究（远程 MCP）",
-            subtitle = "配置 DuckDuckGo / Wikipedia / 远程研究 MCP / SearXNG 等多步研究参数",
+            title = "联网搜索与深度研究（Google / 远程 MCP）",
+            subtitle = "配置 Google Grounding / Google CSE / Serper / 远程研究 MCP / Wikipedia 等检索后端",
             categoryTitle = "对话与上下文",
             route = SettingsRoutes.CHAT_CONTEXT,
             focusKey = "web_search_config",
-            keywords = listOf("search", "web", "mcp", "research", "duckduckgo", "wikipedia", "searxng", "tavily", "exa", "brave", "bocha", "lwss", "yj", "联网", "搜索", "研究", "深度研究", "远程", "博查")
+            keywords = listOf("search", "web", "google", "cse", "serper", "grounding", "mcp", "research", "duckduckgo", "wikipedia", "searxng", "tavily", "exa", "brave", "bocha", "lwss", "yj", "谷歌", "联网", "搜索", "研究", "深度研究", "远程", "博查")
         ),
         SettingsSearchEntry(
             id = "compact_prompt",

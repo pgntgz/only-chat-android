@@ -71,6 +71,7 @@ import dev.onlychat.app.data.search.SearchMatchTier
 import dev.onlychat.app.ui.chat.SearchUiResult
 import dev.onlychat.app.ui.common.RoleAvatar
 import dev.onlychat.app.ui.common.rememberHaptics
+import dev.onlychat.app.ui.markdown.TitleMarkdownFormatter
 import dev.onlychat.app.ui.theme.Motion
 import dev.onlychat.app.ui.theme.pressScale
 import kotlinx.coroutines.delay
@@ -563,8 +564,11 @@ private fun SearchResultCard(
     val timeText = remember(summary.updatedAt) {
         if (summary.updatedAt > 0L) dateFmt.format(Date(summary.updatedAt)) else "更早"
     }
-    val titleAnnotated = remember(summary.title, effectiveTerms, highlightBg, highlightFg) {
-        highlightText(summary.title.ifBlank { "新对话" }, effectiveTerms, highlightBg, highlightFg)
+    val cleanTitle = remember(summary.title) {
+        TitleMarkdownFormatter.sanitizeTitlePlain(summary.title).ifBlank { "新对话" }
+    }
+    val titleAnnotated = remember(cleanTitle, effectiveTerms, highlightBg, highlightFg) {
+        highlightText(cleanTitle, effectiveTerms, highlightBg, highlightFg)
     }
     val snippetRaw = item.snippet?.takeIf { it.isNotBlank() } ?: summary.preview
     val snippetAnnotated = remember(snippetRaw, effectiveTerms, highlightBg, highlightFg) {

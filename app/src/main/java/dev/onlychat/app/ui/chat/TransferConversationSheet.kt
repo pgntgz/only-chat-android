@@ -43,6 +43,7 @@ import dev.onlychat.app.data.db.AssistantEntity
 import dev.onlychat.app.ui.common.RoleAvatar
 import dev.onlychat.app.ui.common.SegmentedChoice
 import dev.onlychat.app.ui.common.rememberHaptics
+import dev.onlychat.app.ui.markdown.FormattedTitleText
 
 enum class ConversationTransferAction(val label: String, val description: String) {
     MOVE("移动到角色", "保留当前对话，仅变更其所属角色与默认提示词归属"),
@@ -98,7 +99,7 @@ fun TransferConversationSheet(
                         text = "转移 / 复制对话",
                         style = MaterialTheme.typography.titleLarge
                     )
-                    Text(
+                    FormattedTitleText(
                         text = conversationTitle.ifBlank { "未命名对话" },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -18,6 +18,19 @@ enum class AuxThinkingMode(val label: String) {
     OMIT("默认不传")
 }
 
+enum class StreamingAnimationStyle(val label: String, val description: String) {
+    TYPEWRITER("平滑打字机", "帧平滑缓冲吐字，配合模型 / 服务商图标旋转律动"),
+    SOFT_FADE("柔光渐显", "流式段落柔和渐显，配合模型 / 服务商图标旋转律动"),
+    LOGO_SPIN("图标旋转直出", "正文零延迟直出，思考与流式时旋转模型 / 服务商图标"),
+    NONE("经典无动画", "关闭流式与思考图标旋转动效，纯静态最轻量")
+}
+
+enum class PostStreamScrollMode(val label: String, val description: String) {
+    STAY_BOTTOM("停留在底部", "输出完成后保持在最新回复末尾"),
+    SCROLL_TO_REPLY_TOP("自动回到回复顶端", "输出完成后平滑滚回本条 AI 回复的开头（手动打断时不打扰）"),
+    NO_EXTRA_SCROLL("不做额外滚动", "输出完成瞬间原地停留，不触发额外滚动")
+}
+
 enum class ChatBackgroundStyle(
     val label: String,
     val description: String,
@@ -183,6 +196,26 @@ class UiPrefs(context: Context) {
     private val _autoScrollStreaming = MutableStateFlow(prefs.getBoolean(KEY_AUTO_SCROLL, true))
     val autoScrollStreaming: StateFlow<Boolean> = _autoScrollStreaming.asStateFlow()
 
+    private val _streamingAnimStyle = MutableStateFlow(
+        runCatching {
+            StreamingAnimationStyle.valueOf(
+                prefs.getString(KEY_STREAMING_ANIM_STYLE, StreamingAnimationStyle.LOGO_SPIN.name)
+                    ?: StreamingAnimationStyle.LOGO_SPIN.name
+            )
+        }.getOrDefault(StreamingAnimationStyle.LOGO_SPIN)
+    )
+    val streamingAnimStyle: StateFlow<StreamingAnimationStyle> = _streamingAnimStyle.asStateFlow()
+
+    private val _postStreamScrollMode = MutableStateFlow(
+        runCatching {
+            PostStreamScrollMode.valueOf(
+                prefs.getString(KEY_POST_STREAM_SCROLL_MODE, PostStreamScrollMode.STAY_BOTTOM.name)
+                    ?: PostStreamScrollMode.STAY_BOTTOM.name
+            )
+        }.getOrDefault(PostStreamScrollMode.STAY_BOTTOM)
+    )
+    val postStreamScrollMode: StateFlow<PostStreamScrollMode> = _postStreamScrollMode.asStateFlow()
+
     private val _showUsageBar = MutableStateFlow(prefs.getBoolean(KEY_SHOW_USAGE_BAR, true))
     val showUsageBar: StateFlow<Boolean> = _showUsageBar.asStateFlow()
 
@@ -205,7 +238,7 @@ class UiPrefs(context: Context) {
     private val _webSearchMode = MutableStateFlow(prefs.getString(KEY_WEB_SEARCH_MODE, "OFF").orEmpty().ifBlank { "OFF" })
     val webSearchMode: StateFlow<String> = _webSearchMode.asStateFlow()
 
-    private val _webSearchEngine = MutableStateFlow(prefs.getString(KEY_WEB_SEARCH_ENGINE, "DUCKDUCKGO").orEmpty().ifBlank { "DUCKDUCKGO" })
+    private val _webSearchEngine = MutableStateFlow(prefs.getString(KEY_WEB_SEARCH_ENGINE, "GOOGLE_GROUNDING").orEmpty().ifBlank { "GOOGLE_GROUNDING" })
     val webSearchEngine: StateFlow<String> = _webSearchEngine.asStateFlow()
 
     private val _webSearchBaseUrl = MutableStateFlow(prefs.getString(KEY_WEB_SEARCH_BASE_URL, "").orEmpty())
@@ -213,6 +246,9 @@ class UiPrefs(context: Context) {
 
     private val _webSearchApiKey = MutableStateFlow(prefs.getString(KEY_WEB_SEARCH_API_KEY, "").orEmpty())
     val webSearchApiKey: StateFlow<String> = _webSearchApiKey.asStateFlow()
+
+    private val _webSearchGoogleCx = MutableStateFlow(prefs.getString(KEY_WEB_SEARCH_GOOGLE_CX, "").orEmpty())
+    val webSearchGoogleCx: StateFlow<String> = _webSearchGoogleCx.asStateFlow()
 
     private val _webSearchMaxResults = MutableStateFlow(prefs.getInt(KEY_WEB_SEARCH_MAX_RESULTS, 5).coerceIn(3, 10))
     val webSearchMaxResults: StateFlow<Int> = _webSearchMaxResults.asStateFlow()
@@ -557,6 +593,22 @@ class UiPrefs(context: Context) {
         prefs.edit().putString(KEY_WEB_SEARCH_API_KEY, clean).apply()
     }
 
+    fun setWebSearchGoogleCx(cx: String) {
+        val clean = cx.trim()
+        _webSearchGoogleCx.value = clean
+        prefs.edit().putString(KEY_WEB_SEARCH_GOOGLE_CX, clean).apply()
+    }
+
+    fun setStreamingAnimStyle(style: StreamingAnimationStyle) {
+        _streamingAnimStyle.value = style
+        prefs.edit().putString(KEY_STREAMING_ANIM_STYLE, style.name).apply()
+    }
+
+    fun setPostStreamScrollMode(mode: PostStreamScrollMode) {
+        _postStreamScrollMode.value = mode
+        prefs.edit().putString(KEY_POST_STREAM_SCROLL_MODE, mode.name).apply()
+    }
+
     fun setWebSearchMaxResults(max: Int) {
         val clamped = max.coerceIn(3, 10)
         _webSearchMaxResults.value = clamped
@@ -678,6 +730,8 @@ class UiPrefs(context: Context) {
         const val KEY_FONT_SCALE = "font_scale"
         const val KEY_ENTER_TO_SEND = "enter_to_send"
         const val KEY_AUTO_SCROLL = "auto_scroll_streaming"
+        const val KEY_STREAMING_ANIM_STYLE = "streaming_anim_style"
+        const val KEY_POST_STREAM_SCROLL_MODE = "post_stream_scroll_mode"
         const val KEY_SHOW_USAGE_BAR = "show_usage_bar"
         const val KEY_SHOW_DETAILED_METRICS = "show_detailed_metrics"
         const val KEY_CONTEXT_TURN_LIMIT = "context_turn_limit"
@@ -687,6 +741,7 @@ class UiPrefs(context: Context) {
         const val KEY_WEB_SEARCH_ENGINE = "web_search_engine"
         const val KEY_WEB_SEARCH_BASE_URL = "web_search_base_url"
         const val KEY_WEB_SEARCH_API_KEY = "web_search_api_key"
+        const val KEY_WEB_SEARCH_GOOGLE_CX = "web_search_google_cx"
         const val KEY_WEB_SEARCH_MAX_RESULTS = "web_search_max_results"
         const val KEY_WEB_SEARCH_REWRITE_QUERY = "web_search_rewrite_query"
         const val KEY_RESEARCH_MAX_ROUNDS = "research_max_rounds"
