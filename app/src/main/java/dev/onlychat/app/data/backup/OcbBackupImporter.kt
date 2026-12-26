@@ -503,11 +503,12 @@ object OcbBackupImporter {
                     rw.execParams(
                         """
                         INSERT OR REPLACE INTO `conversations`
-                            (`id`, `title`, `assistantId`, `systemPrompt`, `activeProviderId`, `activeModelId`, `policyOverrideJson`, `preview`, `isPinned`, `sourceApp`, `externalId`, `contentHash`, `createdAt`, `updatedAt`)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            (`id`, `title`, `assistantId`, `systemPrompt`, `promptOverrideJson`, `isResearchMode`, `activeProviderId`, `activeModelId`, `policyOverrideJson`, `preview`, `isPinned`, `sourceApp`, `externalId`, `contentHash`, `createdAt`, `updatedAt`)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """.trimIndent(),
                         listOf(
-                            r.id, r.title, r.assistantId, r.systemPrompt, r.activeProviderId, remappedModelId,
+                            r.id, r.title, r.assistantId, r.systemPrompt, r.promptOverrideJson,
+                            if (r.isResearchMode) 1L else 0L, r.activeProviderId, remappedModelId,
                             r.policyOverrideJson, r.preview, if (r.isPinned) 1L else 0L, r.sourceApp,
                             r.externalId, r.contentHash, r.createdAtMs ?: 0L, r.updatedAtMs ?: now
                         )
@@ -522,11 +523,12 @@ object OcbBackupImporter {
                     rw.execParams(
                         """
                         INSERT INTO `conversations`
-                            (`id`, `title`, `assistantId`, `systemPrompt`, `activeProviderId`, `activeModelId`, `policyOverrideJson`, `preview`, `isPinned`, `sourceApp`, `externalId`, `contentHash`, `createdAt`, `updatedAt`)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            (`id`, `title`, `assistantId`, `systemPrompt`, `promptOverrideJson`, `isResearchMode`, `activeProviderId`, `activeModelId`, `policyOverrideJson`, `preview`, `isPinned`, `sourceApp`, `externalId`, `contentHash`, `createdAt`, `updatedAt`)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """.trimIndent(),
                         listOf(
-                            copyId, copyTitle, r.assistantId, r.systemPrompt, r.activeProviderId, remappedModelId,
+                            copyId, copyTitle, r.assistantId, r.systemPrompt, r.promptOverrideJson,
+                            if (r.isResearchMode) 1L else 0L, r.activeProviderId, remappedModelId,
                             r.policyOverrideJson, r.preview, if (r.isPinned) 1L else 0L, r.sourceApp,
                             null, null, r.createdAtMs ?: 0L, r.updatedAtMs ?: now
                         )

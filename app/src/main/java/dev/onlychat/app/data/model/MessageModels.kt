@@ -59,7 +59,24 @@ sealed interface MessagePart {
         val engine: String = "",
         override val metadataJson: String? = null
     ) : MessagePart
+
+    @Serializable
+    @SerialName("research_log")
+    data class ResearchLog(
+        val rounds: Int = 1,
+        val backendLabel: String = "",
+        val steps: List<ResearchLogStep> = emptyList(),
+        val totalSources: Int = 0,
+        override val metadataJson: String? = null
+    ) : MessagePart
 }
+
+@Serializable
+data class ResearchLogStep(
+    val round: Int,
+    val action: String,
+    val detail: String
+)
 
 @Serializable
 data class CitationSource(

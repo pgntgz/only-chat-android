@@ -900,13 +900,14 @@ fun ChatComposer(
                                     text = when (webSearchMode) {
                                         WebSearchMode.OFF -> "仅使用模型自身知识"
                                         WebSearchMode.PROVIDER_NATIVE -> "已启用平台原生联网搜索"
-                                        WebSearchMode.APP_BUILTIN -> "应用前置检索 · ${webSearchEngineLabel.ifBlank { "内置引擎" }}"
+                                        WebSearchMode.APP_BUILTIN -> "应用前置单次检索 · ${webSearchEngineLabel.ifBlank { "内置引擎" }}"
+                                        WebSearchMode.DEEP_RESEARCH -> "隔离的多步研究流水线 · ${webSearchEngineLabel.ifBlank { "内置引擎" }}"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            if (webSearchMode == WebSearchMode.APP_BUILTIN) {
+                            if (webSearchMode == WebSearchMode.APP_BUILTIN || webSearchMode == WebSearchMode.DEEP_RESEARCH) {
                                 TextButton(
                                     onClick = {
                                         showQuickMenu = false
@@ -920,7 +921,7 @@ fun ChatComposer(
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             WebSearchMode.entries.forEach { mode ->
                                 val selected = webSearchMode == mode
@@ -934,20 +935,29 @@ fun ChatComposer(
                                         }
                                     },
                                     shape = RoundedCornerShape(12.dp),
-                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = if (enabled) 0.8f else 0.35f),
+                                    color = if (selected) {
+                                        if (mode == WebSearchMode.DEEP_RESEARCH) MaterialTheme.colorScheme.tertiaryContainer
+                                        else MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = if (enabled) 0.8f else 0.35f)
+                                    },
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Box(
-                                        modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+                                        modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
                                             text = mode.label,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.45f),
-                                            maxLines = 1
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (selected) {
+                                                if (mode == WebSearchMode.DEEP_RESEARCH) MaterialTheme.colorScheme.onTertiaryContainer
+                                                else MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.45f)
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }

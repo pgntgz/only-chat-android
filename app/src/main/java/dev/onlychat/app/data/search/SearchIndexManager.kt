@@ -63,36 +63,69 @@ class SearchIndexManager(
         private const val FUZZY_TRIGGER_THRESHOLD = 5
         private const val TITLE_ROW_PREFIX = "title:"
         private const val FTS_TABLE = OnlyChatDatabase.FTS_TABLE_NAME
+        private const val FTS_MAP_TABLE = OnlyChatDatabase.FTS_MAP_TABLE_NAME
 
         fun titleRowId(conversationId: String): String = "$TITLE_ROW_PREFIX$conversationId"
     }
 
     // -------------------------------------------------------------------------
-    // Transactional write / sync hooks
+    // Transactional write / sync hooks (O(log M) via fts_doc_map B-tree rowid!)
     // -------------------------------------------------------------------------
+
+    private suspend fun androidx.room.TransactionScope<*>.deleteByDocKeyFast(docKey: String) {
+        var existingRowId: Long? = null
+        usePrepared("SELECT `ftsRowId` FROM `$FTS_MAP_TABLE` WHERE `docKey` = ?") { q ->
+            q.bindText(1, docKey)
+            if (q.step()) existingRowId = q.getLong(0)
+        }
+        val rowId = existingRowId ?: return
+        usePrepared("DELETE FROM `$FTS_TABLE` WHERE `rowid` = ?") { del ->
+            del.bindLong(1, rowId)
+            del.step()
+        }
+        usePrepared("DELETE FROM `$FTS_MAP_TABLE` WHERE `docKey` = ?") { del ->
+            del.bindText(1, docKey)
+            del.step()
+        }
+    }
+
+    private suspend fun androidx.room.TransactionScope<*>.lastInsertRowId(): Long {
+        return usePrepared("SELECT last_insert_rowid()") { q ->
+            if (q.step()) q.getLong(0) else -1L
+        }
+    }
 
     suspend fun upsertConversationTitle(
         conversationId: String,
         assistantId: String,
         title: String
     ) = withContext(Dispatchers.IO) {
-        val rowId = titleRowId(conversationId)
+        val docKey = titleRowId(conversationId)
         val tokens = CjkSearchNormalizer.normalizeForIndex(title)
         db.useWriterConnection { transactor ->
             transactor.immediateTransaction {
-                usePrepared("DELETE FROM `$FTS_TABLE` WHERE variantId = ?") { del ->
-                    del.bindText(1, rowId)
-                    del.step()
-                }
+                deleteByDocKeyFast(docKey)
                 if (tokens.isNotEmpty()) {
                     usePrepared(
                         "INSERT INTO `$FTS_TABLE` (variantId, nodeId, conversationId, assistantId, titleTokens, contentTokens) VALUES (?, '', ?, ?, ?, '')"
                     ) { ins ->
-                        ins.bindText(1, rowId)
+                        ins.bindText(1, docKey)
                         ins.bindText(2, conversationId)
                         ins.bindText(3, assistantId)
                         ins.bindText(4, tokens)
                         ins.step()
+                    }
+                    val ftsRowId = lastInsertRowId()
+                    if (ftsRowId > 0L) {
+                        usePrepared(
+                            "INSERT OR REPLACE INTO `$FTS_MAP_TABLE` (`docKey`, `ftsRowId`, `nodeId`, `conversationId`, `assistantId`) VALUES (?, ?, '', ?, ?)"
+                        ) { ins ->
+                            ins.bindText(1, docKey)
+                            ins.bindLong(2, ftsRowId)
+                            ins.bindText(3, conversationId)
+                            ins.bindText(4, assistantId)
+                            ins.step()
+                        }
                     }
                 }
             }
@@ -106,10 +139,7 @@ class SearchIndexManager(
         val tokens = CjkSearchNormalizer.normalizeForIndex(variant.plainText)
         db.useWriterConnection { transactor ->
             transactor.immediateTransaction {
-                usePrepared("DELETE FROM `$FTS_TABLE` WHERE variantId = ?") { del ->
-                    del.bindText(1, variant.id)
-                    del.step()
-                }
+                deleteByDocKeyFast(variant.id)
                 if (tokens.isNotEmpty()) {
                     usePrepared(
                         "INSERT INTO `$FTS_TABLE` (variantId, nodeId, conversationId, assistantId, titleTokens, contentTokens) VALUES (?, ?, ?, ?, '', ?)"
@@ -120,6 +150,98 @@ class SearchIndexManager(
                         ins.bindText(4, assistantId)
                         ins.bindText(5, tokens)
                         ins.step()
+                    }
+                    val ftsRowId = lastInsertRowId()
+                    if (ftsRowId > 0L) {
+                        usePrepared(
+                            "INSERT OR REPLACE INTO `$FTS_MAP_TABLE` (`docKey`, `ftsRowId`, `nodeId`, `conversationId`, `assistantId`) VALUES (?, ?, ?, ?, ?)"
+                        ) { ins ->
+                            ins.bindText(1, variant.id)
+                            ins.bindLong(2, ftsRowId)
+                            ins.bindText(3, variant.nodeId)
+                            ins.bindText(4, variant.conversationId)
+                            ins.bindText(5, assistantId)
+                            ins.step()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Pure append-only batch indexer for freshly minted UUIDs (e.g. branch / copy conversation).
+     * Skips all DELETE probes completely, avoiding any lock contention or O(N*M) scans.
+     */
+    suspend fun indexNewBatch(
+        conversations: List<ConversationEntity>,
+        variants: List<MessageVariantEntity>,
+        assistantIdByConv: Map<String, String>
+    ) = withContext(Dispatchers.IO) {
+        if (conversations.isEmpty() && variants.isEmpty()) return@withContext
+        // Pre-tokenize outside the SQLite write lock so DB stays responsive
+        val preparedConvs = conversations.mapNotNull { c ->
+            val tokens = CjkSearchNormalizer.normalizeForIndex(c.title)
+            if (tokens.isEmpty()) null else Triple(c, titleRowId(c.id), tokens)
+        }
+        val preparedVars = variants.mapNotNull { v ->
+            val tokens = CjkSearchNormalizer.normalizeForIndex(v.plainText)
+            if (tokens.isEmpty()) null else Triple(v, assistantIdByConv[v.conversationId].orEmpty(), tokens)
+        }
+        if (preparedConvs.isEmpty() && preparedVars.isEmpty()) return@withContext
+
+        db.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                if (preparedConvs.isNotEmpty()) {
+                    for ((c, docKey, tokens) in preparedConvs) {
+                        usePrepared(
+                            "INSERT INTO `$FTS_TABLE` (variantId, nodeId, conversationId, assistantId, titleTokens, contentTokens) VALUES (?, '', ?, ?, ?, '')"
+                        ) { ins ->
+                            ins.bindText(1, docKey)
+                            ins.bindText(2, c.id)
+                            ins.bindText(3, c.assistantId)
+                            ins.bindText(4, tokens)
+                            ins.step()
+                        }
+                        val ftsRowId = lastInsertRowId()
+                        if (ftsRowId > 0L) {
+                            usePrepared(
+                                "INSERT OR REPLACE INTO `$FTS_MAP_TABLE` (`docKey`, `ftsRowId`, `nodeId`, `conversationId`, `assistantId`) VALUES (?, ?, '', ?, ?)"
+                            ) { mIns ->
+                                mIns.bindText(1, docKey)
+                                mIns.bindLong(2, ftsRowId)
+                                mIns.bindText(3, c.id)
+                                mIns.bindText(4, c.assistantId)
+                                mIns.step()
+                            }
+                        }
+                    }
+                }
+                if (preparedVars.isNotEmpty()) {
+                    for ((v, assistantId, tokens) in preparedVars) {
+                        usePrepared(
+                            "INSERT INTO `$FTS_TABLE` (variantId, nodeId, conversationId, assistantId, titleTokens, contentTokens) VALUES (?, ?, ?, ?, '', ?)"
+                        ) { ins ->
+                            ins.bindText(1, v.id)
+                            ins.bindText(2, v.nodeId)
+                            ins.bindText(3, v.conversationId)
+                            ins.bindText(4, assistantId)
+                            ins.bindText(5, tokens)
+                            ins.step()
+                        }
+                        val ftsRowId = lastInsertRowId()
+                        if (ftsRowId > 0L) {
+                            usePrepared(
+                                "INSERT OR REPLACE INTO `$FTS_MAP_TABLE` (`docKey`, `ftsRowId`, `nodeId`, `conversationId`, `assistantId`) VALUES (?, ?, ?, ?, ?)"
+                            ) { mIns ->
+                                mIns.bindText(1, v.id)
+                                mIns.bindLong(2, ftsRowId)
+                                mIns.bindText(3, v.nodeId)
+                                mIns.bindText(4, v.conversationId)
+                                mIns.bindText(5, assistantId)
+                                mIns.step()
+                            }
+                        }
                     }
                 }
             }
@@ -132,54 +254,64 @@ class SearchIndexManager(
         assistantIdByConv: Map<String, String>
     ) = withContext(Dispatchers.IO) {
         if (conversations.isEmpty() && variants.isEmpty()) return@withContext
+        val preparedConvs = conversations.map { c ->
+            Triple(c, titleRowId(c.id), CjkSearchNormalizer.normalizeForIndex(c.title))
+        }
+        val preparedVars = variants.map { v ->
+            Triple(v, assistantIdByConv[v.conversationId].orEmpty(), CjkSearchNormalizer.normalizeForIndex(v.plainText))
+        }
         db.useWriterConnection { transactor ->
             transactor.immediateTransaction {
-                if (conversations.isNotEmpty()) {
-                    usePrepared("DELETE FROM `$FTS_TABLE` WHERE variantId = ?") { del ->
-                        for (c in conversations) {
-                            del.reset()
-                            del.bindText(1, titleRowId(c.id))
-                            del.step()
+                for ((c, docKey, tokens) in preparedConvs) {
+                    deleteByDocKeyFast(docKey)
+                    if (tokens.isNotEmpty()) {
+                        usePrepared(
+                            "INSERT INTO `$FTS_TABLE` (variantId, nodeId, conversationId, assistantId, titleTokens, contentTokens) VALUES (?, '', ?, ?, ?, '')"
+                        ) { ins ->
+                            ins.bindText(1, docKey)
+                            ins.bindText(2, c.id)
+                            ins.bindText(3, c.assistantId)
+                            ins.bindText(4, tokens)
+                            ins.step()
                         }
-                    }
-                    usePrepared(
-                        "INSERT INTO `$FTS_TABLE` (variantId, nodeId, conversationId, assistantId, titleTokens, contentTokens) VALUES (?, '', ?, ?, ?, '')"
-                    ) { ins ->
-                        for (c in conversations) {
-                            val tokens = CjkSearchNormalizer.normalizeForIndex(c.title)
-                            if (tokens.isNotEmpty()) {
-                                ins.reset()
-                                ins.bindText(1, titleRowId(c.id))
-                                ins.bindText(2, c.id)
-                                ins.bindText(3, c.assistantId)
-                                ins.bindText(4, tokens)
-                                ins.step()
+                        val ftsRowId = lastInsertRowId()
+                        if (ftsRowId > 0L) {
+                            usePrepared(
+                                "INSERT OR REPLACE INTO `$FTS_MAP_TABLE` (`docKey`, `ftsRowId`, `nodeId`, `conversationId`, `assistantId`) VALUES (?, ?, '', ?, ?)"
+                            ) { mIns ->
+                                mIns.bindText(1, docKey)
+                                mIns.bindLong(2, ftsRowId)
+                                mIns.bindText(3, c.id)
+                                mIns.bindText(4, c.assistantId)
+                                mIns.step()
                             }
                         }
                     }
                 }
-                if (variants.isNotEmpty()) {
-                    usePrepared("DELETE FROM `$FTS_TABLE` WHERE variantId = ?") { del ->
-                        for (v in variants) {
-                            del.reset()
-                            del.bindText(1, v.id)
-                            del.step()
+                for ((v, assistantId, tokens) in preparedVars) {
+                    deleteByDocKeyFast(v.id)
+                    if (tokens.isNotEmpty()) {
+                        usePrepared(
+                            "INSERT INTO `$FTS_TABLE` (variantId, nodeId, conversationId, assistantId, titleTokens, contentTokens) VALUES (?, ?, ?, ?, '', ?)"
+                        ) { ins ->
+                            ins.bindText(1, v.id)
+                            ins.bindText(2, v.nodeId)
+                            ins.bindText(3, v.conversationId)
+                            ins.bindText(4, assistantId)
+                            ins.bindText(5, tokens)
+                            ins.step()
                         }
-                    }
-                    usePrepared(
-                        "INSERT INTO `$FTS_TABLE` (variantId, nodeId, conversationId, assistantId, titleTokens, contentTokens) VALUES (?, ?, ?, ?, '', ?)"
-                    ) { ins ->
-                        for (v in variants) {
-                            val tokens = CjkSearchNormalizer.normalizeForIndex(v.plainText)
-                            val assistantId = assistantIdByConv[v.conversationId].orEmpty()
-                            if (tokens.isNotEmpty()) {
-                                ins.reset()
-                                ins.bindText(1, v.id)
-                                ins.bindText(2, v.nodeId)
-                                ins.bindText(3, v.conversationId)
-                                ins.bindText(4, assistantId)
-                                ins.bindText(5, tokens)
-                                ins.step()
+                        val ftsRowId = lastInsertRowId()
+                        if (ftsRowId > 0L) {
+                            usePrepared(
+                                "INSERT OR REPLACE INTO `$FTS_MAP_TABLE` (`docKey`, `ftsRowId`, `nodeId`, `conversationId`, `assistantId`) VALUES (?, ?, ?, ?, ?)"
+                            ) { mIns ->
+                                mIns.bindText(1, v.id)
+                                mIns.bindLong(2, ftsRowId)
+                                mIns.bindText(3, v.nodeId)
+                                mIns.bindText(4, v.conversationId)
+                                mIns.bindText(5, assistantId)
+                                mIns.step()
                             }
                         }
                     }
@@ -190,31 +322,56 @@ class SearchIndexManager(
 
     suspend fun deleteConversation(conversationId: String) = withContext(Dispatchers.IO) {
         db.useWriterConnection { transactor ->
-            transactor.usePrepared("DELETE FROM `$FTS_TABLE` WHERE conversationId = ?") { stmt ->
-                stmt.bindText(1, conversationId)
-                stmt.step()
+            transactor.immediateTransaction {
+                val rowIds = usePrepared("SELECT `ftsRowId` FROM `$FTS_MAP_TABLE` WHERE `conversationId` = ?") { q ->
+                    q.bindText(1, conversationId)
+                    buildList { while (q.step()) add(q.getLong(0)) }
+                }
+                if (rowIds.isNotEmpty()) {
+                    usePrepared("DELETE FROM `$FTS_TABLE` WHERE `rowid` = ?") { del ->
+                        for (rid in rowIds) {
+                            del.reset()
+                            del.bindLong(1, rid)
+                            del.step()
+                        }
+                    }
+                    usePrepared("DELETE FROM `$FTS_MAP_TABLE` WHERE `conversationId` = ?") { del ->
+                        del.bindText(1, conversationId)
+                        del.step()
+                    }
+                }
             }
         }
     }
 
-    suspend fun deleteNode(nodeId: String) = withContext(Dispatchers.IO) {
-        db.useWriterConnection { transactor ->
-            transactor.usePrepared("DELETE FROM `$FTS_TABLE` WHERE nodeId = ?") { stmt ->
-                stmt.bindText(1, nodeId)
-                stmt.step()
-            }
-        }
-    }
+    suspend fun deleteNode(nodeId: String) = deleteNodes(listOf(nodeId))
 
     suspend fun deleteNodes(nodeIds: List<String>) = withContext(Dispatchers.IO) {
         if (nodeIds.isEmpty()) return@withContext
         db.useWriterConnection { transactor ->
             transactor.immediateTransaction {
-                usePrepared("DELETE FROM `$FTS_TABLE` WHERE nodeId = ?") { stmt ->
+                val rowIds = mutableListOf<Long>()
+                usePrepared("SELECT `ftsRowId` FROM `$FTS_MAP_TABLE` WHERE `nodeId` = ?") { q ->
                     for (nodeId in nodeIds) {
-                        stmt.reset()
-                        stmt.bindText(1, nodeId)
-                        stmt.step()
+                        q.reset()
+                        q.bindText(1, nodeId)
+                        while (q.step()) rowIds += q.getLong(0)
+                    }
+                }
+                if (rowIds.isNotEmpty()) {
+                    usePrepared("DELETE FROM `$FTS_TABLE` WHERE `rowid` = ?") { del ->
+                        for (rid in rowIds) {
+                            del.reset()
+                            del.bindLong(1, rid)
+                            del.step()
+                        }
+                    }
+                    usePrepared("DELETE FROM `$FTS_MAP_TABLE` WHERE `nodeId` = ?") { del ->
+                        for (nodeId in nodeIds) {
+                            del.reset()
+                            del.bindText(1, nodeId)
+                            del.step()
+                        }
                     }
                 }
             }
@@ -226,12 +383,26 @@ class SearchIndexManager(
         newAssistantId: String
     ) = withContext(Dispatchers.IO) {
         db.useWriterConnection { transactor ->
-            transactor.usePrepared(
-                "UPDATE `$FTS_TABLE` SET assistantId = ? WHERE conversationId = ?"
-            ) { stmt ->
-                stmt.bindText(1, newAssistantId)
-                stmt.bindText(2, conversationId)
-                stmt.step()
+            transactor.immediateTransaction {
+                val rowIds = usePrepared("SELECT `ftsRowId` FROM `$FTS_MAP_TABLE` WHERE `conversationId` = ?") { q ->
+                    q.bindText(1, conversationId)
+                    buildList { while (q.step()) add(q.getLong(0)) }
+                }
+                if (rowIds.isNotEmpty()) {
+                    usePrepared("UPDATE `$FTS_TABLE` SET `assistantId` = ? WHERE `rowid` = ?") { upd ->
+                        for (rid in rowIds) {
+                            upd.reset()
+                            upd.bindText(1, newAssistantId)
+                            upd.bindLong(2, rid)
+                            upd.step()
+                        }
+                    }
+                    usePrepared("UPDATE `$FTS_MAP_TABLE` SET `assistantId` = ? WHERE `conversationId` = ?") { upd ->
+                        upd.bindText(1, newAssistantId)
+                        upd.bindText(2, conversationId)
+                        upd.step()
+                    }
+                }
             }
         }
     }
@@ -241,12 +412,26 @@ class SearchIndexManager(
         toAssistantId: String
     ) = withContext(Dispatchers.IO) {
         db.useWriterConnection { transactor ->
-            transactor.usePrepared(
-                "UPDATE `$FTS_TABLE` SET assistantId = ? WHERE assistantId = ?"
-            ) { stmt ->
-                stmt.bindText(1, toAssistantId)
-                stmt.bindText(2, fromAssistantId)
-                stmt.step()
+            transactor.immediateTransaction {
+                val rowIds = usePrepared("SELECT `ftsRowId` FROM `$FTS_MAP_TABLE` WHERE `assistantId` = ?") { q ->
+                    q.bindText(1, fromAssistantId)
+                    buildList { while (q.step()) add(q.getLong(0)) }
+                }
+                if (rowIds.isNotEmpty()) {
+                    usePrepared("UPDATE `$FTS_TABLE` SET `assistantId` = ? WHERE `rowid` = ?") { upd ->
+                        for (rid in rowIds) {
+                            upd.reset()
+                            upd.bindText(1, toAssistantId)
+                            upd.bindLong(2, rid)
+                            upd.step()
+                        }
+                    }
+                    usePrepared("UPDATE `$FTS_MAP_TABLE` SET `assistantId` = ? WHERE `assistantId` = ?") { upd ->
+                        upd.bindText(1, toAssistantId)
+                        upd.bindText(2, fromAssistantId)
+                        upd.step()
+                    }
+                }
             }
         }
     }
@@ -271,6 +456,18 @@ class SearchIndexManager(
     suspend fun ensureIndexUpToDate() = withContext(Dispatchers.IO) {
         val currentVersion = uiPrefs?.ftsIndexVersion?.value ?: 0
         if (currentVersion >= CURRENT_FTS_INDEX_VERSION) {
+            // Self-heal fts_doc_map if empty while FTS5 has rows
+            val ftsCount = runCatching { countFtsRows() }.getOrDefault(0)
+            val mapCount = runCatching { countMapRows() }.getOrDefault(0)
+            if (ftsCount > 0 && mapCount == 0) {
+                runCatching {
+                    db.useWriterConnection { transactor ->
+                        transactor.immediateTransaction {
+                            execSQL(OnlyChatDatabase.POPULATE_FTS_MAP_SQL)
+                        }
+                    }
+                }
+            }
             refreshIndexCount()
             return@withContext
         }
@@ -295,29 +492,41 @@ class SearchIndexManager(
                 db.useWriterConnection { transactor ->
                     transactor.immediateTransaction {
                         execSQL("DELETE FROM `$FTS_TABLE`")
+                        execSQL("DELETE FROM `$FTS_MAP_TABLE`")
                     }
                 }
 
                 var processed = 0
 
                 conversations.chunked(INDEX_BATCH_SIZE).forEach { chunk ->
+                    val tokenized = chunk.map { c -> Triple(c, titleRowId(c.id), CjkSearchNormalizer.normalizeForIndex(c.title)) }
                     db.useWriterConnection { transactor ->
                         transactor.immediateTransaction {
-                            usePrepared(
-                                "INSERT INTO `$FTS_TABLE` (variantId, nodeId, conversationId, assistantId, titleTokens, contentTokens) VALUES (?, '', ?, ?, ?, '')"
-                            ) { ins ->
-                                for (c in chunk) {
-                                    val tokens = CjkSearchNormalizer.normalizeForIndex(c.title)
-                                    if (tokens.isNotEmpty()) {
-                                        ins.reset()
-                                        ins.bindText(1, titleRowId(c.id))
+                            for ((c, docKey, tokens) in tokenized) {
+                                if (tokens.isNotEmpty()) {
+                                    usePrepared(
+                                        "INSERT INTO `$FTS_TABLE` (variantId, nodeId, conversationId, assistantId, titleTokens, contentTokens) VALUES (?, '', ?, ?, ?, '')"
+                                    ) { ins ->
+                                        ins.bindText(1, docKey)
                                         ins.bindText(2, c.id)
                                         ins.bindText(3, c.assistantId)
                                         ins.bindText(4, tokens)
                                         ins.step()
                                     }
-                                    processed++
+                                    val ftsRowId = lastInsertRowId()
+                                    if (ftsRowId > 0L) {
+                                        usePrepared(
+                                            "INSERT OR REPLACE INTO `$FTS_MAP_TABLE` (`docKey`, `ftsRowId`, `nodeId`, `conversationId`, `assistantId`) VALUES (?, ?, '', ?, ?)"
+                                        ) { mIns ->
+                                            mIns.bindText(1, docKey)
+                                            mIns.bindLong(2, ftsRowId)
+                                            mIns.bindText(3, c.id)
+                                            mIns.bindText(4, c.assistantId)
+                                            mIns.step()
+                                        }
+                                    }
                                 }
+                                processed++
                             }
                         }
                     }
@@ -329,15 +538,14 @@ class SearchIndexManager(
                 while (true) {
                     val page = db.messageDao().getVariantsForIndexAfter(lastVariantId, INDEX_BATCH_SIZE)
                     if (page.isEmpty()) break
+                    val tokenized = page.map { row -> row to CjkSearchNormalizer.normalizeForIndex(row.plainText) }
                     db.useWriterConnection { transactor ->
                         transactor.immediateTransaction {
-                            usePrepared(
-                                "INSERT INTO `$FTS_TABLE` (variantId, nodeId, conversationId, assistantId, titleTokens, contentTokens) VALUES (?, ?, ?, ?, '', ?)"
-                            ) { ins ->
-                                for (row in page) {
-                                    val tokens = CjkSearchNormalizer.normalizeForIndex(row.plainText)
-                                    if (tokens.isNotEmpty()) {
-                                        ins.reset()
+                            for ((row, tokens) in tokenized) {
+                                if (tokens.isNotEmpty()) {
+                                    usePrepared(
+                                        "INSERT INTO `$FTS_TABLE` (variantId, nodeId, conversationId, assistantId, titleTokens, contentTokens) VALUES (?, ?, ?, ?, '', ?)"
+                                    ) { ins ->
                                         ins.bindText(1, row.variantId)
                                         ins.bindText(2, row.nodeId)
                                         ins.bindText(3, row.conversationId)
@@ -345,8 +553,21 @@ class SearchIndexManager(
                                         ins.bindText(5, tokens)
                                         ins.step()
                                     }
-                                    processed++
+                                    val ftsRowId = lastInsertRowId()
+                                    if (ftsRowId > 0L) {
+                                        usePrepared(
+                                            "INSERT OR REPLACE INTO `$FTS_MAP_TABLE` (`docKey`, `ftsRowId`, `nodeId`, `conversationId`, `assistantId`) VALUES (?, ?, ?, ?, ?)"
+                                        ) { mIns ->
+                                            mIns.bindText(1, row.variantId)
+                                            mIns.bindLong(2, ftsRowId)
+                                            mIns.bindText(3, row.nodeId)
+                                            mIns.bindText(4, row.conversationId)
+                                            mIns.bindText(5, row.assistantId)
+                                            mIns.step()
+                                        }
+                                    }
                                 }
+                                processed++
                             }
                         }
                     }
@@ -377,6 +598,14 @@ class SearchIndexManager(
     private suspend fun countFtsRows(): Int {
         return db.useReaderConnection { transactor ->
             transactor.usePrepared("SELECT COUNT(*) FROM `$FTS_TABLE`") { stmt ->
+                if (stmt.step()) stmt.getLong(0).toInt() else 0
+            }
+        }
+    }
+
+    private suspend fun countMapRows(): Int {
+        return db.useReaderConnection { transactor ->
+            transactor.usePrepared("SELECT COUNT(*) FROM `$FTS_MAP_TABLE`") { stmt ->
                 if (stmt.step()) stmt.getLong(0).toInt() else 0
             }
         }
@@ -699,6 +928,7 @@ class SearchIndexManager(
         updatedAt = updatedAt,
         assistantId = assistantId,
         activeProviderId = activeProviderId,
-        activeModelId = activeModelId
+        activeModelId = activeModelId,
+        isResearchMode = isResearchMode
     )
 }

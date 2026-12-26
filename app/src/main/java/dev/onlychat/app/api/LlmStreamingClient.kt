@@ -125,7 +125,7 @@ class LlmStreamingClient {
             url = PolicyMerger.redactUrlSecrets(built.url),
             method = built.method,
             requestHeaders = PolicyMerger.redactHeaders(built.headers),
-            requestBody = built.bodyJson
+            requestBody = PolicyMerger.stripBase64ForWireTrace(built.bodyJson)
         )
         emit(StreamEvent.WirePrepared(wireTrace))
 

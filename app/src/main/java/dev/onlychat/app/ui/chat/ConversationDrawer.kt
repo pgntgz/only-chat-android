@@ -111,11 +111,13 @@ fun ConversationDrawerContent(
     onEditAssistant: (String) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onNewConversation: () -> Unit,
+    onNewResearchConversation: () -> Unit = {},
     onSelectConversation: (String) -> Unit,
     onTogglePin: (String, Boolean) -> Unit,
     onRenameConversation: (String, String) -> Unit,
     onRegenerateTitle: (String) -> Unit,
     onMoveConversation: (String, String) -> Unit,
+    onCopyConversation: (String, String, Boolean) -> Unit = { _, _, _ -> },
     onRequestDelete: (ConversationSummary) -> Unit,
     onOpenAssistants: () -> Unit,
     onOpenSearch: () -> Unit,
@@ -207,31 +209,64 @@ fun ConversationDrawerContent(
                     }
                 }
 
-                ExtendedFloatingActionButton(
-                    onClick = {
-                        haptics.confirm()
-                        onNewConversation()
-                    },
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    elevation = FloatingActionButtonDefaults.elevation(
-                        defaultElevation = 0.dp,
-                        pressedElevation = 0.dp
-                    ),
-                    shape = RoundedCornerShape(16.dp),
-                    icon = {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_edit_square),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    },
-                    text = { Text("新对话") },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ExtendedFloatingActionButton(
+                        onClick = {
+                            haptics.confirm()
+                            onNewConversation()
+                        },
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        elevation = FloatingActionButtonDefaults.elevation(
+                            defaultElevation = 0.dp,
+                            pressedElevation = 0.dp
+                        ),
+                        shape = RoundedCornerShape(16.dp),
+                        icon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_edit_square),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        },
+                        text = { Text("新对话", maxLines = 1) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                    )
+                    Surface(
+                        onClick = {
+                            haptics.confirm()
+                            onNewResearchConversation()
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
+                        modifier = Modifier.height(46.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_public),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "研究",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
 
                 // Clean clickable trigger to dedicated full-page SearchScreen
                 Surface(
@@ -469,36 +504,18 @@ fun ConversationDrawerContent(
     }
 
     movingSummary?.let { summary ->
-        AlertDialog(
-            onDismissRequest = { movingSummary = null },
-            title = { Text("移动到角色") },
-            text = {
-                LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
-                    items(assistants, key = { it.id }) { assistant ->
-                        ListItem(
-                            leadingContent = {
-                                RadioButton(
-                                    selected = summary.assistantId == assistant.id,
-                                    onClick = null
-                                )
-                            },
-                            headlineContent = { Text(assistant.name) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    haptics.confirm()
-                                    onMoveConversation(summary.id, assistant.id)
-                                    movingSummary = null
-                                }
-                        )
-                    }
-                }
+        TransferConversationSheet(
+            conversationTitle = summary.title,
+            currentAssistantId = summary.assistantId,
+            assistants = assistants,
+            convCountByAssistant = convCountByAssistant,
+            onConfirmMove = { targetAssistantId ->
+                onMoveConversation(summary.id, targetAssistantId)
             },
-            confirmButton = {
-                TextButton(onClick = { movingSummary = null }) {
-                    Text("取消")
-                }
-            }
+            onConfirmCopy = { targetAssistantId, keepPromptOverride ->
+                onCopyConversation(summary.id, targetAssistantId, keepPromptOverride)
+            },
+            onDismiss = { movingSummary = null }
         )
     }
 }
@@ -736,13 +753,32 @@ private fun DrawerConversationRow(
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = summary.title,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = summary.title,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (summary.isResearchMode) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.tertiaryContainer
+                            ) {
+                                Text(
+                                    text = "研究",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                    }
                     if (summary.preview.isNotBlank()) {
                         Text(
                             text = summary.preview,
@@ -814,7 +850,7 @@ private fun DrawerConversationRow(
                         modifier = Modifier.size(22.dp)
                     )
                 },
-                text = { Text("移动到其他角色") },
+                text = { Text("转移 / 复制到角色") },
                 onClick = {
                     menuExpanded = false
                     haptics.tick()

@@ -130,6 +130,12 @@ fun OnlyChatApp(
                         launchSingleTop = true
                     }
                 },
+                onStartNewResearch = {
+                    viewModel.newResearchConversation()
+                    navController.navigate("chat") {
+                        launchSingleTop = true
+                    }
+                },
                 onOpenConversation = { id ->
                     viewModel.selectConversation(id, targetNodeId = null)
                     navController.navigate("chat") {
@@ -188,7 +194,7 @@ fun OnlyChatApp(
                 runCatching { WebSearchMode.valueOf(webSearchModeRaw) }.getOrDefault(WebSearchMode.OFF)
             }
             val appWebSearchEngine = remember(webSearchEngineRaw) {
-                runCatching { WebSearchEngine.valueOf(webSearchEngineRaw) }.getOrDefault(WebSearchEngine.SEARXNG)
+                runCatching { WebSearchEngine.valueOf(webSearchEngineRaw) }.getOrDefault(WebSearchEngine.DUCKDUCKGO)
             }
             ChatScreen(
                 state = uiState,
@@ -210,6 +216,8 @@ fun OnlyChatApp(
                 onSelectConversation = { id -> viewModel.selectConversation(id, targetNodeId = null) },
                 onConsumePendingJumpNode = viewModel::consumePendingJumpNode,
                 onNewConversation = viewModel::newConversation,
+                onNewResearchConversation = viewModel::newResearchConversation,
+                onToggleResearchMode = viewModel::toggleActiveConversationResearchMode,
                 onDeleteConversation = viewModel::deleteConversation,
                 onTogglePin = viewModel::togglePin,
                 onRenameConversation = viewModel::renameConversation,
@@ -231,12 +239,14 @@ fun OnlyChatApp(
                 onToggleModelFavorite = viewModel::toggleModelFavorite,
                 onSavePolicy = viewModel::updateSessionPolicy,
                 onSaveSystemPrompt = viewModel::updateSystemPrompt,
+                onSavePromptConfig = viewModel::updatePromptConfig,
                 onInspectWire = viewModel::openWireInspector,
                 onCloseWireInspector = viewModel::closeWireInspector,
                 onClearBanner = viewModel::clearBanner,
                 onSelectAssistant = viewModel::selectAssistantFilter,
                 onEditAssistant = { id -> navController.navigate("assistant/$id") },
                 onMoveConversation = viewModel::moveConversationToAssistant,
+                onCopyConversation = viewModel::copyConversationToAssistant,
                 onOpenAssistants = { navController.navigate(SettingsRoutes.ASSISTANTS) },
                 onOpenSearch = { navController.navigate("search") },
                 onOpenHome = {
@@ -439,8 +449,14 @@ fun OnlyChatApp(
             val webSearchApiKey by uiPrefs.webSearchApiKey.collectAsStateWithLifecycle()
             val webSearchMaxResults by uiPrefs.webSearchMaxResults.collectAsStateWithLifecycle()
             val webSearchRewriteQuery by uiPrefs.webSearchRewriteQuery.collectAsStateWithLifecycle()
+            val researchMaxRounds by uiPrefs.researchMaxRounds.collectAsStateWithLifecycle()
+            val researchFetchPages by uiPrefs.researchFetchPages.collectAsStateWithLifecycle()
+            val researchUseAuxPlanner by uiPrefs.researchUseAuxPlanner.collectAsStateWithLifecycle()
+            val remoteMcpUrl by uiPrefs.remoteMcpUrl.collectAsStateWithLifecycle()
+            val remoteMcpAuthHeader by uiPrefs.remoteMcpAuthHeader.collectAsStateWithLifecycle()
+            val remoteMcpToolName by uiPrefs.remoteMcpToolName.collectAsStateWithLifecycle()
             val webSearchEngine = remember(webSearchEngineRaw) {
-                runCatching { WebSearchEngine.valueOf(webSearchEngineRaw) }.getOrDefault(WebSearchEngine.SEARXNG)
+                runCatching { WebSearchEngine.valueOf(webSearchEngineRaw) }.getOrDefault(WebSearchEngine.DUCKDUCKGO)
             }
             ChatContextSettingsScreen(
                 enterToSend = enterToSend,
@@ -455,6 +471,12 @@ fun OnlyChatApp(
                 webSearchApiKey = webSearchApiKey,
                 webSearchMaxResults = webSearchMaxResults,
                 webSearchRewriteQuery = webSearchRewriteQuery,
+                researchMaxRounds = researchMaxRounds,
+                researchFetchPages = researchFetchPages,
+                researchUseAuxPlanner = researchUseAuxPlanner,
+                remoteMcpUrl = remoteMcpUrl,
+                remoteMcpAuthHeader = remoteMcpAuthHeader,
+                remoteMcpToolName = remoteMcpToolName,
                 focusKey = entry.arguments?.getString("focus"),
                 onEnterToSendChange = uiPrefs::setEnterToSend,
                 onAutoScrollChange = uiPrefs::setAutoScrollStreaming,
@@ -468,7 +490,14 @@ fun OnlyChatApp(
                 onWebSearchApiKeyChange = uiPrefs::setWebSearchApiKey,
                 onWebSearchMaxResultsChange = uiPrefs::setWebSearchMaxResults,
                 onWebSearchRewriteQueryChange = uiPrefs::setWebSearchRewriteQuery,
+                onResearchMaxRoundsChange = uiPrefs::setResearchMaxRounds,
+                onResearchFetchPagesChange = uiPrefs::setResearchFetchPages,
+                onResearchUseAuxPlannerChange = uiPrefs::setResearchUseAuxPlanner,
+                onRemoteMcpUrlChange = uiPrefs::setRemoteMcpUrl,
+                onRemoteMcpAuthHeaderChange = uiPrefs::setRemoteMcpAuthHeader,
+                onRemoteMcpToolNameChange = uiPrefs::setRemoteMcpToolName,
                 onTestWebSearch = viewModel::testWebSearch,
+                onTestRemoteMcp = viewModel::testRemoteMcp,
                 onBack = { navController.popBackStack() }
             )
         }

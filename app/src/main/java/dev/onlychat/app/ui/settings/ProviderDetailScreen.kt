@@ -17,7 +17,11 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -60,6 +64,9 @@ import dev.onlychat.app.api.FetchedModel
 import dev.onlychat.app.data.db.ModelPresetEntity
 import dev.onlychat.app.data.db.ProviderEntity
 import dev.onlychat.app.data.model.ModelIdGenerator
+import dev.onlychat.app.data.model.ProviderPreset
+import dev.onlychat.app.data.model.ProviderPresetCatalog
+import dev.onlychat.app.data.model.ProviderPresetCategory
 import dev.onlychat.app.data.model.ProviderType
 import dev.onlychat.app.ui.common.BrandBadge
 import dev.onlychat.app.ui.common.SegmentedChoice
@@ -106,6 +113,8 @@ fun ProviderDetailScreen(
     var baseUrl by remember(initial.id) { mutableStateOf(initial.baseUrl) }
     var apiKey by remember(initial.id) { mutableStateOf(initial.apiKey) }
     var showKey by remember { mutableStateOf(false) }
+    var presetDropdownExpanded by remember { mutableStateOf(false) }
+    var selectedPreset by remember(initial.id) { mutableStateOf<ProviderPreset?>(null) }
 
     var newModelId by remember { mutableStateOf("") }
     var fetchState by remember { mutableStateOf<String?>(null) }
@@ -175,6 +184,102 @@ fun ProviderDetailScreen(
                                 .padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
+                            if (isNew) {
+                                ExposedDropdownMenuBox(
+                                    expanded = presetDropdownExpanded,
+                                    onExpandedChange = {
+                                        haptics.tick()
+                                        presetDropdownExpanded = it
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    OutlinedTextField(
+                                        value = selectedPreset?.name ?: "选择常用服务商预设（自动填充地址）",
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        label = { Text("快速选择服务商") },
+                                        leadingIcon = {
+                                            selectedPreset?.let { preset ->
+                                                BrandBadge(
+                                                    modelId = null,
+                                                    providerType = preset.type,
+                                                    providerName = preset.name,
+                                                    size = 20.dp
+                                                )
+                                            } ?: Icon(
+                                                painter = painterResource(R.drawable.ic_dns),
+                                                contentDescription = null,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = presetDropdownExpanded)
+                                        },
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                                            .fillMaxWidth()
+                                    )
+                                    ExposedDropdownMenu(
+                                        expanded = presetDropdownExpanded,
+                                        onDismissRequest = { presetDropdownExpanded = false },
+                                        modifier = Modifier.heightIn(max = 420.dp)
+                                    ) {
+                                        ProviderPresetCategory.entries.forEach { category ->
+                                            val itemsInCat = ProviderPresetCatalog.ALL.filter { it.category == category }
+                                            if (itemsInCat.isEmpty()) return@forEach
+                                            DropdownMenuItem(
+                                                enabled = false,
+                                                text = {
+                                                    Text(
+                                                        text = category.label,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    )
+                                                },
+                                                onClick = {}
+                                            )
+                                            itemsInCat.forEach { preset ->
+                                                DropdownMenuItem(
+                                                    leadingIcon = {
+                                                        BrandBadge(
+                                                            modelId = null,
+                                                            providerType = preset.type,
+                                                            providerName = preset.name,
+                                                            size = 22.dp
+                                                        )
+                                                    },
+                                                    text = {
+                                                        Column {
+                                                            Text(
+                                                                text = preset.name,
+                                                                style = MaterialTheme.typography.bodyMedium,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            Text(
+                                                                text = preset.tag,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    },
+                                                    onClick = {
+                                                        haptics.confirm()
+                                                        selectedPreset = preset
+                                                        name = preset.name
+                                                        type = preset.type
+                                                        baseUrl = preset.baseUrl
+                                                        presetDropdownExpanded = false
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             OutlinedTextField(
                                 value = name,
                                 onValueChange = { name = it },

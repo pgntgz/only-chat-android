@@ -87,6 +87,7 @@ import dev.onlychat.app.data.db.ProviderEntity
 import dev.onlychat.app.data.model.ThinkingCapabilityRegistry
 import dev.onlychat.app.data.model.CitationSource
 import dev.onlychat.app.data.prefs.AppColorPreset
+import dev.onlychat.app.data.websearch.RemoteMcpTool
 import dev.onlychat.app.data.websearch.WebSearchConfig
 import dev.onlychat.app.data.websearch.WebSearchEngine
 import dev.onlychat.app.data.prefs.AuxThinkingMode
@@ -1205,11 +1206,17 @@ fun ChatContextSettingsScreen(
     contextTokenLimit: Int,
     cacheFriendlyTrimming: Boolean = true,
     compactPrompt: String,
-    webSearchEngine: WebSearchEngine = WebSearchEngine.SEARXNG,
+    webSearchEngine: WebSearchEngine = WebSearchEngine.DUCKDUCKGO,
     webSearchBaseUrl: String = "",
     webSearchApiKey: String = "",
     webSearchMaxResults: Int = 5,
     webSearchRewriteQuery: Boolean = true,
+    researchMaxRounds: Int = 3,
+    researchFetchPages: Boolean = true,
+    researchUseAuxPlanner: Boolean = true,
+    remoteMcpUrl: String = WebSearchEngine.REMOTE_MCP.defaultBaseUrl,
+    remoteMcpAuthHeader: String = "",
+    remoteMcpToolName: String = "",
     focusKey: String?,
     onEnterToSendChange: (Boolean) -> Unit,
     onAutoScrollChange: (Boolean) -> Unit,
@@ -1223,7 +1230,14 @@ fun ChatContextSettingsScreen(
     onWebSearchApiKeyChange: (String) -> Unit = {},
     onWebSearchMaxResultsChange: (Int) -> Unit = {},
     onWebSearchRewriteQueryChange: (Boolean) -> Unit = {},
+    onResearchMaxRoundsChange: (Int) -> Unit = {},
+    onResearchFetchPagesChange: (Boolean) -> Unit = {},
+    onResearchUseAuxPlannerChange: (Boolean) -> Unit = {},
+    onRemoteMcpUrlChange: (String) -> Unit = {},
+    onRemoteMcpAuthHeaderChange: (String) -> Unit = {},
+    onRemoteMcpToolNameChange: (String) -> Unit = {},
     onTestWebSearch: (suspend (WebSearchConfig, String) -> Result<List<CitationSource>>)? = null,
+    onTestRemoteMcp: (suspend (String, String) -> Result<Pair<String, List<RemoteMcpTool>>>)? = null,
     onBack: () -> Unit
 ) {
     val haptics = rememberHaptics()
@@ -1232,6 +1246,9 @@ fun ChatContextSettingsScreen(
     var showCustomTokenLimitDialog by remember { mutableStateOf(false) }
     var testingSearch by remember { mutableStateOf(false) }
     var searchTestResult by remember { mutableStateOf<String?>(null) }
+    var testingMcp by remember { mutableStateOf(false) }
+    var mcpTestResult by remember { mutableStateOf<String?>(null) }
+    var discoveredMcpTools by remember { mutableStateOf<List<RemoteMcpTool>>(emptyList()) }
 
     SettingsSubScaffold(
         title = "对话与上下文",
@@ -1416,7 +1433,7 @@ fun ChatContextSettingsScreen(
 
             item(key = "web_search_group") {
                 HighlightableSettingBox("web_search_config", focusKey) {
-                    SettingsGroup(title = "应用内置联网搜索（前置检索）") {
+                    SettingsGroup(title = "联网搜索与深度研究（含远程研究 MCP）") {
                         item {
                             Column(
                                 modifier = Modifier
@@ -1425,7 +1442,7 @@ fun ChatContextSettingsScreen(
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Text(
-                                    text = "搜索引擎后端",
+                                    text = "检索后端（免 Key 开箱即用 / 远程研究 MCP / 自建）",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -1450,34 +1467,121 @@ fun ChatContextSettingsScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                OutlinedTextField(
-                                    value = webSearchBaseUrl,
-                                    onValueChange = onWebSearchBaseUrlChange,
-                                    label = {
-                                        Text(
-                                            if (webSearchEngine == WebSearchEngine.SEARXNG) "SearXNG 实例地址（必填）"
-                                            else "自定义端点（留空用默认）"
-                                        )
-                                    },
-                                    placeholder = { Text(webSearchEngine.defaultBaseUrl) },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                if (webSearchEngine.requiresApiKey) {
+
+                                if (webSearchEngine == WebSearchEngine.REMOTE_MCP) {
                                     OutlinedTextField(
-                                        value = webSearchApiKey,
-                                        onValueChange = onWebSearchApiKeyChange,
-                                        label = { Text("${webSearchEngine.label} API Key") },
+                                        value = remoteMcpUrl,
+                                        onValueChange = onRemoteMcpUrlChange,
+                                        label = { Text("远程 Streamable HTTP MCP 端点 URL") },
+                                        placeholder = { Text("https://mcp.exa.ai/mcp") },
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth()
                                     )
+                                    OutlinedTextField(
+                                        value = remoteMcpAuthHeader,
+                                        onValueChange = onRemoteMcpAuthHeaderChange,
+                                        label = { Text("Authorization / Bearer Token（公共端点可留空）") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    if (onTestRemoteMcp != null) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            FilledTonalButton(
+                                                enabled = !testingMcp && remoteMcpUrl.isNotBlank(),
+                                                onClick = {
+                                                    haptics.tick()
+                                                    testingMcp = true
+                                                    mcpTestResult = null
+                                                    scope.launch {
+                                                        val res = onTestRemoteMcp(remoteMcpUrl, remoteMcpAuthHeader)
+                                                        testingMcp = false
+                                                        res.onSuccess { (serverName, tools) ->
+                                                            discoveredMcpTools = tools
+                                                            mcpTestResult = "已连接「$serverName」，发现 ${tools.size} 个只读工具"
+                                                        }.onFailure { err ->
+                                                            mcpTestResult = "连接失败：${err.message ?: "未知错误"}"
+                                                        }
+                                                    }
+                                                }
+                                            ) {
+                                                Text(if (testingMcp) "握手中…" else "测试 MCP 并拉取工具")
+                                            }
+                                            mcpTestResult?.let { msg ->
+                                                Text(
+                                                    text = msg,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (msg.startsWith("已连接")) MaterialTheme.colorScheme.primary
+                                                    else MaterialTheme.colorScheme.error,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (discoveredMcpTools.isNotEmpty()) {
+                                        Text(
+                                            text = "指定优先调用的工具（不选则自动匹配 search 类工具）",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Row(
+                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            FilterChip(
+                                                selected = remoteMcpToolName.isBlank(),
+                                                onClick = {
+                                                    haptics.tick()
+                                                    onRemoteMcpToolNameChange("")
+                                                },
+                                                label = { Text("自动匹配") }
+                                            )
+                                            discoveredMcpTools.forEach { t ->
+                                                FilterChip(
+                                                    selected = remoteMcpToolName == t.name,
+                                                    onClick = {
+                                                        haptics.tick()
+                                                        onRemoteMcpToolNameChange(t.name)
+                                                    },
+                                                    label = { Text(t.name) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    OutlinedTextField(
+                                        value = webSearchBaseUrl,
+                                        onValueChange = onWebSearchBaseUrlChange,
+                                        label = {
+                                            Text(
+                                                if (webSearchEngine == WebSearchEngine.SEARXNG) "SearXNG 实例地址（必填）"
+                                                else "自定义端点（留空用默认）"
+                                            )
+                                        },
+                                        placeholder = { Text(webSearchEngine.defaultBaseUrl) },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    if (webSearchEngine.requiresApiKey) {
+                                        OutlinedTextField(
+                                            value = webSearchApiKey,
+                                            onValueChange = onWebSearchApiKeyChange,
+                                            label = { Text("${webSearchEngine.label} API Key") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
                                 }
+
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Text(
-                                        text = "结果条数",
+                                        text = "单次检索条数",
                                         style = MaterialTheme.typography.bodyMedium,
                                         modifier = Modifier.weight(1f)
                                     )
@@ -1489,6 +1593,26 @@ fun ChatContextSettingsScreen(
                                                 onWebSearchMaxResultsChange(n)
                                             },
                                             label = { Text("$n") }
+                                        )
+                                    }
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "深度研究最大轮数",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    listOf(2, 3, 4, 5).forEach { r ->
+                                        FilterChip(
+                                            selected = researchMaxRounds == r,
+                                            onClick = {
+                                                haptics.tick()
+                                                onResearchMaxRoundsChange(r)
+                                            },
+                                            label = { Text("${r} 轮") }
                                         )
                                     }
                                 }
@@ -1509,10 +1633,13 @@ fun ChatContextSettingsScreen(
                                                     baseUrl = webSearchBaseUrl,
                                                     apiKey = webSearchApiKey,
                                                     maxResults = webSearchMaxResults,
-                                                    rewriteQueryWithAux = webSearchRewriteQuery
+                                                    rewriteQueryWithAux = webSearchRewriteQuery,
+                                                    mcpUrl = remoteMcpUrl,
+                                                    mcpAuthHeader = remoteMcpAuthHeader,
+                                                    mcpToolName = remoteMcpToolName
                                                 )
                                                 scope.launch {
-                                                    val res = onTestWebSearch(cfg, "OnlyChat Android")
+                                                    val res = onTestWebSearch(cfg, "Kotlin Coroutines")
                                                     testingSearch = false
                                                     searchTestResult = res.fold(
                                                         onSuccess = { list -> "连通成功，返回 ${list.size} 条结果" },
@@ -1521,7 +1648,7 @@ fun ChatContextSettingsScreen(
                                                 }
                                             }
                                         ) {
-                                            Text(if (testingSearch) "测试中…" else "测试搜索")
+                                            Text(if (testingSearch) "测试中…" else "测试检索")
                                         }
                                         searchTestResult?.let { msg ->
                                             Text(
@@ -1538,8 +1665,26 @@ fun ChatContextSettingsScreen(
                         }
                         item {
                             SwitchItem(
+                                leadingIconRes = R.drawable.ic_description,
+                                title = "深度研究时读取网页正文",
+                                subtitle = "纯本地轻量 HTML 提取高相关页面正文（不绕过反爬，失败自动回退摘要）",
+                                checked = researchFetchPages,
+                                onCheckedChange = onResearchFetchPagesChange
+                            )
+                        }
+                        item {
+                            SwitchItem(
+                                leadingIconRes = R.drawable.ic_bolt,
+                                title = "研究规划与补搜优先用辅助模型",
+                                subtitle = "拆解搜索词与评估资料缺口走廉价快速模型，最终报告仍由主模型流式撰写",
+                                checked = researchUseAuxPlanner,
+                                onCheckedChange = onResearchUseAuxPlannerChange
+                            )
+                        }
+                        item {
+                            SwitchItem(
                                 leadingIconRes = R.drawable.ic_auto_awesome,
-                                title = "使用辅助模型改写搜索词",
+                                title = "单次搜索时用辅助模型改写词条",
                                 subtitle = "若已配置辅助快速模型，先结合上下文提炼精准关键词再搜索",
                                 checked = webSearchRewriteQuery,
                                 onCheckedChange = onWebSearchRewriteQueryChange

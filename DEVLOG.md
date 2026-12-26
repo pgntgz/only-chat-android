@@ -6,12 +6,12 @@
 
 ## 0. 上下文压缩快速交接卡片 (Handoff Checkpoint)
 
-* **当前版本**：`v1.2.1` (`versionCode = 121`)，数据库 `version = 7`
+* **当前版本**：`v1.3.0` (`versionCode = 130`)，数据库 `version = 8`
 * **远端仓库**：`https://github.com/pgntgz/only-chat-android`（`origin/master`）
 * **关键架构文档**：[`docs/V1_0_0_PLAN.md`](docs/V1_0_0_PLAN.md)、[`docs/V1_1_0_PLAN.md`](docs/V1_1_0_PLAN.md)、[`docs/V1_2_0_PLAN.md`](docs/V1_2_0_PLAN.md)、[`docs/TYPOGRAPHY_SPEC.md`](docs/TYPOGRAPHY_SPEC.md)、[`docs/BACKUP_FORMAT.md`](docs/BACKUP_FORMAT.md)
 * **许可证**：`GNU AGPL-3.0-or-later`（根目录 [`LICENSE`](LICENSE)）
 * **稳定 APK 输出目录**：`releases/`（已列入 `.gitignore`）
-  * **Release（推荐日常使用）**：`releases/OnlyChat-v1.2.1-release.apk`（`pgntgz.org` 正式签名 + R8 混淆压缩，包名 `dev.onlychat.app`）
+  * **Release（推荐日常使用）**：`releases/OnlyChat-v1.3.0-release.apk`（`pgntgz.org` 正式签名 + R8 混淆压缩，包名 `dev.onlychat.app`）
   * **Debug**：`releases/OnlyChat-v1.2.0-debug.apk`（包名 `dev.onlychat.app.debug`，可与 Release 并存、数据独立）
 * **工具链**：AGP `8.10.1`、`compileSdk = 36`、`minSdk = 29`、`targetSdk = 35`、Compose BOM `2025.10.00`、`material3 = 1.4.0`、`Room = 2.7.2` + `androidx.sqlite:sqlite-bundled:2.5.2`、`commonmark = 0.24.0`（含 `tables` / `strikethrough` / `autolink`）、`commons-compress = 1.27.1` + `xz = 1.10`、`profileinstaller = 1.4.1`。
 * **本机已验证构建命令**（需 `BypassSandbox: true`）：
@@ -203,3 +203,25 @@
   * `BlockedNoticeCardView` 直接在标题写明触发阶段（输入/输出）与具体拦截器名称，并将 Gemini 安全类别译为直观中文（如 `危险内容 (已拦截)`）。
   * `WireTrace` 附带本次 `MessageUsage`，`WireInspectorSheet` 顶部新增「缓存与 Token 分布」可视化小图表（缓存命中率、横向堆叠条形图、思考/正文分布、TTFT、总耗时与 `tok/s`）。
 * **下一步**：待用户真机体验 `v1.2.0`（如需直接通过 ADB 覆盖安装到手机或推送 GitHub Release 请告知）。
+
+### 2026-12-26 — Session #24 (`v1.3.0`：快速服务商预设、隔离深度研究与远程研究 MCP、对话模块增删与跨角色复制、三模式请求检视器、FTS5 分支性能优化)
+* **完成内容**：
+  1. **常用服务商快速下拉预设** (`ProviderPresets.kt`, `ProviderDetailScreen.kt`, `BrandIcon.kt`)：新建服务商新增带真实品牌 Logo 与分组的 MD3 `ExposedDropdownMenuBox` 快速预设（覆盖 OpenRouter / NanoGPT / Google AI Studio / OpenAI / xAI / Mistral / Perplexity / Cohere / Anthropic 兼容 / Venice AI / Chutes / Featherless / Groq / Cerebras / Together / Fireworks / DeepInfra / Nebius / Requesty / HF Router / GitHub Models / Ollama / LM Studio / 自定义，严格不含 NVIDIA 与国产厂商），选完一键回填名称、协议与 Base URL。
+  2. **隔离的深度研究模式 + 免 Key 检索 + 单个远程研究 MCP** (`WebSearchModels.kt`, `WebSearchClient.kt`, `RemoteResearchMcpClient.kt`, `ResearchPipeline.kt`, `MessageModels.kt`, `ChatComponents.kt`, `ChatViewModel.kt`, `ChatScreen.kt`, `Composer.kt`, `HomeScreen.kt`, `SettingsSubScreens.kt`, `OnlyChatApp.kt`, `UiPrefs.kt`, `SettingsRegistry.kt`)：
+     * 新增免 API Key 开箱即用的 **DuckDuckGo** 与 **Wikipedia** 检索后端，以及限定于只读研究场景的**单个远程 Streamable HTTP MCP 客户端**（默认支持 Exa 公共 MCP `https://mcp.exa.ai/mcp` 或自建远程搜索 MCP，纯 OkHttp JSON-RPC 2.0 + SSE，支持一键握手列出并挑选工具，绝不含本地工具/stdio）。
+     * 实现 4 步封闭式 `ResearchPipeline`（规划拆解 → 并行检索 + 可选轻量网页正文提取 → 反思缺口补搜，2–5 轮硬上限，默认走辅助模型 → 主模型流式综合），持久化 `MessagePart.ResearchLog` 可折叠卡片且绝不把原始网页证据塞进后续轮次上下文；首页/抽屉提供「新建深度研究」快捷入口，聊天页支持独立模式标识与切换。
+  3. **对话跨角色转移/复制与本对话提示词模块增删** (`Entities.kt`, `PromptAssembler.kt`, `SystemPromptDialog.kt`, `TransferConversationSheet.kt`, `ConversationDrawer.kt`, `ChatScreen.kt`, `ChatRepository.kt`, `OcbBackupModels.kt`, `OcbBackupExporter.kt`, `OcbBackupImporter.kt`, `SyncEngine.kt`)：
+     * Room 升至 **v8**（`MIGRATION_7_8`），`conversations` 新增 `promptOverrideJson` 与 `isResearchMode` 并同步兼容 OCB v2 备份与远端同步。
+     * 「本对话提示词与模块」支持临时禁用角色自带模块、快速挂载/移除额外模块、开关角色核心设定、追加本对话补充指令及实时合成预览。
+     * 侧栏长按与聊天页右上角菜单均接入可搜索的 `TransferConversationSheet`，支持「移动到角色」与「复制到角色」（可选保留或清空原对话提示词覆写）。
+  4. **请求检视器三模式升级** (`WireTraceFormatter.kt`, `WireInspectorSheet.kt`, `ApiPolicy.kt`, `LlmStreamingClient.kt`)：
+     * 新增**「大白话解读」**（将模型后缀、路由/ZDR、思考参数、采样、缓存断点、安全阈值与上下文消息全部译成可读中文并可展开多行正文）、**「折叠树」**（`LazyColumn` 语义高亮 JSON 树，支持全折/核心/全展、真实换行阅读长字符串与单字段复制）与**「原始」**（默认开启自动换行，支持切单行横滑）。
+     * 修复 `rawResponseTail` 多帧 `---` 拼接导致 JSON 解析失败的问题；持久化 `WireTrace` 前自动剥离内联 Base64 附件二进制数据防止 DB 膨胀。
+  5. **彻底根治创建分支卡顿与 FTS5 全表扫描** (`OnlyChatDatabase.kt`, `SearchIndexManager.kt`, `ChatRepository.kt`, `ChatViewModel.kt`)：
+     * `MIGRATION_7_8` 建 `fts_doc_map` B-tree 索引表并一次性线性回填，将所有 FTS5 删除/更新从 $O(M)$ 全表扫描优化为 $O(\log M)$ 按 `rowid` 毫秒级定位；为全新 UUID 新增免 `DELETE` 的 `indexNewBatch()`。
+     * 分支与复制改为 `Dispatchers.IO` 单事务原子写入、跳过重复复制历史 `wireTraceJson`、防重入锁保护，并先秒切至新对话再在 `appScope` 后台异步追加 FTS5 索引。
+* **验证结果**：
+  * `versionCode = 130` / `versionName = "1.3.0"`，数据库 `version = 8`（已生成 `app/schemas/.../8.json`）。
+  * **79/79 单元测试全部通过**（含新增 `V130FeaturesTest` 5 项端到端测试）；`lintVitalRelease` + R8 Release 构建绿灯。
+  * 导出正式签名包 `releases/OnlyChat-v1.3.0-release.apk`（14 MB，SHA-256 `77432edd47886598b80d13d44e84b6432b2f3adde7a6af4b96c3bab564c724ab`）。
+* **下一步**：待用户安装测试 `v1.3.0`；如需推送 GitHub 并发布 `v1.3.0` Release 请告知。
