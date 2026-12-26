@@ -240,9 +240,10 @@
   4. **全屏请求检视器重写** (`WireInspectorSheet.kt`)：
      * 抛弃底部抽屉 `ModalBottomSheet` 与无用的顶部 `DragHandle`（拉杆），改为全屏 `Dialog`，消除手势冲突。
      * 顶部改用紧凑单行状态条 + 可折叠「URL 与图表」概览卡 + 单行模式/操作栏，并新增页内关键词筛选，把 75%+ 屏幕空间还给内容阅读区。
-  5. **根治流式输出打断后乱跳 + 思考/流式旋转模型图标动效 + 输出完回顶模式** (`ChatScreen.kt`, `ChatComponents.kt`, `ChatViewModel.kt`, `UiPrefs.kt`, `SettingsSubScreens.kt`, `OnlyChatApp.kt`, `SettingsRegistry.kt`)：
+  5. **根治流式输出打断后乱跳 + 独立流式吐字方式与指示器小皮肤 + 输出完回顶模式** (`ChatScreen.kt`, `ChatComponents.kt`, `ChatViewModel.kt`, `UiPrefs.kt`, `SettingsSubScreens.kt`, `OnlyChatApp.kt`, `SettingsRegistry.kt`)：
      * 引入 `PointerEventPass.Initial` 触碰感知 + 单调递增 `userInterruptGen` 版本号防竞态，移除误触发的 `!canGoForward` 自动重新吸底逻辑，所有 `jumpToNode`/`jumpTop` 强制解除吸底；仅在用户明确向下滑到底部、点回底 FAB 或发送新消息时重新吸底。
-     * 新增 4 档「流式与思考动效」（`平滑打字机` / `柔光渐显` / `图标旋转直出` / `经典无动画`）：支持 60fps 帧平滑缓冲吐字、尾段柔光渐显，以及 `SpinningBrandIndicator`——思考时当前模型/服务商真实 Logo 带轨道环旋转、流式输出时真实 Logo 柔和自旋。
+     * 将 **「正文流式吐字方式」**（`平滑打字机` / `柔光渐显` / `即时直出`）与 **「思考与流式指示器小皮肤」**（`模型图标旋转` / `品牌星芒呼吸` / `极简轨道光环` / `三点律动波浪` / `终端极客光标` / `关闭`）彻底解耦；`StreamingLiveFrontierRow` 将选中皮肤实时渲染在流式输出最前沿（思考卡片与回复头部同步生效），设置页改用 2 列带实时动画预览的大选项卡与全宽大卡片。
+     * 深度研究模式顶部横幅改为轻量居中悬浮胶囊（带一键「配置」与退出按钮），并修复 `ChatContextSettingsScreen` 的 `focusKey` 自动滚动定位。
      * 新增 3 档「输出完成后滚动」（`停留在底部` / `自动回到回复顶端` / `不做额外滚动`），手动上滑打断时绝不强行打扰。
   6. **复刻 QuietFlow 风格「关于与开源许可」页** (`AboutLicenseScreen.kt`, `ic_gnu_head.xml`, `SettingsSubScreens.kt`)：
      * 完整复用漫流（QuietFlow）的陀螺仪响应彩虹渐变 Hero 卡片、官方 GNU 头像向量卡片（`GNU AGPL v3.0+` + `"help your neighbors！"` + 在线全文/本地条款弹窗）、以及按优先级排列的维护与联系入口（源码仓库 / Issues / Matrix / Discord / 邮箱 / 博客）。
@@ -250,5 +251,5 @@
 * **验证结果**：
   * `versionCode = 140` / `versionName = "1.4.0"`，数据库 `version = 8`。
   * **83/83 单元测试全部通过**（含新增 `V140FeaturesTest` 4 项测试）；`lintVitalRelease` + R8 Release 构建绿灯。
-  * 导出正式签名包 `releases/OnlyChat-v1.4.0-release.apk`（14 MB，SHA-256 `6deaf60e6641fe24914932109c02adae3edb15ff1e548609391f59d63722ae2e`）。
-* **下一步**：待用户安装测试 `v1.4.0`；如需推送 GitHub 并发布 Release 请告知。
+  * 导出正式签名包 `releases/OnlyChat-v1.4.0-release.apk`（14 MB，SHA-256 `b1b46718632a47eaed5f8d45e14b30ef24fc6603c31bab09dd8608b38463872d`），已通过 ADB 覆盖安装到真机 `A059` 并推送发布 GitHub Release `v1.4.0`。
+* **下一步**：待用户长期日常使用与反馈。

@@ -19,10 +19,27 @@ enum class AuxThinkingMode(val label: String) {
 }
 
 enum class StreamingAnimationStyle(val label: String, val description: String) {
-    TYPEWRITER("平滑打字机", "帧平滑缓冲吐字，配合模型 / 服务商图标旋转律动"),
-    SOFT_FADE("柔光渐显", "流式段落柔和渐显，配合模型 / 服务商图标旋转律动"),
-    LOGO_SPIN("图标旋转直出", "正文零延迟直出，思考与流式时旋转模型 / 服务商图标"),
-    NONE("经典无动画", "关闭流式与思考图标旋转动效，纯静态最轻量")
+    TYPEWRITER("平滑打字机", "60fps 帧平滑缓冲吐字，消除分块卡顿"),
+    SOFT_FADE("柔光渐显", "新输出段落柔和淡入，过渡自然"),
+    INSTANT("即时直出", "零延迟原速上屏，最快响应");
+
+    companion object {
+        fun fromStored(raw: String?): StreamingAnimationStyle = when (raw) {
+            TYPEWRITER.name -> TYPEWRITER
+            SOFT_FADE.name -> SOFT_FADE
+            INSTANT.name, "LOGO_SPIN", "NONE" -> INSTANT
+            else -> TYPEWRITER
+        }
+    }
+}
+
+enum class StreamingIndicatorSkin(val label: String, val description: String) {
+    BRAND_SPIN("模型图标旋转", "思考与流式前沿旋转当前模型 / 服务商图标"),
+    BRAND_PULSE("品牌星芒呼吸", "当前模型 / 服务商图标柔和脉冲与光环"),
+    ORBIT_RING("极简轨道光环", "主题色双弧流畅旋转，轻盈低干扰"),
+    MINIMAL_DOTS("三点律动波浪", "经典三点依次起伏，清爽克制"),
+    TERMINAL_CURSOR("终端极客光标", "等宽方块光标 ▍ 匀速闪烁，代码风"),
+    NONE("关闭指示动效", "纯静态显示，零额外动画")
 }
 
 enum class PostStreamScrollMode(val label: String, val description: String) {
@@ -197,14 +214,23 @@ class UiPrefs(context: Context) {
     val autoScrollStreaming: StateFlow<Boolean> = _autoScrollStreaming.asStateFlow()
 
     private val _streamingAnimStyle = MutableStateFlow(
-        runCatching {
-            StreamingAnimationStyle.valueOf(
-                prefs.getString(KEY_STREAMING_ANIM_STYLE, StreamingAnimationStyle.LOGO_SPIN.name)
-                    ?: StreamingAnimationStyle.LOGO_SPIN.name
-            )
-        }.getOrDefault(StreamingAnimationStyle.LOGO_SPIN)
+        StreamingAnimationStyle.fromStored(prefs.getString(KEY_STREAMING_ANIM_STYLE, StreamingAnimationStyle.TYPEWRITER.name))
     )
     val streamingAnimStyle: StateFlow<StreamingAnimationStyle> = _streamingAnimStyle.asStateFlow()
+
+    private val _streamingIndicatorSkin = MutableStateFlow(
+        runCatching {
+            val saved = prefs.getString(KEY_STREAMING_INDICATOR_SKIN, null)
+            if (saved != null) {
+                StreamingIndicatorSkin.valueOf(saved)
+            } else if (prefs.getString(KEY_STREAMING_ANIM_STYLE, null) == "NONE") {
+                StreamingIndicatorSkin.NONE
+            } else {
+                StreamingIndicatorSkin.BRAND_SPIN
+            }
+        }.getOrDefault(StreamingIndicatorSkin.BRAND_SPIN)
+    )
+    val streamingIndicatorSkin: StateFlow<StreamingIndicatorSkin> = _streamingIndicatorSkin.asStateFlow()
 
     private val _postStreamScrollMode = MutableStateFlow(
         runCatching {
@@ -604,6 +630,11 @@ class UiPrefs(context: Context) {
         prefs.edit().putString(KEY_STREAMING_ANIM_STYLE, style.name).apply()
     }
 
+    fun setStreamingIndicatorSkin(skin: StreamingIndicatorSkin) {
+        _streamingIndicatorSkin.value = skin
+        prefs.edit().putString(KEY_STREAMING_INDICATOR_SKIN, skin.name).apply()
+    }
+
     fun setPostStreamScrollMode(mode: PostStreamScrollMode) {
         _postStreamScrollMode.value = mode
         prefs.edit().putString(KEY_POST_STREAM_SCROLL_MODE, mode.name).apply()
@@ -731,6 +762,7 @@ class UiPrefs(context: Context) {
         const val KEY_ENTER_TO_SEND = "enter_to_send"
         const val KEY_AUTO_SCROLL = "auto_scroll_streaming"
         const val KEY_STREAMING_ANIM_STYLE = "streaming_anim_style"
+        const val KEY_STREAMING_INDICATOR_SKIN = "streaming_indicator_skin"
         const val KEY_POST_STREAM_SCROLL_MODE = "post_stream_scroll_mode"
         const val KEY_SHOW_USAGE_BAR = "show_usage_bar"
         const val KEY_SHOW_DETAILED_METRICS = "show_detailed_metrics"

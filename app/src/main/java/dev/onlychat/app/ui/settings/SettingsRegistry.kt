@@ -207,13 +207,22 @@ object SettingsRegistry {
             keywords = listOf("scroll", "stream", "follow", "ls", "gd", "跟随", "滚动", "流式")
         ),
         SettingsSearchEntry(
+            id = "streaming_skin",
+            title = "思考与流式指示器小皮肤",
+            subtitle = "模型图标旋转 / 品牌星芒呼吸 / 轨道光环 / 三点波浪 / 终端光标",
+            categoryTitle = "对话与上下文",
+            route = SettingsRoutes.CHAT_CONTEXT,
+            focusKey = "streaming_skin",
+            keywords = listOf("skin", "indicator", "spin", "pulse", "cursor", "logo", "thinking", "pf", "tb", "皮肤", "小皮肤", "指示器", "旋转", "图标", "思考")
+        ),
+        SettingsSearchEntry(
             id = "streaming_anim",
-            title = "流式与思考动效",
-            subtitle = "平滑打字机 / 柔光渐显 / 模型与服务商图标旋转动画",
+            title = "正文流式吐字方式",
+            subtitle = "平滑打字机 / 柔光渐显 / 即时直出（独立于图标皮肤）",
             categoryTitle = "对话与上下文",
             route = SettingsRoutes.CHAT_CONTEXT,
             focusKey = "streaming_anim",
-            keywords = listOf("animation", "typewriter", "fade", "spin", "logo", "thinking", "dh", "dx", "动画", "动效", "打字机", "旋转", "思考")
+            keywords = listOf("animation", "typewriter", "fade", "instant", "dh", "dx", "动画", "动效", "打字机", "吐字", "直出")
         ),
         SettingsSearchEntry(
             id = "post_stream_scroll",

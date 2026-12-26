@@ -261,13 +261,13 @@ class V130FeaturesTest {
         assertEquals("https://example.org/wifi7", mcpCitations[0].url)
 
         // 3. Multi-step ResearchPipeline (2 rounds: plan -> search -> reflect insufficient -> follow-up search -> sufficient)
-        var searchCalls = 0
+        val searchCalls = java.util.concurrent.atomic.AtomicInteger(0)
         val mockHttp = OkHttpClient.Builder()
             .addInterceptor(Interceptor { chain ->
                 val reqUrl = chain.request().url.toString()
                 val body = if (reqUrl.contains("wikipedia.org")) {
-                    searchCalls++
-                    """{"query":{"search":[{"title":"Topic $searchCalls","pageid":$searchCalls,"snippet":"Detail about topic $searchCalls"}]}}"""
+                    val callNum = searchCalls.incrementAndGet()
+                    """{"query":{"search":[{"title":"Topic $callNum","pageid":$callNum,"snippet":"Detail about topic $callNum"}]}}"""
                 } else {
                     "<html><body><p>${"Long technical explanation content. ".repeat(10)}</p></body></html>"
                 }
