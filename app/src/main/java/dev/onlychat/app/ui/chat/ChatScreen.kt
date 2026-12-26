@@ -7,6 +7,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -62,6 +64,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -77,10 +80,12 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.ClipEntry
@@ -107,6 +112,8 @@ import dev.onlychat.app.data.model.ProviderType
 import dev.onlychat.app.data.prefs.AttachmentStorage
 import dev.onlychat.app.data.prefs.BackgroundStorage
 import dev.onlychat.app.data.prefs.ChatBackgroundStyle
+import dev.onlychat.app.data.prefs.PostStreamScrollMode
+import dev.onlychat.app.data.prefs.StreamingAnimationStyle
 import dev.onlychat.app.data.websearch.WebSearchMode
 import dev.onlychat.app.ui.common.BrandBadge
 import dev.onlychat.app.ui.common.rememberHaptics
@@ -124,6 +131,8 @@ fun ChatScreen(
     state: ChatUiState,
     enterToSend: Boolean,
     autoScrollStreaming: Boolean,
+    streamingAnimStyle: StreamingAnimationStyle = StreamingAnimationStyle.LOGO_SPIN,
+    postStreamScrollMode: PostStreamScrollMode = PostStreamScrollMode.STAY_BOTTOM,
     showUsageBar: Boolean,
     showDetailedMetrics: Boolean,
     defaultCompactPrompt: String,
@@ -238,24 +247,42 @@ fun ChatScreen(
         }
     }
 
-    // Smart visual-anchor bottom follow:
-    // - Strictly separates user scroll gestures from programmatic bottom pinning.
-    // - Yields IMMEDIATELY on DragInteraction.Start or upward user drag (zero yank-back).
-    // - Uses pixel-exact `scrollBy(delta)` so a short footer never snaps to the top of viewport.
-    // - Only re-enables bottom-pinning once a user-initiated scroll settles at the bottom edge.
+    // Airtight generation-guarded visual-anchor scroll state machine:
+    // - PointerEventPass.Initial pauses bottom-pinning the instant a finger touches the list.
+    // - Any upward user drag, DragInteraction.Start, or timeline/top jump increments `userInterruptGen`
+    //   and sets `stickToBottom = false` + `userInterruptedCurrentStream = true` so no in-flight
+    //   coroutine or transient `!canScrollForward` frame can EVER yank the user back to the bottom.
+    // - Re-attaching `stickToBottom = true` ONLY happens on explicit downward user drag reaching
+    //   the bottom edge, tapping the scroll-to-bottom FAB, or starting a new turn/conversation.
     val isAtBottom by remember {
         derivedStateOf {
             !listState.canScrollForward
         }
     }
     var stickToBottom by remember(state.activeConversation?.id) { mutableStateOf(true) }
-    var isProgrammaticScroll by remember { mutableStateOf(false) }
+    var userInterruptGen by remember(state.activeConversation?.id) { mutableIntStateOf(0) }
+    var userInterruptedCurrentStream by remember(state.activeConversation?.id) { mutableStateOf(false) }
+    var isUserPointerDown by remember { mutableStateOf(false) }
+    var userDraggedDownRecently by remember { mutableStateOf(false) }
+
+    val interruptAutoScroll: () -> Unit = {
+        stickToBottom = false
+        userInterruptedCurrentStream = true
+        userDraggedDownRecently = false
+        userInterruptGen++
+    }
 
     val userScrollMonitor = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && available.y > 0.5f) {
-                    stickToBottom = false
+                if (source == NestedScrollSource.UserInput) {
+                    if (available.y > 0.5f) {
+                        // User scrolling upward (reading earlier messages)
+                        interruptAutoScroll()
+                    } else if (available.y < -3f) {
+                        // User explicitly scrolling downward toward newer messages
+                        userDraggedDownRecently = true
+                    }
                 }
                 return Offset.Zero
             }
@@ -266,73 +293,97 @@ fun ChatScreen(
         listState.interactionSource.interactions.collect { interaction ->
             if (interaction is DragInteraction.Start) {
                 stickToBottom = false
+                userDraggedDownRecently = false
+                userInterruptGen++
             }
         }
     }
 
     LaunchedEffect(listState) {
-        var wasUserScrolling = false
-        snapshotFlow { Triple(listState.isScrollInProgress, listState.canScrollForward, isProgrammaticScroll) }
-            .collect { (scrolling, canGoForward, programmatic) ->
-                if (scrolling && !programmatic) {
-                    wasUserScrolling = true
-                    if (canGoForward) {
-                        stickToBottom = false
-                    }
-                } else if (!scrolling) {
-                    if (wasUserScrolling && !canGoForward) {
+        snapshotFlow { Triple(listState.isScrollInProgress, listState.canScrollForward, isUserPointerDown) }
+            .collect { (scrolling, canGoForward, pointerDown) ->
+                if (!scrolling && !pointerDown) {
+                    if (userDraggedDownRecently && !canGoForward) {
                         stickToBottom = true
                     }
-                    wasUserScrolling = false
+                    userDraggedDownRecently = false
                 }
             }
     }
 
-    val scrollToBottomExact: suspend () -> Unit = {
+    val scrollToBottomExact: suspend (Int) -> Unit = { expectedGen ->
         val info = listState.layoutInfo
         val total = info.totalItemsCount
-        if (total > 0) {
-            isProgrammaticScroll = true
-            try {
-                val lastIdx = total - 1
-                val lastVisible = info.visibleItemsInfo.lastOrNull()
-                if (lastVisible != null && lastVisible.index == lastIdx) {
-                    val delta = (lastVisible.offset + lastVisible.size + info.afterContentPadding) - info.viewportEndOffset
+        if (total > 0 && stickToBottom && !isUserPointerDown && userInterruptGen == expectedGen) {
+            val lastIdx = total - 1
+            val lastVisible = info.visibleItemsInfo.lastOrNull()
+            if (lastVisible != null && lastVisible.index == lastIdx) {
+                val delta = (lastVisible.offset + lastVisible.size + info.afterContentPadding) - info.viewportEndOffset
+                if (delta > 0 && stickToBottom && !isUserPointerDown && userInterruptGen == expectedGen) {
+                    listState.scrollBy(delta.toFloat())
+                }
+            } else if (stickToBottom && !isUserPointerDown && userInterruptGen == expectedGen) {
+                listState.scrollToItem(index = lastIdx)
+                val updatedInfo = listState.layoutInfo
+                val updatedLast = updatedInfo.visibleItemsInfo.lastOrNull()
+                if (updatedLast != null && updatedLast.index == lastIdx &&
+                    stickToBottom && !isUserPointerDown && userInterruptGen == expectedGen
+                ) {
+                    val delta = (updatedLast.offset + updatedLast.size + updatedInfo.afterContentPadding) - updatedInfo.viewportEndOffset
                     if (delta > 0) {
                         listState.scrollBy(delta.toFloat())
                     }
-                } else {
-                    listState.scrollToItem(index = lastIdx)
-                    val updatedInfo = listState.layoutInfo
-                    val updatedLast = updatedInfo.visibleItemsInfo.lastOrNull()
-                    if (updatedLast != null && updatedLast.index == lastIdx) {
-                        val delta = (updatedLast.offset + updatedLast.size + updatedInfo.afterContentPadding) - updatedInfo.viewportEndOffset
-                        if (delta > 0) {
-                            listState.scrollBy(delta.toFloat())
-                        }
-                    }
                 }
-            } finally {
-                isProgrammaticScroll = false
             }
         }
     }
 
-    // Track streaming completion/error transitions for haptics & single clean final anchor
+    val currentItemsRef by rememberUpdatedState(state.items)
+    // Track streaming completion/error transitions for haptics & configurable post-stream scroll mode
     var wasStreaming by remember { mutableStateOf(false) }
     var hadErrorCount by remember { mutableStateOf(0) }
     val errorCount = state.errorCount
+    val activeSysPromptForScroll = state.activeConversation?.systemPrompt.orEmpty()
+    val hasSysHeaderForScroll = activeSysPromptForScroll.isNotBlank() || state.activePromptOverride.isCustomized
 
     LaunchedEffect(state.isStreaming) {
-        if (state.isStreaming && !wasStreaming && stickToBottom && autoScrollStreaming) {
-            withFrameNanos {}
-            if (stickToBottom) scrollToBottomExact()
+        if (state.isStreaming && !wasStreaming) {
+            userInterruptedCurrentStream = false
+            if (stickToBottom && autoScrollStreaming && !isUserPointerDown) {
+                val gen = userInterruptGen
+                withFrameNanos {}
+                if (stickToBottom && !isUserPointerDown && userInterruptGen == gen) {
+                    scrollToBottomExact(gen)
+                }
+            }
         }
         if (wasStreaming && !state.isStreaming) {
             if (errorCount > hadErrorCount) haptics.reject() else haptics.tick()
-            if (stickToBottom && autoScrollStreaming) {
-                withFrameNanos {}
-                if (stickToBottom) scrollToBottomExact()
+            if (!userInterruptedCurrentStream && !isUserPointerDown) {
+                when (postStreamScrollMode) {
+                    PostStreamScrollMode.STAY_BOTTOM -> {
+                        if (stickToBottom && autoScrollStreaming) {
+                            val gen = userInterruptGen
+                            withFrameNanos {}
+                            if (stickToBottom && !isUserPointerDown && userInterruptGen == gen) {
+                                scrollToBottomExact(gen)
+                            }
+                        }
+                    }
+                    PostStreamScrollMode.SCROLL_TO_REPLY_TOP -> {
+                        val headerIdxInItems = currentItemsRef.indexOfLast { it is ChatListItem.AssistantHeader }
+                        if (headerIdxInItems >= 0) {
+                            val headerListIndex = headerIdxInItems + if (hasSysHeaderForScroll) 1 else 0
+                            stickToBottom = false
+                            userInterruptGen++
+                            withFrameNanos {}
+                            if (!isUserPointerDown) {
+                                listState.animateScrollToItem(headerListIndex)
+                            }
+                        }
+                    }
+                    PostStreamScrollMode.NO_EXTRA_SCROLL -> Unit
+                }
             }
         }
         wasStreaming = state.isStreaming
@@ -346,7 +397,7 @@ fun ChatScreen(
         }
     }
 
-    // Single bottom-pinning collector during streaming: yields immediately if user drags up
+    // Single bottom-pinning collector during streaming: yields immediately on touch or upward drag
     LaunchedEffect(autoScrollStreaming, state.isStreaming) {
         if (!autoScrollStreaming || !state.isStreaming) return@LaunchedEffect
         snapshotFlow {
@@ -355,10 +406,11 @@ fun ChatScreen(
             val lastBottom = if (last != null) last.offset + last.size else 0
             Triple(info.totalItemsCount, last?.index ?: -1, lastBottom)
         }.collect { (total, _, _) ->
-            if (stickToBottom && !listState.isScrollInProgress && total > 0) {
+            if (stickToBottom && !isUserPointerDown && !listState.isScrollInProgress && total > 0) {
+                val gen = userInterruptGen
                 withFrameNanos {}
-                if (stickToBottom && !listState.isScrollInProgress) {
-                    scrollToBottomExact()
+                if (stickToBottom && !isUserPointerDown && !listState.isScrollInProgress && userInterruptGen == gen) {
+                    scrollToBottomExact(gen)
                 }
             }
         }
@@ -368,8 +420,10 @@ fun ChatScreen(
     LaunchedEffect(state.activeConversation?.id) {
         if (state.pendingJumpNodeId == null) {
             stickToBottom = true
+            userInterruptedCurrentStream = false
+            val gen = userInterruptGen
             withFrameNanos {}
-            scrollToBottomExact()
+            scrollToBottomExact(gen)
         }
     }
 
@@ -378,9 +432,10 @@ fun ChatScreen(
         val targetNodeId = state.pendingJumpNodeId ?: return@LaunchedEffect
         val idxInItems = state.items.indexOfFirst { it.ownerNodeId == targetNodeId }
         if (idxInItems >= 0) {
-            val hasHeader = state.activeConversation?.systemPrompt.orEmpty().isNotBlank()
+            val hasHeader = state.activeConversation?.systemPrompt.orEmpty().isNotBlank() ||
+                state.activePromptOverride.isCustomized
             val listIndex = idxInItems + if (hasHeader) 1 else 0
-            stickToBottom = false
+            interruptAutoScroll()
             highlightedNodeId = targetNodeId
             withFrameNanos {}
             listState.scrollToItem(listIndex)
@@ -407,7 +462,6 @@ fun ChatScreen(
     }
 
     val latestWireTraceJson = state.latestWireTraceJson
-    val currentItemsRef by rememberUpdatedState(state.items)
 
     val handleRequestDelete: (ConversationSummary) -> Unit = { summary ->
         pendingDeleteIds = pendingDeleteIds + summary.id
@@ -438,6 +492,7 @@ fun ChatScreen(
         val idxInItems = state.items.indexOfFirst { it.ownerNodeId == targetNodeId }
         if (idxInItems >= 0) {
             val listIndex = idxInItems + if (hasSysPromptHeader) 1 else 0
+            interruptAutoScroll()
             highlightedNodeId = targetNodeId
             scope.launch {
                 val distance = kotlin.math.abs(listIndex - listState.firstVisibleItemIndex)
@@ -447,6 +502,27 @@ fun ChatScreen(
                     listState.animateScrollToItem(listIndex)
                 }
             }
+        }
+    }
+
+    val currentTimelineNodeId = remember(showTimelinePanel, state.items, state.timelineEntries, hasSysPromptHeader) {
+        if (!showTimelinePanel || state.timelineEntries.isEmpty() || state.items.isEmpty()) {
+            null
+        } else {
+            val headerOffset = if (hasSysPromptHeader) 1 else 0
+            val visible = listState.layoutInfo.visibleItemsInfo
+            val anchorItemInfo = if (!listState.canScrollForward) {
+                visible.lastOrNull()
+            } else {
+                val viewportFocusY = (listState.layoutInfo.viewportStartOffset + listState.layoutInfo.viewportEndOffset) / 3
+                visible.firstOrNull { it.offset + it.size >= viewportFocusY } ?: visible.firstOrNull()
+            }
+            val dataIdx = ((anchorItemInfo?.index ?: listState.firstVisibleItemIndex) - headerOffset)
+                .coerceIn(0, state.items.lastIndex)
+            val ownerId = state.items.getOrNull(dataIdx)?.ownerNodeId
+            state.timelineEntries.firstOrNull { entry ->
+                entry.nodeId == ownerId || (ownerId != null && entry.assistantNodeId == ownerId)
+            }?.nodeId ?: state.timelineEntries.lastOrNull()?.nodeId
         }
     }
 
@@ -758,10 +834,12 @@ fun ChatScreen(
                     onOpenCompact = { showCompactionSheet = true },
                     onSendMessage = { text, attachments ->
                         stickToBottom = true
+                        userInterruptedCurrentStream = false
+                        val gen = userInterruptGen
                         onSendMessage(text, attachments)
                         scope.launch {
                             withFrameNanos {}
-                            scrollToBottomExact()
+                            scrollToBottomExact(gen)
                         }
                     },
                     onStop = onStopStreaming
@@ -917,6 +995,14 @@ fun ChatScreen(
                             .widthIn(max = 680.dp)
                             .fillMaxSize()
                             .align(Alignment.TopCenter)
+                            .pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        isUserPointerDown = event.changes.any { it.pressed }
+                                    }
+                                }
+                            }
                             .nestedScroll(userScrollMonitor),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -1006,6 +1092,9 @@ fun ChatScreen(
                                     modelLabel = item.modelLabel,
                                     isStreaming = item.isStreaming,
                                     isBookmarked = item.isBookmarked,
+                                    providerType = item.providerType,
+                                    providerName = item.providerName,
+                                    streamingAnimStyle = streamingAnimStyle,
                                     onLongClick = {
                                         val footer = currentItemsRef.filterIsInstance<ChatListItem.AssistantFooter>()
                                             .firstOrNull { it.nodeId == item.nodeId }
@@ -1023,12 +1112,28 @@ fun ChatScreen(
                                 is ChatListItem.ThinkingBlock -> ThinkingCardView(
                                     text = item.text,
                                     isStreaming = item.isStreaming,
+                                    modelId = item.modelId,
+                                    providerType = item.providerType,
+                                    providerName = item.providerName,
+                                    animateBrandLogo = streamingAnimStyle != StreamingAnimationStyle.NONE,
                                     modifier = itemMod
                                 )
-                                is ChatListItem.MarkdownBlockItem -> MarkdownBlockView(
-                                    block = item.block,
-                                    modifier = itemMod
-                                )
+                                is ChatListItem.MarkdownBlockItem -> {
+                                    val blockMod = if (item.isStreamingTail && streamingAnimStyle == StreamingAnimationStyle.SOFT_FADE) {
+                                        val tailAlpha = remember(item.stableKey) { Animatable(0.55f) }
+                                        LaunchedEffect(item.block) {
+                                            tailAlpha.snapTo(0.68f)
+                                            tailAlpha.animateTo(1f, animationSpec = tween(durationMillis = 180))
+                                        }
+                                        itemMod.graphicsLayer { alpha = tailAlpha.value }
+                                    } else {
+                                        itemMod
+                                    }
+                                    MarkdownBlockView(
+                                        block = item.block,
+                                        modifier = blockMod
+                                    )
+                                }
                                 is ChatListItem.ErrorBlock -> ErrorBannerView(
                                     message = item.message,
                                     isAnyStreaming = state.isStreaming,
@@ -1102,8 +1207,10 @@ fun ChatScreen(
                             onClick = {
                                 haptics.tick()
                                 stickToBottom = true
+                                userInterruptedCurrentStream = false
+                                val gen = userInterruptGen
                                 scope.launch {
-                                    scrollToBottomExact()
+                                    scrollToBottomExact(gen)
                                 }
                             },
                             shape = CircleShape,
@@ -1185,14 +1292,18 @@ fun ChatScreen(
     RightTimelineOverlay(
         visible = showTimelinePanel,
         entries = state.timelineEntries,
+        currentEntryNodeId = currentTimelineNodeId,
         onJumpToNode = jumpToNode,
         onJumpTop = {
+            interruptAutoScroll()
             scope.launch { listState.animateScrollToItem(0) }
         },
         onJumpBottom = {
             stickToBottom = true
+            userInterruptedCurrentStream = false
+            val gen = userInterruptGen
             scope.launch {
-                scrollToBottomExact()
+                scrollToBottomExact(gen)
             }
         },
         onDismiss = { showTimelinePanel = false }

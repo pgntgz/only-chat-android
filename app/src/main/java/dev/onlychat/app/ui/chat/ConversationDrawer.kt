@@ -67,6 +67,7 @@ import dev.onlychat.app.data.db.AssistantEntity
 import dev.onlychat.app.data.db.ConversationSummary
 import dev.onlychat.app.ui.common.RoleAvatar
 import dev.onlychat.app.ui.common.rememberHaptics
+import dev.onlychat.app.ui.markdown.FormattedTitleText
 import java.util.Calendar
 
 private enum class DateBucket(val label: String) {
@@ -757,8 +758,8 @@ private fun DrawerConversationRow(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = summary.title,
+                        FormattedTitleText(
+                            text = summary.title.ifBlank { "新对话" },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodyLarge,

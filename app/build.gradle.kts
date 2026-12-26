@@ -51,8 +51,8 @@ android {
         applicationId = "dev.onlychat.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 130
-        versionName = "1.3.0"
+        versionCode = 140
+        versionName = "1.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

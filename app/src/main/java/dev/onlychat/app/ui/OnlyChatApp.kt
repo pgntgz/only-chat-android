@@ -181,6 +181,8 @@ fun OnlyChatApp(
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val enterToSend by uiPrefs.enterToSend.collectAsStateWithLifecycle()
             val autoScrollStreaming by uiPrefs.autoScrollStreaming.collectAsStateWithLifecycle()
+            val streamingAnimStyle by uiPrefs.streamingAnimStyle.collectAsStateWithLifecycle()
+            val postStreamScrollMode by uiPrefs.postStreamScrollMode.collectAsStateWithLifecycle()
             val showUsageBar by uiPrefs.showUsageBar.collectAsStateWithLifecycle()
             val showDetailedMetrics by uiPrefs.showDetailedMetrics.collectAsStateWithLifecycle()
             val compactPrompt by uiPrefs.compactPrompt.collectAsStateWithLifecycle()
@@ -194,12 +196,14 @@ fun OnlyChatApp(
                 runCatching { WebSearchMode.valueOf(webSearchModeRaw) }.getOrDefault(WebSearchMode.OFF)
             }
             val appWebSearchEngine = remember(webSearchEngineRaw) {
-                runCatching { WebSearchEngine.valueOf(webSearchEngineRaw) }.getOrDefault(WebSearchEngine.DUCKDUCKGO)
+                runCatching { WebSearchEngine.valueOf(webSearchEngineRaw) }.getOrDefault(WebSearchEngine.GOOGLE_GROUNDING)
             }
             ChatScreen(
                 state = uiState,
                 enterToSend = enterToSend,
                 autoScrollStreaming = autoScrollStreaming,
+                streamingAnimStyle = streamingAnimStyle,
+                postStreamScrollMode = postStreamScrollMode,
                 showUsageBar = showUsageBar,
                 showDetailedMetrics = showDetailedMetrics,
                 defaultCompactPrompt = compactPrompt,
@@ -437,8 +441,11 @@ fun OnlyChatApp(
             route = "${SettingsRoutes.CHAT_CONTEXT}?focus={focus}",
             arguments = listOf(navArgument("focus") { type = NavType.StringType; nullable = true; defaultValue = null })
         ) { entry ->
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val enterToSend by uiPrefs.enterToSend.collectAsStateWithLifecycle()
             val autoScrollStreaming by uiPrefs.autoScrollStreaming.collectAsStateWithLifecycle()
+            val streamingAnimStyle by uiPrefs.streamingAnimStyle.collectAsStateWithLifecycle()
+            val postStreamScrollMode by uiPrefs.postStreamScrollMode.collectAsStateWithLifecycle()
             val autoTitleEnabled by uiPrefs.autoTitleEnabled.collectAsStateWithLifecycle()
             val contextTurnLimit by uiPrefs.contextTurnLimit.collectAsStateWithLifecycle()
             val contextTokenLimit by uiPrefs.contextTokenLimit.collectAsStateWithLifecycle()
@@ -447,6 +454,7 @@ fun OnlyChatApp(
             val webSearchEngineRaw by uiPrefs.webSearchEngine.collectAsStateWithLifecycle()
             val webSearchBaseUrl by uiPrefs.webSearchBaseUrl.collectAsStateWithLifecycle()
             val webSearchApiKey by uiPrefs.webSearchApiKey.collectAsStateWithLifecycle()
+            val webSearchGoogleCx by uiPrefs.webSearchGoogleCx.collectAsStateWithLifecycle()
             val webSearchMaxResults by uiPrefs.webSearchMaxResults.collectAsStateWithLifecycle()
             val webSearchRewriteQuery by uiPrefs.webSearchRewriteQuery.collectAsStateWithLifecycle()
             val researchMaxRounds by uiPrefs.researchMaxRounds.collectAsStateWithLifecycle()
@@ -456,11 +464,18 @@ fun OnlyChatApp(
             val remoteMcpAuthHeader by uiPrefs.remoteMcpAuthHeader.collectAsStateWithLifecycle()
             val remoteMcpToolName by uiPrefs.remoteMcpToolName.collectAsStateWithLifecycle()
             val webSearchEngine = remember(webSearchEngineRaw) {
-                runCatching { WebSearchEngine.valueOf(webSearchEngineRaw) }.getOrDefault(WebSearchEngine.DUCKDUCKGO)
+                runCatching { WebSearchEngine.valueOf(webSearchEngineRaw) }.getOrDefault(WebSearchEngine.GOOGLE_GROUNDING)
+            }
+            val hasGoogleStudioProvider = remember(uiState.providers) {
+                uiState.providers.any {
+                    it.type == dev.onlychat.app.data.model.ProviderType.GOOGLE_AI_STUDIO.name && it.apiKey.isNotBlank()
+                }
             }
             ChatContextSettingsScreen(
                 enterToSend = enterToSend,
                 autoScrollStreaming = autoScrollStreaming,
+                streamingAnimStyle = streamingAnimStyle,
+                postStreamScrollMode = postStreamScrollMode,
                 autoTitleEnabled = autoTitleEnabled,
                 contextTurnLimit = contextTurnLimit,
                 contextTokenLimit = contextTokenLimit,
@@ -469,6 +484,8 @@ fun OnlyChatApp(
                 webSearchEngine = webSearchEngine,
                 webSearchBaseUrl = webSearchBaseUrl,
                 webSearchApiKey = webSearchApiKey,
+                webSearchGoogleCx = webSearchGoogleCx,
+                hasGoogleStudioProvider = hasGoogleStudioProvider,
                 webSearchMaxResults = webSearchMaxResults,
                 webSearchRewriteQuery = webSearchRewriteQuery,
                 researchMaxRounds = researchMaxRounds,
@@ -480,6 +497,8 @@ fun OnlyChatApp(
                 focusKey = entry.arguments?.getString("focus"),
                 onEnterToSendChange = uiPrefs::setEnterToSend,
                 onAutoScrollChange = uiPrefs::setAutoScrollStreaming,
+                onStreamingAnimStyleChange = uiPrefs::setStreamingAnimStyle,
+                onPostStreamScrollModeChange = uiPrefs::setPostStreamScrollMode,
                 onAutoTitleEnabledChange = uiPrefs::setAutoTitleEnabled,
                 onContextTurnLimitChange = uiPrefs::setContextTurnLimit,
                 onContextTokenLimitChange = uiPrefs::setContextTokenLimit,
@@ -488,6 +507,7 @@ fun OnlyChatApp(
                 onWebSearchEngineChange = { eng -> uiPrefs.setWebSearchEngine(eng.name) },
                 onWebSearchBaseUrlChange = uiPrefs::setWebSearchBaseUrl,
                 onWebSearchApiKeyChange = uiPrefs::setWebSearchApiKey,
+                onWebSearchGoogleCxChange = uiPrefs::setWebSearchGoogleCx,
                 onWebSearchMaxResultsChange = uiPrefs::setWebSearchMaxResults,
                 onWebSearchRewriteQueryChange = uiPrefs::setWebSearchRewriteQuery,
                 onResearchMaxRoundsChange = uiPrefs::setResearchMaxRounds,

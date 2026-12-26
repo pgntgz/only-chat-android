@@ -6,12 +6,12 @@
 
 ## 0. 上下文压缩快速交接卡片 (Handoff Checkpoint)
 
-* **当前版本**：`v1.3.0` (`versionCode = 130`)，数据库 `version = 8`
+* **当前版本**：`v1.4.0` (`versionCode = 140`)，数据库 `version = 8`
 * **远端仓库**：`https://github.com/pgntgz/only-chat-android`（`origin/master`）
 * **关键架构文档**：[`docs/V1_0_0_PLAN.md`](docs/V1_0_0_PLAN.md)、[`docs/V1_1_0_PLAN.md`](docs/V1_1_0_PLAN.md)、[`docs/V1_2_0_PLAN.md`](docs/V1_2_0_PLAN.md)、[`docs/TYPOGRAPHY_SPEC.md`](docs/TYPOGRAPHY_SPEC.md)、[`docs/BACKUP_FORMAT.md`](docs/BACKUP_FORMAT.md)
 * **许可证**：`GNU AGPL-3.0-or-later`（根目录 [`LICENSE`](LICENSE)）
 * **稳定 APK 输出目录**：`releases/`（已列入 `.gitignore`）
-  * **Release（推荐日常使用）**：`releases/OnlyChat-v1.3.0-release.apk`（`pgntgz.org` 正式签名 + R8 混淆压缩，包名 `dev.onlychat.app`）
+  * **Release（推荐日常使用）**：`releases/OnlyChat-v1.4.0-release.apk`（`pgntgz.org` 正式签名 + R8 混淆压缩，包名 `dev.onlychat.app`）
   * **Debug**：`releases/OnlyChat-v1.2.0-debug.apk`（包名 `dev.onlychat.app.debug`，可与 Release 并存、数据独立）
 * **工具链**：AGP `8.10.1`、`compileSdk = 36`、`minSdk = 29`、`targetSdk = 35`、Compose BOM `2025.10.00`、`material3 = 1.4.0`、`Room = 2.7.2` + `androidx.sqlite:sqlite-bundled:2.5.2`、`commonmark = 0.24.0`（含 `tables` / `strikethrough` / `autolink`）、`commons-compress = 1.27.1` + `xz = 1.10`、`profileinstaller = 1.4.1`。
 * **本机已验证构建命令**（需 `BypassSandbox: true`）：
@@ -225,3 +225,30 @@
   * **79/79 单元测试全部通过**（含新增 `V130FeaturesTest` 5 项端到端测试）；`lintVitalRelease` + R8 Release 构建绿灯。
   * 导出正式签名包 `releases/OnlyChat-v1.3.0-release.apk`（14 MB，SHA-256 `77432edd47886598b80d13d44e84b6432b2f3adde7a6af4b96c3bab564c724ab`）。
 * **下一步**：待用户安装测试 `v1.3.0`；如需推送 GitHub 并发布 `v1.3.0` Release 请告知。
+
+### 2026-12-26 — Session #25 (`v1.4.0`：时间轴自动定位、Google 检索后端、标题 MD 清洗渲染、全屏请求检视器、流式防乱跳与模型图标旋转动效、QuietFlow 风格关于与开源许可页)
+* **完成内容**：
+  1. **右侧时间轴自动定位当前轮次与高亮标识** (`TimelineSheet.kt`, `ChatViewModel.kt`, `ChatScreen.kt`)：
+     * `TimelineEntry` 新增 `assistantNodeId`，保证在长 AI 回复中间打开时间轴也能准确匹配当前轮次。
+     * 打开 `RightTimelineOverlay` 自动 `scrollToItem` 定位到当前对话视口所在轮次，高亮显示左侧主题色条 + 边框 + 「当前位置」徽章，顶栏新增「定位当前」按钮。
+  2. **研究模式收口与真实 Google 检索后端** (`HomeScreen.kt`, `WebSearchModels.kt`, `WebSearchClient.kt`, `UiPrefs.kt`, `ChatViewModel.kt`, `SettingsSubScreens.kt`)：
+     * 移除首页「新建深度研究」横条，保持首页克制纯粹。
+     * 新增 3 条零验证码 Google 检索通道：**Google 搜索 (AI Studio Grounding)**（自动复用已配置的 Google AI Studio 密钥，走官方 Gemini `google_search` 工具获取真实 `groundingChunks` 与来源，可喂给任意主模型）、**Google CSE 官方 JSON API**（API Key + `cx`）与 **Serper.dev (Google SERP)**；DuckDuckGo 降为备选并标明代理 IP 限流提示。
+  3. **标题 Markdown 渲染与残余符号剥离规则** (`TitleMarkdownFormatter.kt`, `MarkdownParser.kt`, `ChatViewModel.kt`, `HomeScreen.kt`, `ConversationDrawer.kt`, `SearchScreen.kt`, `TransferConversationSheet.kt`)：
+     * 新增 `TitleMarkdownFormatter` 与 `FormattedTitleText`：对话标题自动渲染合法行内格式（`**加粗**`、`*斜体*`、`` `代码` ``、`~~删除线~~`），剥离块级前缀（`#`/`>`/`- `）、未闭合残余标记、链接 URL 与原始 HTML 标签；同步加固自动标题生成清洗逻辑。
+     * `MarkdownParser` 新增 `normalizeHeadings`（修复 `##标题`/`###**重点**`/7+`#` 漏出原始 `#`）与 `cleanHeadingSpans`（保留标题内合法行内渲染，剥离残余未闭合符号与原始标签）。
+  4. **全屏请求检视器重写** (`WireInspectorSheet.kt`)：
+     * 抛弃底部抽屉 `ModalBottomSheet` 与无用的顶部 `DragHandle`（拉杆），改为全屏 `Dialog`，消除手势冲突。
+     * 顶部改用紧凑单行状态条 + 可折叠「URL 与图表」概览卡 + 单行模式/操作栏，并新增页内关键词筛选，把 75%+ 屏幕空间还给内容阅读区。
+  5. **根治流式输出打断后乱跳 + 思考/流式旋转模型图标动效 + 输出完回顶模式** (`ChatScreen.kt`, `ChatComponents.kt`, `ChatViewModel.kt`, `UiPrefs.kt`, `SettingsSubScreens.kt`, `OnlyChatApp.kt`, `SettingsRegistry.kt`)：
+     * 引入 `PointerEventPass.Initial` 触碰感知 + 单调递增 `userInterruptGen` 版本号防竞态，移除误触发的 `!canGoForward` 自动重新吸底逻辑，所有 `jumpToNode`/`jumpTop` 强制解除吸底；仅在用户明确向下滑到底部、点回底 FAB 或发送新消息时重新吸底。
+     * 新增 4 档「流式与思考动效」（`平滑打字机` / `柔光渐显` / `图标旋转直出` / `经典无动画`）：支持 60fps 帧平滑缓冲吐字、尾段柔光渐显，以及 `SpinningBrandIndicator`——思考时当前模型/服务商真实 Logo 带轨道环旋转、流式输出时真实 Logo 柔和自旋。
+     * 新增 3 档「输出完成后滚动」（`停留在底部` / `自动回到回复顶端` / `不做额外滚动`），手动上滑打断时绝不强行打扰。
+  6. **复刻 QuietFlow 风格「关于与开源许可」页** (`AboutLicenseScreen.kt`, `ic_gnu_head.xml`, `SettingsSubScreens.kt`)：
+     * 完整复用漫流（QuietFlow）的陀螺仪响应彩虹渐变 Hero 卡片、官方 GNU 头像向量卡片（`GNU AGPL v3.0+` + `"help your neighbors！"` + 在线全文/本地条款弹窗）、以及按优先级排列的维护与联系入口（源码仓库 / Issues / Matrix / Discord / 邮箱 / 博客）。
+     * 新增完整的「开源技术栈与第三方许可声明」交互列表，逐项列出 OnlyChat 全部真实依赖库与可选字体协议、版本号、维护方与项目主页。
+* **验证结果**：
+  * `versionCode = 140` / `versionName = "1.4.0"`，数据库 `version = 8`。
+  * **83/83 单元测试全部通过**（含新增 `V140FeaturesTest` 4 项测试）；`lintVitalRelease` + R8 Release 构建绿灯。
+  * 导出正式签名包 `releases/OnlyChat-v1.4.0-release.apk`（14 MB，SHA-256 `6deaf60e6641fe24914932109c02adae3edb15ff1e548609391f59d63722ae2e`）。
+* **下一步**：待用户安装测试 `v1.4.0`；如需推送 GitHub 并发布 Release 请告知。

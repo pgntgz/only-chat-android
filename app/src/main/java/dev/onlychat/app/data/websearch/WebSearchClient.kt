@@ -4,9 +4,12 @@ import dev.onlychat.app.data.model.CitationSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -21,15 +24,19 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Pure OkHttp lightweight web search client supporting:
- * - Zero-config backends: DuckDuckGo (no key), Wikipedia API (no key)
+ * - Official Google Search paths (zero CAPTCHA):
+ *   * Google AI Studio Grounding (`google_search` tool via Gemini Flash, reuses user's Google key)
+ *   * Google Custom Search JSON API (CSE)
+ *   * Serper.dev (Google SERP JSON API)
  * - Single isolated Remote Research MCP (Streamable HTTP)
+ * - Zero-config backends: Wikipedia API, DuckDuckGo (fallback)
  * - Bring-your-own search APIs: SearXNG, Tavily, Exa, Brave, Bocha
  * - Optional lightweight HTML page excerpt fetcher for Deep Research mode
  */
 class WebSearchClient(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(22, TimeUnit.SECONDS)
         .writeTimeout(12, TimeUnit.SECONDS)
         .build(),
     private val remoteMcpClient: RemoteResearchMcpClient = RemoteResearchMcpClient(httpClient)
@@ -60,7 +67,7 @@ class WebSearchClient(
                 if (config.engine == WebSearchEngine.DUCKDUCKGO &&
                     (resp.code == 202 || resp.code == 403 || body.contains("anomaly-modal", ignoreCase = true) || body.contains("captcha", ignoreCase = true))
                 ) {
-                    error("DuckDuckGo 当前触发了访问验证/限流（HTTP ${resp.code}），建议切换至「Wikipedia」或「远程研究 MCP」")
+                    error("DuckDuckGo 当前触发了访问验证/限流（HTTP ${resp.code}），建议切换至「Google 搜索 (AI Studio)」或「Serper / 远程 MCP」")
                 }
                 if (!resp.isSuccessful) {
                     error("搜索服务返回 HTTP ${resp.code}: ${body.take(300).ifBlank { resp.message }}")
@@ -91,7 +98,7 @@ class WebSearchClient(
             val req = Request.Builder()
                 .url(parsed)
                 .get()
-                .header("User-Agent", "OnlyChat/1.3 (Research Reader)")
+                .header("User-Agent", "OnlyChat/1.4 (Research Reader)")
                 .header("Accept", "text/html, text/plain;q=0.9")
                 .build()
             val pageClient = httpClient.newBuilder()
@@ -122,6 +129,97 @@ class WebSearchClient(
 
     internal fun buildRequest(config: WebSearchConfig, query: String, limit: Int): Request {
         return when (config.engine) {
+            WebSearchEngine.GOOGLE_GROUNDING -> {
+                val apiKey = config.effectiveGoogleApiKey
+                require(apiKey.isNotBlank()) { "请先在服务商中配置 Google AI Studio 密钥，或在此处填写 Google API Key" }
+                val base = config.effectiveEndpoint.trimEnd('/')
+                val model = config.googleGroundingModel.trim().ifBlank { "gemini-2.5-flash" }
+                    .removePrefix("models/")
+                val endpoint = if (base.contains(":generateContent")) {
+                    base
+                } else {
+                    "$base/models/$model:generateContent"
+                }
+                val parsed = endpoint.toHttpUrlOrNull()
+                    ?: error("Google AI Studio 地址格式无效：$endpoint")
+                val payload = buildJsonObject {
+                    put("contents", buildJsonArray {
+                        add(buildJsonObject {
+                            put("role", "user")
+                            put("parts", buildJsonArray {
+                                add(buildJsonObject {
+                                    put(
+                                        "text",
+                                        "Use Google Search to gather up-to-date factual information for the query below. " +
+                                            "Provide a concise, neutral, bullet-point factual digest with key dates, numbers, and names. " +
+                                            "Query: $query"
+                                    )
+                                })
+                            })
+                        })
+                    })
+                    put("tools", buildJsonArray {
+                        add(buildJsonObject {
+                            put("google_search", buildJsonObject {})
+                        })
+                    })
+                    put("generationConfig", buildJsonObject {
+                        put("temperature", 0.1)
+                        put("maxOutputTokens", 1024)
+                    })
+                    put("safetySettings", buildJsonArray {
+                        for (cat in listOf(
+                            "HARM_CATEGORY_HARASSMENT",
+                            "HARM_CATEGORY_HATE_SPEECH",
+                            "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+                            "HARM_CATEGORY_DANGEROUS_CONTENT"
+                        )) {
+                            add(buildJsonObject {
+                                put("category", cat)
+                                put("threshold", "BLOCK_NONE")
+                            })
+                        }
+                    })
+                }.toString()
+                Request.Builder()
+                    .url(parsed)
+                    .post(payload.toRequestBody(jsonMedia))
+                    .header("x-goog-api-key", apiKey)
+                    .header("Accept", "application/json")
+                    .build()
+            }
+            WebSearchEngine.GOOGLE_CSE -> {
+                require(config.apiKey.isNotBlank()) { "请先配置 Google CSE API Key" }
+                require(config.googleCx.isNotBlank()) { "请先填写 Google 搜索引擎 ID (cx)" }
+                val parsed = config.effectiveEndpoint.toHttpUrlOrNull()
+                    ?: error("Google CSE 地址格式无效")
+                val url = parsed.newBuilder()
+                    .addQueryParameter("key", config.apiKey.trim())
+                    .addQueryParameter("cx", config.googleCx.trim())
+                    .addQueryParameter("q", query)
+                    .addQueryParameter("num", limit.coerceIn(1, 10).toString())
+                    .build()
+                Request.Builder()
+                    .url(url)
+                    .get()
+                    .header("Accept", "application/json")
+                    .build()
+            }
+            WebSearchEngine.SERPER -> {
+                require(config.apiKey.isNotBlank()) { "请先配置 Serper API Key" }
+                val hasCjk = query.any { ch -> ch.code in 0x4E00..0x9FFF }
+                val payload = buildJsonObject {
+                    put("q", query)
+                    put("num", limit)
+                    if (hasCjk) put("hl", "zh-cn")
+                }.toString()
+                Request.Builder()
+                    .url(config.effectiveEndpoint)
+                    .post(payload.toRequestBody(jsonMedia))
+                    .header("X-API-KEY", config.apiKey.trim())
+                    .header("Accept", "application/json")
+                    .build()
+            }
             WebSearchEngine.DUCKDUCKGO -> {
                 val parsed = config.effectiveEndpoint.toHttpUrlOrNull()
                     ?: error("DuckDuckGo 地址格式无效")
@@ -132,7 +230,7 @@ class WebSearchClient(
                     .url(url)
                     .get()
                     .header("Accept", "text/html,application/xhtml+xml")
-                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 15) OnlyChat/1.3")
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 15) OnlyChat/1.4")
                     .build()
             }
             WebSearchEngine.WIKIPEDIA -> {
@@ -157,7 +255,7 @@ class WebSearchClient(
                     .url(url)
                     .get()
                     .header("Accept", "application/json")
-                    .header("User-Agent", "OnlyChat/1.3 (https://github.com/pgntgz/only-chat-android)")
+                    .header("User-Agent", "OnlyChat/1.4 (https://github.com/pgntgz/only-chat-android)")
                     .build()
             }
             WebSearchEngine.REMOTE_MCP -> error("REMOTE_MCP uses RemoteResearchMcpClient directly")
@@ -175,7 +273,7 @@ class WebSearchClient(
                     .url(url)
                     .get()
                     .header("Accept", "application/json")
-                    .header("User-Agent", "OnlyChat/1.3")
+                    .header("User-Agent", "OnlyChat/1.4")
                     .build()
             }
             WebSearchEngine.TAVILY -> {
@@ -256,6 +354,9 @@ class WebSearchClient(
         val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
             ?: error("搜索响应不是合法 JSON")
         return when (engine) {
+            WebSearchEngine.GOOGLE_GROUNDING -> parseGoogleGrounding(root, limit, queryHint)
+            WebSearchEngine.GOOGLE_CSE -> parseGoogleCse(root, limit)
+            WebSearchEngine.SERPER -> parseSerper(root, limit)
             WebSearchEngine.WIKIPEDIA -> parseWikipedia(root, limit, queryHint)
             WebSearchEngine.SEARXNG -> parseSearxng(root, limit)
             WebSearchEngine.TAVILY -> parseTavily(root, limit)
@@ -265,6 +366,107 @@ class WebSearchClient(
             WebSearchEngine.DUCKDUCKGO,
             WebSearchEngine.REMOTE_MCP -> emptyList()
         }
+    }
+
+    /**
+     * Parses Gemini `generateContent` response with `google_search` groundingMetadata into
+     * structured [CitationSource]s, associating grounded text supports with each chunk URL.
+     */
+    internal fun parseGoogleGrounding(root: JsonObject, limit: Int, queryHint: String): List<CitationSource> {
+        val candidates = root["candidates"]?.let { runCatching { it.jsonArray }.getOrNull() } ?: return emptyList()
+        val first = candidates.firstOrNull()?.let { runCatching { it.jsonObject }.getOrNull() } ?: return emptyList()
+
+        // Extract synthesized grounded summary text as fallback context
+        val modelDigest = first["content"]?.let { runCatching { it.jsonObject }.getOrNull() }
+            ?.get("parts")?.let { runCatching { it.jsonArray }.getOrNull() }
+            ?.mapNotNull { el ->
+                val o = runCatching { el.jsonObject }.getOrNull() ?: return@mapNotNull null
+                if (o["thought"]?.jsonPrimitive?.contentOrNull == "true") null
+                else o["text"]?.jsonPrimitive?.contentOrNull
+            }?.joinToString("\n")?.trim().orEmpty()
+
+        val gm = first["groundingMetadata"]?.let { runCatching { it.jsonObject }.getOrNull() }
+        val chunks = gm?.get("groundingChunks")?.let { runCatching { it.jsonArray }.getOrNull() }
+        val supports = gm?.get("groundingSupports")?.let { runCatching { it.jsonArray }.getOrNull() }
+
+        // Map chunkIndex -> grounded factual sentences citing that chunk
+        val snippetsByChunkIdx = mutableMapOf<Int, MutableList<String>>()
+        supports?.forEach { supEl ->
+            val supObj = runCatching { supEl.jsonObject }.getOrNull() ?: return@forEach
+            val segText = supObj["segment"]?.let { runCatching { it.jsonObject }.getOrNull() }
+                ?.get("text")?.jsonPrimitive?.contentOrNull?.trim()
+                ?.takeIf { it.isNotBlank() } ?: return@forEach
+            val indices = supObj["groundingChunkIndices"]?.let { runCatching { it.jsonArray }.getOrNull() }
+                ?: return@forEach
+            indices.forEach { idxEl ->
+                val idx = idxEl.jsonPrimitive.intOrNull ?: return@forEach
+                snippetsByChunkIdx.getOrPut(idx) { mutableListOf() }.add(segText)
+            }
+        }
+
+        val out = linkedMapOf<String, CitationSource>()
+        chunks?.forEachIndexed { idx, chunkEl ->
+            if (out.size >= limit) return@forEachIndexed
+            val web = runCatching { chunkEl.jsonObject["web"]?.jsonObject }.getOrNull() ?: return@forEachIndexed
+            val uri = web["uri"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() } ?: return@forEachIndexed
+            val title = web["title"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() } ?: uri
+            val groundedSnip = snippetsByChunkIdx[idx]
+                ?.distinct()
+                ?.joinToString(" ")
+                ?.take(550)
+                .orEmpty()
+            val snippet = groundedSnip.ifBlank {
+                if (idx == 0 && modelDigest.isNotBlank()) modelDigest.take(550) else ""
+            }
+            out.putIfAbsent(uri, CitationSource(title = title, url = uri, snippet = snippet))
+        }
+
+        // If Gemini returned grounded digest text but omitted explicit chunks, preserve the digest as a single Google summary item
+        if (out.isEmpty() && modelDigest.isNotBlank()) {
+            out["https://www.google.com/search?q=${java.net.URLEncoder.encode(queryHint, "UTF-8")}"] = CitationSource(
+                title = "Google 实时检索摘要：$queryHint",
+                url = "https://www.google.com/search?q=${java.net.URLEncoder.encode(queryHint, "UTF-8")}",
+                snippet = modelDigest.take(900)
+            )
+        }
+        return out.values.toList()
+    }
+
+    internal fun parseGoogleCse(root: JsonObject, limit: Int): List<CitationSource> {
+        val items = root["items"]?.let { runCatching { it.jsonArray }.getOrNull() } ?: return emptyList()
+        return items.mapNotNull { el ->
+            val o = runCatching { el.jsonObject }.getOrNull() ?: return@mapNotNull null
+            val url = o["link"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val title = o["title"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: url
+            val snippet = o["snippet"]?.jsonPrimitive?.contentOrNull.orEmpty().trim().take(550)
+            CitationSource(title = title, url = url, snippet = snippet)
+        }.distinctBy { it.url }.take(limit)
+    }
+
+    internal fun parseSerper(root: JsonObject, limit: Int): List<CitationSource> {
+        val out = linkedMapOf<String, CitationSource>()
+        // Include answerBox / knowledgeGraph first when present
+        root["answerBox"]?.let { runCatching { it.jsonObject }.getOrNull() }?.let { box ->
+            val link = box["link"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            val title = box["title"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            val ans = box["answer"]?.jsonPrimitive?.contentOrNull
+                ?: box["snippet"]?.jsonPrimitive?.contentOrNull
+            if (!link.isNullOrBlank() && !ans.isNullOrBlank()) {
+                out.putIfAbsent(link, CitationSource(title = title ?: link, url = link, snippet = ans.take(550)))
+            }
+        }
+        val organic = root["organic"]?.let { runCatching { it.jsonArray }.getOrNull() } ?: JsonArray(emptyList())
+        for (el in organic) {
+            if (out.size >= limit) break
+            val o = runCatching { el.jsonObject }.getOrNull() ?: continue
+            val url = o["link"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: continue
+            val title = o["title"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: url
+            val date = o["date"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            val rawSnip = o["snippet"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+            val snippet = (if (date != null && rawSnip.isNotBlank()) "[$date] $rawSnip" else rawSnip).take(550)
+            out.putIfAbsent(url, CitationSource(title = title, url = url, snippet = snippet))
+        }
+        return out.values.toList()
     }
 
     internal fun parseDuckDuckGoHtml(html: String, limit: Int): List<CitationSource> {

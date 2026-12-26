@@ -353,10 +353,76 @@ object MarkdownParser {
     private fun parsePureMarkdown(markdown: String): List<MarkdownBlock> {
         val inlineMaths = ArrayList<String>()
         val protected = protectInlineMath(markdown, inlineMaths)
-        val normalized = normalizeCjkEmphasis(protected)
+        val headingsNormalized = normalizeHeadings(protected)
+        val normalized = normalizeCjkEmphasis(headingsNormalized)
         val doc = parser.parse(normalized)
         val blocks = convertContainer(doc)
         return if (inlineMaths.isEmpty()) blocks else restoreInlineMathInBlocks(blocks, inlineMaths)
+    }
+
+    /**
+     * Normalizes common LLM malformed ATX headings outside fenced code blocks:
+     * - `##标题` / `###**重点**` (missing space after 2..6 `#` or `#` followed by emphasis/code/CJK brackets)
+     * - `####### 七级标题` (7+ `#` clamped to level 6 so raw `#` never leaks)
+     */
+    internal fun normalizeHeadings(markdown: String): String {
+        if (markdown.indexOf('#') < 0) return markdown
+        val lines = markdown.split('\n')
+        val out = StringBuilder(markdown.length + 16)
+        var inFence = false
+        var fenceChar = '`'
+        var fenceLen = 0
+        for (i in lines.indices) {
+            val line = lines[i]
+            if (i > 0) out.append('\n')
+            val trimStart = line.trimStart()
+            if (!inFence) {
+                val marker = when {
+                    trimStart.startsWith("```") -> '`'
+                    trimStart.startsWith("~~~") -> '~'
+                    else -> null
+                }
+                if (marker != null) {
+                    val count = trimStart.takeWhile { it == marker }.length
+                    if (count >= 3) {
+                        inFence = true
+                        fenceChar = marker
+                        fenceLen = count
+                        out.append(line)
+                        continue
+                    }
+                }
+            } else {
+                val count = trimStart.takeWhile { it == fenceChar }.length
+                if (count >= fenceLen && trimStart.drop(count).isBlank()) inFence = false
+                out.append(line)
+                continue
+            }
+
+            if (trimStart.startsWith("#")) {
+                val leadingSpaces = line.length - trimStart.length
+                if (leadingSpaces <= 3) {
+                    val hashes = trimStart.takeWhile { it == '#' }.length
+                    val rest = trimStart.drop(hashes)
+                    val isLikelyHeading = when {
+                        hashes >= 7 -> rest.isNotBlank()
+                        hashes in 2..6 -> rest.isNotEmpty() && !rest[0].isWhitespace()
+                        hashes == 1 -> rest.isNotEmpty() && rest[0] in charArrayOf('*', '_', '~', '`', '【', '《', '「')
+                        else -> false
+                    }
+                    if (isLikelyHeading) {
+                        val effectiveHashes = hashes.coerceAtMost(6)
+                        out.append(line, 0, leadingSpaces)
+                        repeat(effectiveHashes) { out.append('#') }
+                        out.append(' ')
+                        out.append(rest.trimStart())
+                        continue
+                    }
+                }
+            }
+            out.append(line)
+        }
+        return out.toString()
     }
 
     /**
@@ -586,6 +652,18 @@ object MarkdownParser {
         return firstPara?.spans ?: listOf(InlineSpan.Text(fragment))
     }
 
+    internal fun parseInlineFragmentForTitle(fragment: String): List<InlineSpan> {
+        if (fragment.isBlank()) return emptyList()
+        val normalized = normalizeCjkEmphasis(fragment)
+        val doc = parser.parse(normalized)
+        val blocks = convertContainer(doc)
+        return when (val first = blocks.firstOrNull()) {
+            is MarkdownBlock.Paragraph -> first.spans
+            is MarkdownBlock.Heading -> first.spans
+            else -> listOf(InlineSpan.Text(fragment))
+        }
+    }
+
     /**
      * CommonMark's strict left/right flanking delimiter rules fail when `**`, `*`, or `~~`
      * touches CJK punctuation (e.g. `你好**“世界”**吗`, `**（重点）**说明`, `**标题：**正文`).
@@ -758,7 +836,7 @@ object MarkdownParser {
     }
 
     private fun convertBlock(node: Node): MarkdownBlock? = when (node) {
-        is Heading -> MarkdownBlock.Heading(node.level, collectInline(node))
+        is Heading -> MarkdownBlock.Heading(node.level, cleanHeadingSpans(collectInline(node)))
         is Paragraph -> MarkdownBlock.Paragraph(collectInline(node))
         is FencedCodeBlock -> MarkdownBlock.CodeBlock(
             language = node.info.orEmpty().trim().substringBefore(' '),
@@ -788,6 +866,45 @@ object MarkdownParser {
             val inline = collectInline(node)
             if (inline.isNotEmpty()) MarkdownBlock.Paragraph(inline) else null
         }
+    }
+
+    private val HEADING_LEFTOVER_SYNTAX = Regex("""\*{2,3}|~~|__|</?[a-zA-Z][a-zA-Z0-9-]*(?:\s+[^<>]*)?/?>""")
+
+    /**
+     * Keeps all successfully rendered inline spans inside a Markdown Heading (bold, italic, code,
+     * strikethrough, math, links) while stripping leftover unrenderable raw Markdown/HTML markers
+     * (unclosed `**`/`~~`/`__`, stray `#` prefix/suffix, raw HTML tags) from plain text runs.
+     */
+    private fun cleanHeadingSpans(spans: List<InlineSpan>): List<InlineSpan> {
+        val out = ArrayList<InlineSpan>(spans.size)
+        for (span in spans) {
+            when (span) {
+                is InlineSpan.Text -> {
+                    var cleaned = HEADING_LEFTOVER_SYNTAX.replace(span.text, "")
+                    if (out.isEmpty()) cleaned = cleaned.trimStart('#').trimStart()
+                    if (cleaned.isNotEmpty()) out += InlineSpan.Text(cleaned)
+                }
+                is InlineSpan.Strong -> {
+                    val children = cleanHeadingSpans(span.children)
+                    if (children.isNotEmpty()) out += InlineSpan.Strong(children)
+                }
+                is InlineSpan.Emphasis -> {
+                    val children = cleanHeadingSpans(span.children)
+                    if (children.isNotEmpty()) out += InlineSpan.Emphasis(children)
+                }
+                is InlineSpan.Strike -> {
+                    val children = cleanHeadingSpans(span.children)
+                    if (children.isNotEmpty()) out += InlineSpan.Strike(children)
+                }
+                is InlineSpan.Link -> {
+                    val children = cleanHeadingSpans(span.children)
+                    if (children.isNotEmpty()) out += InlineSpan.Link(span.url, children)
+                }
+                is InlineSpan.Code,
+                is InlineSpan.Math -> out += span
+            }
+        }
+        return out
     }
 
     private fun convertHtmlBlock(node: HtmlBlock): MarkdownBlock? {

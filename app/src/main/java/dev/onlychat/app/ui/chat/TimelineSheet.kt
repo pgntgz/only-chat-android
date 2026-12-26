@@ -26,8 +26,13 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -67,6 +72,7 @@ import kotlin.math.abs
 @Immutable
 data class TimelineEntry(
     val nodeId: String,
+    val assistantNodeId: String? = null,
     val turnNumber: Int,
     val isCompaction: Boolean,
     val isBookmarked: Boolean = false,
@@ -89,6 +95,7 @@ private enum class TimelineFilter {
 fun RightTimelineOverlay(
     visible: Boolean,
     entries: List<TimelineEntry>,
+    currentEntryNodeId: String? = null,
     onJumpToNode: (String) -> Unit,
     onJumpTop: () -> Unit,
     onJumpBottom: () -> Unit,
@@ -98,6 +105,7 @@ fun RightTimelineOverlay(
     var query by remember { mutableStateOf("") }
     var activeFilter by remember { mutableStateOf(TimelineFilter.ALL) }
     val timeFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
+    val timelineListState = rememberLazyListState()
 
     val turnCount = remember(entries) { entries.count { !it.isCompaction } }
     val bookmarkCount = remember(entries) { entries.count { it.isBookmarked } }
@@ -125,8 +133,16 @@ fun RightTimelineOverlay(
     val scope = rememberCoroutineScope()
     val dragOffsetX = remember { Animatable(0f) }
 
-    LaunchedEffect(visible) {
-        if (visible) dragOffsetX.snapTo(0f)
+    LaunchedEffect(visible, currentEntryNodeId) {
+        if (visible) {
+            dragOffsetX.snapTo(0f)
+            if (currentEntryNodeId != null && query.isBlank() && activeFilter == TimelineFilter.ALL) {
+                val targetIdx = filtered.indexOfFirst { it.nodeId == currentEntryNodeId }
+                if (targetIdx >= 0) {
+                    timelineListState.scrollToItem(index = (targetIdx - 1).coerceAtLeast(0))
+                }
+            }
+        }
     }
 
     AnimatedVisibility(
@@ -230,6 +246,28 @@ fun RightTimelineOverlay(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                    if (currentEntryNodeId != null) {
+                        IconButton(
+                            onClick = {
+                                haptics.tick()
+                                activeFilter = TimelineFilter.ALL
+                                query = ""
+                                val targetIdx = entries.indexOfFirst { it.nodeId == currentEntryNodeId }
+                                if (targetIdx >= 0) {
+                                    scope.launch {
+                                        timelineListState.animateScrollToItem((targetIdx - 1).coerceAtLeast(0))
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_my_location),
+                                contentDescription = "定位当前位置",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                     IconButton(
                         onClick = {
@@ -363,6 +401,7 @@ fun RightTimelineOverlay(
 
                 // Fast LazyColumn list
                 LazyColumn(
+                    state = timelineListState,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
@@ -394,9 +433,11 @@ fun RightTimelineOverlay(
                         key = { it.nodeId },
                         contentType = { if (it.isCompaction) "compaction" else "turn" }
                     ) { entry ->
+                        val isCurrent = currentEntryNodeId != null && entry.nodeId == currentEntryNodeId
                         if (entry.isCompaction) {
                             CompactionTimelineCard(
                                 entry = entry,
+                                isCurrent = isCurrent,
                                 timeFmt = timeFmt,
                                 onClick = {
                                     haptics.tick()
@@ -407,6 +448,7 @@ fun RightTimelineOverlay(
                         } else {
                             TurnTimelineCard(
                                 entry = entry,
+                                isCurrent = isCurrent,
                                 timeFmt = timeFmt,
                                 onClick = {
                                     haptics.tick()
@@ -425,18 +467,37 @@ fun RightTimelineOverlay(
 @Composable
 private fun CompactionTimelineCard(
     entry: TimelineEntry,
+    isCurrent: Boolean,
     timeFmt: SimpleDateFormat,
     onClick: () -> Unit
 ) {
     val timeText = remember(entry.timestamp) {
         if (entry.timestamp > 0L) timeFmt.format(Date(entry.timestamp)) else ""
     }
+    val accentColor = MaterialTheme.colorScheme.primary
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-        modifier = Modifier.fillMaxWidth()
+        color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        else MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(
+            width = if (isCurrent) 1.5.dp else 0.5.dp,
+            color = if (isCurrent) accentColor.copy(alpha = 0.8f) else accentColor.copy(alpha = 0.45f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (isCurrent) {
+                    Modifier.drawBehind {
+                        drawRoundRect(
+                            color = accentColor,
+                            topLeft = Offset(0f, 10.dp.toPx()),
+                            size = Size(3.5.dp.toPx(), (size.height - 20.dp.toPx()).coerceAtLeast(8.dp.toPx())),
+                            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                        )
+                    }
+                } else Modifier
+            )
     ) {
         Row(
             modifier = Modifier
@@ -460,11 +521,19 @@ private fun CompactionTimelineCard(
                 }
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "上下文压缩检查点",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "上下文压缩检查点",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (isCurrent) {
+                        CurrentPositionBadge()
+                    }
+                }
                 if (entry.preview.isNotBlank()) {
                     Text(
                         text = entry.preview,
@@ -489,6 +558,7 @@ private fun CompactionTimelineCard(
 @Composable
 private fun TurnTimelineCard(
     entry: TimelineEntry,
+    isCurrent: Boolean,
     timeFmt: SimpleDateFormat,
     onClick: () -> Unit
 ) {
@@ -498,13 +568,32 @@ private fun TurnTimelineCard(
     val shortModel = remember(entry.assistantModel) {
         entry.assistantModel?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
     }
+    val accentColor = MaterialTheme.colorScheme.primary
 
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)),
-        modifier = Modifier.fillMaxWidth()
+        color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+        else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            width = if (isCurrent) 1.5.dp else 0.5.dp,
+            color = if (isCurrent) accentColor.copy(alpha = 0.78f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (isCurrent) {
+                    Modifier.drawBehind {
+                        drawRoundRect(
+                            color = accentColor,
+                            topLeft = Offset(0f, 12.dp.toPx()),
+                            size = Size(3.5.dp.toPx(), (size.height - 24.dp.toPx()).coerceAtLeast(10.dp.toPx())),
+                            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                        )
+                    }
+                } else Modifier
+            )
     ) {
         Column(
             modifier = Modifier
@@ -520,14 +609,19 @@ private fun TurnTimelineCard(
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest
+                    color = if (isCurrent) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.surfaceContainerHighest
                 ) {
                     Text(
                         text = "#${entry.turnNumber}",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                        color = MaterialTheme.colorScheme.primary,
+                        color = if (isCurrent) MaterialTheme.colorScheme.onPrimary
+                        else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                     )
+                }
+                if (isCurrent) {
+                    CurrentPositionBadge()
                 }
                 if (timeText.isNotBlank()) {
                     Text(
@@ -613,6 +707,31 @@ private fun TurnTimelineCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CurrentPositionBadge() {
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .background(MaterialTheme.colorScheme.primary, CircleShape)
+            )
+            Text(
+                text = "当前位置",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.primary
+            )
         }
     }
 }

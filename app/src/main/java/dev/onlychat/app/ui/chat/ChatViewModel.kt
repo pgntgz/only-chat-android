@@ -104,7 +104,9 @@ sealed interface ChatListItem {
         val variantId: String,
         val modelLabel: String,
         val isStreaming: Boolean,
-        val isBookmarked: Boolean = false
+        val isBookmarked: Boolean = false,
+        val providerType: ProviderType? = null,
+        val providerName: String? = null
     ) : ChatListItem {
         override val stableKey = "ah:$variantId"
         override val contentType = "assistant_header"
@@ -116,7 +118,10 @@ sealed interface ChatListItem {
         val nodeId: String,
         val variantId: String,
         val text: String,
-        val isStreaming: Boolean
+        val isStreaming: Boolean,
+        val modelId: String? = null,
+        val providerType: ProviderType? = null,
+        val providerName: String? = null
     ) : ChatListItem {
         override val stableKey = "th:$variantId"
         override val contentType = "thinking"
@@ -128,7 +133,8 @@ sealed interface ChatListItem {
         val nodeId: String,
         val variantId: String,
         val blockIndex: Int,
-        val block: MarkdownBlock
+        val block: MarkdownBlock,
+        val isStreamingTail: Boolean = false
     ) : ChatListItem {
         override val stableKey = "md:$variantId:$blockIndex"
         override val contentType = "md_${block::class.simpleName}"
@@ -509,6 +515,7 @@ class ChatViewModel(
                     ?.take(110)
                 entries += TimelineEntry(
                     nodeId = nw.node.id,
+                    assistantNodeId = nextAssistantNode?.takeIf { nextAssistantVariant != null }?.node?.id,
                     turnNumber = turn,
                     isCompaction = false,
                     isBookmarked = nw.node.isBookmarked || (nextAssistantNode?.node?.isBookmarked == true),
@@ -642,7 +649,9 @@ class ChatViewModel(
             variantId = variant.id,
             modelLabel = snapshot?.effectiveModelId ?: "Assistant",
             isStreaming = isThisStreaming,
-            isBookmarked = isBookmarked
+            isBookmarked = isBookmarked,
+            providerType = snapshot?.providerType,
+            providerName = snapshot?.providerName
         )
 
         val parts = if (isThisStreaming && streamSnap != null) {
@@ -685,7 +694,10 @@ class ChatViewModel(
                 nodeId = nodeId,
                 variantId = variant.id,
                 text = reasoningText,
-                isStreaming = isThisStreaming && (streamSnap?.text.isNullOrEmpty())
+                isStreaming = isThisStreaming && (streamSnap?.text.isNullOrEmpty()),
+                modelId = snapshot?.baseModelId ?: snapshot?.effectiveModelId,
+                providerType = snapshot?.providerType,
+                providerName = snapshot?.providerName
             )
         }
 
@@ -709,7 +721,8 @@ class ChatViewModel(
                     nodeId = nodeId,
                     variantId = variant.id,
                     blockIndex = idx,
-                    block = block
+                    block = block,
+                    isStreamingTail = isThisStreaming && idx == blocks.lastIndex
                 )
             }
         }
@@ -1384,8 +1397,18 @@ class ChatViewModel(
         return llmClient.fetchModels(provider)
     }
 
+    private fun enrichSearchConfigWithProviders(base: WebSearchConfig): WebSearchConfig {
+        val googleProvider = _uiState.value.providers.firstOrNull {
+            it.type == ProviderType.GOOGLE_AI_STUDIO.name && it.apiKey.isNotBlank()
+        }
+        return base.copy(
+            googleStudioApiKey = googleProvider?.apiKey.orEmpty(),
+            googleStudioBaseUrl = googleProvider?.baseUrl.orEmpty()
+        )
+    }
+
     suspend fun testWebSearch(config: WebSearchConfig, query: String): Result<List<CitationSource>> {
-        return webSearchClient.search(config, query)
+        return webSearchClient.search(enrichSearchConfigWithProviders(config), query)
     }
 
     suspend fun testRemoteMcp(endpointUrl: String, authHeader: String): Result<Pair<String, List<RemoteMcpTool>>> {
@@ -1626,16 +1649,19 @@ class ChatViewModel(
                     .getOrDefault(WebSearchMode.OFF)
                 val runDeepResearch = conv.isResearchMode || globalSearchMode == WebSearchMode.DEEP_RESEARCH
                 val searchEngine = runCatching { WebSearchEngine.valueOf(uiPrefs.webSearchEngine.value) }
-                    .getOrDefault(WebSearchEngine.DUCKDUCKGO)
-                val searchConfig = WebSearchConfig(
-                    engine = searchEngine,
-                    baseUrl = uiPrefs.webSearchBaseUrl.value,
-                    apiKey = uiPrefs.webSearchApiKey.value,
-                    maxResults = uiPrefs.webSearchMaxResults.value,
-                    rewriteQueryWithAux = uiPrefs.webSearchRewriteQuery.value,
-                    mcpUrl = uiPrefs.remoteMcpUrl.value,
-                    mcpAuthHeader = uiPrefs.remoteMcpAuthHeader.value,
-                    mcpToolName = uiPrefs.remoteMcpToolName.value
+                    .getOrDefault(WebSearchEngine.GOOGLE_GROUNDING)
+                val searchConfig = enrichSearchConfigWithProviders(
+                    WebSearchConfig(
+                        engine = searchEngine,
+                        baseUrl = uiPrefs.webSearchBaseUrl.value,
+                        apiKey = uiPrefs.webSearchApiKey.value,
+                        maxResults = uiPrefs.webSearchMaxResults.value,
+                        rewriteQueryWithAux = uiPrefs.webSearchRewriteQuery.value,
+                        googleCx = uiPrefs.webSearchGoogleCx.value,
+                        mcpUrl = uiPrefs.remoteMcpUrl.value,
+                        mcpAuthHeader = uiPrefs.remoteMcpAuthHeader.value,
+                        mcpToolName = uiPrefs.remoteMcpToolName.value
+                    )
                 )
 
                 val lastUserIdx = requestTurns.indexOfLast { it.role == MessageRole.USER }
@@ -1761,6 +1787,51 @@ class ChatViewModel(
                     var attemptErrorCode: Int? = null
                     var gotAnyOutput = false
 
+                    val useSmoothTypewriter = uiPrefs.streamingAnimStyle.value ==
+                        dev.onlychat.app.data.prefs.StreamingAnimationStyle.TYPEWRITER
+                    val bufLock = Any()
+                    var displayedTextLen = 0
+                    var displayedReasoningLen = 0
+                    val typewriterJob: Job? = if (useSmoothTypewriter) {
+                        launch {
+                            while (true) {
+                                kotlinx.coroutines.delay(18L)
+                                var nextText: String? = null
+                                var nextReason: String? = null
+                                synchronized(bufLock) {
+                                    val tLen = textBuf.length
+                                    val rLen = reasoningBuf.length
+                                    var changed = false
+                                    if (displayedTextLen < tLen) {
+                                        val backlog = tLen - displayedTextLen
+                                        val step = ((backlog + 4) / 5).coerceAtLeast(2)
+                                        displayedTextLen = (displayedTextLen + step).coerceAtMost(tLen)
+                                        changed = true
+                                    }
+                                    if (displayedReasoningLen < rLen) {
+                                        val backlog = rLen - displayedReasoningLen
+                                        val step = ((backlog + 3) / 4).coerceAtLeast(3)
+                                        displayedReasoningLen = (displayedReasoningLen + step).coerceAtMost(rLen)
+                                        changed = true
+                                    }
+                                    if (changed) {
+                                        nextText = textBuf.substring(0, displayedTextLen)
+                                        nextReason = reasoningBuf.substring(0, displayedReasoningLen)
+                                    }
+                                }
+                                if (nextText != null && activeStreamJob === thisJob) {
+                                    streamingOverlay.value = StreamingSnapshot(
+                                        variantId = placeholder.id,
+                                        reasoning = nextReason.orEmpty(),
+                                        text = nextText!!,
+                                        seq = streamSeqCounter.incrementAndGet()
+                                    )
+                                }
+                            }
+                        }
+                    } else null
+
+                    try {
                     llmClient.stream(providerType, built).collect { ev ->
                         when (ev) {
                             is StreamEvent.WirePrepared -> {
@@ -1769,13 +1840,17 @@ class ChatViewModel(
                             is StreamEvent.ReasoningDelta -> {
                                 gotAnyOutput = true
                                 if (firstTokenMs == null) firstTokenMs = System.currentTimeMillis() - startTime
-                                reasoningBuf.append(ev.text)
+                                synchronized(bufLock) {
+                                    reasoningBuf.append(ev.text)
+                                }
                                 if (ev.metadataJson != null) lastReasoningMeta = ev.metadataJson
                             }
                             is StreamEvent.TextDelta -> {
                                 gotAnyOutput = true
                                 if (firstTokenMs == null) firstTokenMs = System.currentTimeMillis() - startTime
-                                textBuf.append(ev.text)
+                                synchronized(bufLock) {
+                                    textBuf.append(ev.text)
+                                }
                                 if (ev.metadataJson != null) lastTextMeta = ev.metadataJson
                             }
                             is StreamEvent.MetadataUpdate -> {
@@ -1834,20 +1909,28 @@ class ChatViewModel(
 
                         val now = System.currentTimeMillis()
                         val isContentEvent = ev is StreamEvent.TextDelta || ev is StreamEvent.ReasoningDelta
-                        if ((isContentEvent && (lastUiEmit == 0L || now - lastUiEmit >= 32L)) ||
+                        if ((!useSmoothTypewriter && isContentEvent && (lastUiEmit == 0L || now - lastUiEmit >= 32L)) ||
                             ev is StreamEvent.Completed ||
                             ev is StreamEvent.Error
                         ) {
                             lastUiEmit = now
                             if (activeStreamJob === thisJob) {
+                                val (snapReason, snapText) = synchronized(bufLock) {
+                                    displayedReasoningLen = reasoningBuf.length
+                                    displayedTextLen = textBuf.length
+                                    reasoningBuf.toString() to textBuf.toString()
+                                }
                                 streamingOverlay.value = StreamingSnapshot(
                                     variantId = placeholder.id,
-                                    reasoning = reasoningBuf.toString(),
-                                    text = textBuf.toString(),
+                                    reasoning = snapReason,
+                                    text = snapText,
                                     seq = streamSeqCounter.incrementAndGet()
                                 )
                             }
                         }
+                    }
+                    } finally {
+                        typewriterJob?.cancel()
                     }
 
                     val canFallback = attemptError != null &&
@@ -2165,13 +2248,10 @@ class ChatViewModel(
             append("助手：").append(assistantText.take(400))
         }
         return runAuxPrompt(prompt, maxTokens = 1024).mapCatching { raw ->
-            raw.lineSequence()
-                .map { it.trim() }
-                .firstOrNull { it.isNotBlank() }
-                ?.trim('"', '“', '”', '《', '》', '「', '」', '`', '.', '。', '：', ':')
-                ?.take(24)
-                ?.trim()
-                ?.takeIf { it.isNotBlank() }
+            dev.onlychat.app.ui.markdown.TitleMarkdownFormatter.sanitizeTitlePlain(raw)
+                .take(24)
+                .trim()
+                .takeIf { it.isNotBlank() }
                 ?: error("模型未返回标题文本（可能思考耗尽输出上限）")
         }
     }

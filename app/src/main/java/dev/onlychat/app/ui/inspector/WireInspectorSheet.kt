@@ -19,11 +19,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -34,16 +36,17 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,11 +65,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import dev.onlychat.app.R
 import dev.onlychat.app.data.model.MessageUsage
 import dev.onlychat.app.data.model.PolicyMerger
 import dev.onlychat.app.data.model.WireTrace
-import dev.onlychat.app.ui.common.SegmentedChoice
 import dev.onlychat.app.ui.common.rememberHaptics
 import dev.onlychat.app.ui.theme.Motion
 import dev.onlychat.app.ui.theme.rememberCodeTextStyle
@@ -83,6 +87,11 @@ private enum class WireViewMode(val label: String) {
     RAW("原始")
 }
 
+/**
+ * Full-screen Wire Inspector dialog (replaces cramped ModalBottomSheet + non-functional DragHandle).
+ * Keeps header chrome ultra-compact with a collapsible metrics/URL summary strip so 75%+ of the
+ * screen height is dedicated to reading requests, responses, and headers with zero gesture conflicts.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WireInspectorSheet(
@@ -90,7 +99,6 @@ fun WireInspectorSheet(
     initialTab: Int = 0,
     onDismiss: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     val codeStyle = rememberCodeTextStyle()
@@ -99,6 +107,9 @@ fun WireInspectorSheet(
     var selectedTab by remember(trace, initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
     var viewMode by remember(trace) { mutableStateOf(WireViewMode.PLAIN) }
     var rawWordWrap by remember { mutableStateOf(true) }
+    var showMetaDetails by remember(trace) { mutableStateOf(false) }
+    var showSearchBar by remember(trace) { mutableStateOf(false) }
+    var filterQuery by remember(trace) { mutableStateOf("") }
     var copiedLabel by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(copiedLabel) {
@@ -143,7 +154,6 @@ fun WireInspectorSheet(
         buildResponseTreeJson(trace)
     }
 
-    // Collapsible tree state for request & response
     var reqExpandedPaths by remember(parsedRequestJson) {
         mutableStateOf(
             parsedRequestJson?.let { WireTraceFormatter.computeCoreExpandedPaths(it) } ?: emptySet()
@@ -155,286 +165,440 @@ fun WireInspectorSheet(
         )
     }
 
+    val currentCopyText = when (selectedTab) {
+        0 -> formattedBody
+        1 -> responseSummary
+        else -> headersText
+    }
     val tabs = listOf("请求", "响应", "请求头")
 
-    ModalBottomSheet(
+    val compactMetricsSummary = remember(trace) {
+        val parts = mutableListOf<String>()
+        trace.usage?.let { u ->
+            val prompt = (u.promptTokens ?: 0).coerceAtLeast(0)
+            val cached = (u.cachedTokens ?: 0).coerceAtLeast(0)
+            if (cached > 0 && prompt > 0) {
+                val pct = ((cached * 100L) / prompt).toInt().coerceIn(1, 100)
+                parts += "缓存 $pct%"
+            } else if (prompt > 0) {
+                parts += "输入 $prompt"
+            }
+            u.completionTokens?.takeIf { it > 0 }?.let { parts += "输出 $it" }
+            u.totalMs?.let { parts += String.format("%.1fs", it / 1000.0) }
+        }
+        trace.actualProvider?.takeIf { it.isNotBlank() }?.let { parts += it }
+        parts.joinToString(" · ")
+    }
+
+    Dialog(
         onDismissRequest = onDismiss,
-        sheetState = sheetState
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 680.dp)
-                .padding(bottom = 20.dp)
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxSize()
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "请求检视器",
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(onClick = onDismiss) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_close),
-                        contentDescription = "关闭",
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-            }
-
-            // Status, cache & token mini-chart banner
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 6.dp)
-            ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(trace.method, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                        trace.responseStatus?.let { code ->
-                            Text(
-                                text = "HTTP $code",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (code in 200..299) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-                            )
-                        }
-                        trace.actualProvider?.takeIf { it.isNotBlank() }?.let { prov ->
-                            Text(
-                                text = "命中: $prov",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.secondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                        }
-                        trace.finishReason?.takeIf { it.isNotBlank() }?.let { fr ->
-                            val abnormal = fr.uppercase() !in setOf("STOP", "END_TURN", "COMPLETE")
-                            Text(
-                                text = fr.uppercase(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (abnormal) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    SelectionContainer {
-                        Text(
-                            text = trace.url,
-                            style = codeStyle,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    trace.usage?.let { usage ->
-                        WireUsageMiniChart(usage = usage)
-                    }
-                }
-            }
-
-            PrimaryTabRow(selectedTabIndex = selectedTab) {
-                tabs.forEachIndexed { index, title ->
-                    Tab(
-                        selected = selectedTab == index,
-                        onClick = {
-                            if (selectedTab != index) haptics.tick()
-                            selectedTab = index
-                        },
-                        text = { Text(title) }
-                    )
-                }
-            }
-
-            // Toolbar row: 3-mode switcher (Plain / Tree / Raw) + actions
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
             ) {
-                if (selectedTab == 0 || selectedTab == 1) {
-                    SegmentedChoice(
-                        options = WireViewMode.entries.map { it to it.label },
-                        selected = viewMode,
-                        onSelect = {
-                            haptics.tick()
-                            viewMode = it
-                        }
-                    )
-                }
-
-                val currentCopyText = when (selectedTab) {
-                    0 -> formattedBody
-                    1 -> responseSummary
-                    else -> headersText
-                }
+                // Top Bar (full-screen, no useless bottom-sheet drag handle)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if ((selectedTab == 0 || selectedTab == 1) && viewMode == WireViewMode.TREE) {
-                        val activeRoot = if (selectedTab == 0) parsedRequestJson else responseTreeRoot
-                        if (activeRoot != null) {
-                            TextButton(
-                                onClick = {
-                                    haptics.tick()
-                                    if (selectedTab == 0) reqExpandedPaths = emptySet()
-                                    else respExpandedPaths = emptySet()
-                                },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                            ) { Text("全折") }
-                            TextButton(
-                                onClick = {
-                                    haptics.tick()
-                                    val core = WireTraceFormatter.computeCoreExpandedPaths(activeRoot)
-                                    if (selectedTab == 0) reqExpandedPaths = core
-                                    else respExpandedPaths = core
-                                },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                            ) { Text("核心") }
-                            TextButton(
-                                onClick = {
-                                    haptics.tick()
-                                    val all = WireTraceFormatter.computeAllExpandedPaths(activeRoot)
-                                    if (selectedTab == 0) reqExpandedPaths = all
-                                    else respExpandedPaths = all
-                                },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                            ) { Text("全展") }
+                    IconButton(
+                        onClick = {
+                            haptics.tick()
+                            onDismiss()
                         }
-                    }
-                    if ((selectedTab == 0 || selectedTab == 1) && viewMode == WireViewMode.RAW) {
-                        FilterChip(
-                            selected = rawWordWrap,
-                            onClick = {
-                                haptics.tick()
-                                rawWordWrap = !rawWordWrap
-                            },
-                            label = { Text(if (rawWordWrap) "自动换行" else "单行横滑") }
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_arrow_back),
+                            contentDescription = "返回",
+                            modifier = Modifier.size(22.dp)
                         )
                     }
-                    if (selectedTab == 2) {
-                        TextButton(onClick = {
-                            haptics.tick()
-                            showSecrets = !showSecrets
-                        }) {
-                            Icon(
-                                painter = painterResource(if (showSecrets) R.drawable.ic_visibility_off else R.drawable.ic_visibility),
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "请求检视器",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            maxLines = 1
+                        )
+                        if (compactMetricsSummary.isNotBlank()) {
+                            Text(
+                                text = compactMetricsSummary,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            Text(if (showSecrets) " 隐藏密钥" else " 显示密钥")
                         }
                     }
-                    Spacer(Modifier.weight(1f))
-                    TextButton(
+                    IconButton(
+                        onClick = {
+                            haptics.tick()
+                            showSearchBar = !showSearchBar
+                            if (!showSearchBar) filterQuery = ""
+                        }
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_search),
+                            contentDescription = "页内筛选",
+                            tint = if (showSearchBar || filterQuery.isNotBlank()) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(
                         onClick = { copyToClipboard("tab:$selectedTab", currentCopyText) }
                     ) {
                         val isCopied = copiedLabel == "tab:$selectedTab"
                         AnimatedContent(
                             targetState = isCopied,
                             transitionSpec = { fadeIn(Motion.effectsFast()) togetherWith fadeOut(Motion.effectsFast()) },
-                            label = "copyIcon"
+                            label = "copyAllIcon"
                         ) { done ->
                             Icon(
                                 painter = painterResource(if (done) R.drawable.ic_check else R.drawable.ic_copy),
+                                contentDescription = "复制当前页全文",
+                                tint = if (done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Compact collapsible status & metrics strip
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 2.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            haptics.tick()
+                            showMetaDetails = !showMetaDetails
+                        }
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = trace.method,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            trace.responseStatus?.let { code ->
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (code in 200..299) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                                    else MaterialTheme.colorScheme.errorContainer
+                                ) {
+                                    Text(
+                                        text = "HTTP $code",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (code in 200..299) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                            trace.finishReason?.takeIf { it.isNotBlank() }?.let { fr ->
+                                val abnormal = fr.uppercase() !in setOf("STOP", "END_TURN", "COMPLETE")
+                                Text(
+                                    text = fr.uppercase(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (abnormal) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                text = if (showMetaDetails) "收起概览" else "URL 与图表",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Icon(
+                                painter = painterResource(
+                                    if (showMetaDetails) R.drawable.ic_expand_less else R.drawable.ic_expand_more
+                                ),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        AnimatedVisibility(
+                            visible = showMetaDetails,
+                            enter = expandVertically(Motion.spatialFast()) + fadeIn(Motion.effectsFast()),
+                            exit = shrinkVertically(Motion.spatialFast()) + fadeOut(Motion.effectsFast())
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(top = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                SelectionContainer {
+                                    Text(
+                                        text = trace.url,
+                                        style = codeStyle,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                trace.usage?.let { usage ->
+                                    WireUsageMiniChart(usage = usage)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Optional in-body search bar
+                AnimatedVisibility(
+                    visible = showSearchBar,
+                    enter = expandVertically(Motion.spatialFast()) + fadeIn(Motion.effectsFast()),
+                    exit = shrinkVertically(Motion.spatialFast()) + fadeOut(Motion.effectsFast())
+                ) {
+                    TextField(
+                        value = filterQuery,
+                        onValueChange = { filterQuery = it },
+                        placeholder = { Text("筛选字段名或关键词…", maxLines = 1) },
+                        singleLine = true,
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_search),
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
-                        }
-                        Text(if (copiedLabel != null) " 已复制" else " 复制全文")
+                        },
+                        trailingIcon = {
+                            if (filterQuery.isNotEmpty()) {
+                                IconButton(onClick = { filterQuery = "" }) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_close),
+                                        contentDescription = "清除",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        },
+                        shape = CircleShape,
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 4.dp)
+                    )
+                }
+
+                PrimaryTabRow(selectedTabIndex = selectedTab) {
+                    tabs.forEachIndexed { index, title ->
+                        Tab(
+                            selected = selectedTab == index,
+                            onClick = {
+                                if (selectedTab != index) haptics.tick()
+                                selectedTab = index
+                            },
+                            text = { Text(title) }
+                        )
                     }
                 }
-            }
 
-            // Main Content Area
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = true)
-                    .padding(horizontal = 16.dp)
-            ) {
-                when (selectedTab) {
-                    0 -> when (viewMode) {
-                        WireViewMode.PLAIN -> PlainLanguageList(
-                            sections = plainRequestSections,
-                            onCopyValue = { label, text -> copyToClipboard(label, text) }
+                // Single compact control strip (mode chips + contextual actions on one row)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (selectedTab == 0 || selectedTab == 1) {
+                        WireViewMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = viewMode == mode,
+                                onClick = {
+                                    haptics.tick()
+                                    viewMode = mode
+                                },
+                                label = { Text(mode.label) }
+                            )
+                        }
+                        if (viewMode == WireViewMode.TREE) {
+                            val activeRoot = if (selectedTab == 0) parsedRequestJson else responseTreeRoot
+                            if (activeRoot != null) {
+                                Spacer(Modifier.width(4.dp))
+                                TextButton(
+                                    onClick = {
+                                        haptics.tick()
+                                        if (selectedTab == 0) reqExpandedPaths = emptySet()
+                                        else respExpandedPaths = emptySet()
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                ) { Text("全折", style = MaterialTheme.typography.labelMedium) }
+                                TextButton(
+                                    onClick = {
+                                        haptics.tick()
+                                        val core = WireTraceFormatter.computeCoreExpandedPaths(activeRoot)
+                                        if (selectedTab == 0) reqExpandedPaths = core
+                                        else respExpandedPaths = core
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                ) { Text("核心", style = MaterialTheme.typography.labelMedium) }
+                                TextButton(
+                                    onClick = {
+                                        haptics.tick()
+                                        val all = WireTraceFormatter.computeAllExpandedPaths(activeRoot)
+                                        if (selectedTab == 0) reqExpandedPaths = all
+                                        else respExpandedPaths = all
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                ) { Text("全展", style = MaterialTheme.typography.labelMedium) }
+                            }
+                        } else if (viewMode == WireViewMode.RAW) {
+                            Spacer(Modifier.width(4.dp))
+                            FilterChip(
+                                selected = rawWordWrap,
+                                onClick = {
+                                    haptics.tick()
+                                    rawWordWrap = !rawWordWrap
+                                },
+                                label = { Text(if (rawWordWrap) "自动换行" else "单行横滑") }
+                            )
+                        }
+                    } else {
+                        FilterChip(
+                            selected = showSecrets,
+                            onClick = {
+                                haptics.tick()
+                                showSecrets = !showSecrets
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    painter = painterResource(if (showSecrets) R.drawable.ic_visibility_off else R.drawable.ic_visibility),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text(if (showSecrets) "已显示明文密钥" else "显示密钥") }
                         )
-                        WireViewMode.TREE -> if (parsedRequestJson != null) {
-                            JsonTreeViewer(
-                                element = parsedRequestJson,
-                                expandedPaths = reqExpandedPaths,
+                    }
+                    if (copiedLabel != null) {
+                        Text(
+                            text = "已复制",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 6.dp)
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+
+                // Main Content Area (takes 75%+ of the entire screen!)
+                val q = filterQuery.trim().lowercase()
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    when (selectedTab) {
+                        0 -> when (viewMode) {
+                            WireViewMode.PLAIN -> PlainLanguageList(
+                                sections = filterPlainSections(plainRequestSections, q),
+                                onCopyValue = { label, text -> copyToClipboard(label, text) }
+                            )
+                            WireViewMode.TREE -> if (parsedRequestJson != null) {
+                                JsonTreeViewer(
+                                    element = parsedRequestJson,
+                                    expandedPaths = reqExpandedPaths,
+                                    filterQuery = q,
+                                    onTogglePath = { path ->
+                                        reqExpandedPaths = if (path in reqExpandedPaths) reqExpandedPaths - path else reqExpandedPaths + path
+                                    },
+                                    onCopyValue = { path, text -> copyToClipboard(path, text) }
+                                )
+                            } else {
+                                RawCodePanel(text = filterRawLines(formattedBody, q), wordWrap = rawWordWrap)
+                            }
+                            WireViewMode.RAW -> RawCodePanel(text = filterRawLines(formattedBody, q), wordWrap = rawWordWrap)
+                        }
+                        1 -> when (viewMode) {
+                            WireViewMode.PLAIN -> PlainLanguageList(
+                                sections = filterPlainSections(plainResponseSections, q),
+                                onCopyValue = { label, text -> copyToClipboard(label, text) }
+                            )
+                            WireViewMode.TREE -> JsonTreeViewer(
+                                element = responseTreeRoot,
+                                expandedPaths = respExpandedPaths,
+                                filterQuery = q,
                                 onTogglePath = { path ->
-                                    reqExpandedPaths = if (path in reqExpandedPaths) reqExpandedPaths - path else reqExpandedPaths + path
+                                    respExpandedPaths = if (path in respExpandedPaths) respExpandedPaths - path else respExpandedPaths + path
                                 },
                                 onCopyValue = { path, text -> copyToClipboard(path, text) }
                             )
-                        } else {
-                            RawCodePanel(text = formattedBody, wordWrap = rawWordWrap)
+                            WireViewMode.RAW -> RawCodePanel(text = filterRawLines(responseSummary, q), wordWrap = rawWordWrap)
                         }
-                        WireViewMode.RAW -> RawCodePanel(text = formattedBody, wordWrap = rawWordWrap)
-                    }
-                    1 -> when (viewMode) {
-                        WireViewMode.PLAIN -> PlainLanguageList(
-                            sections = plainResponseSections,
-                            onCopyValue = { label, text -> copyToClipboard(label, text) }
-                        )
-                        WireViewMode.TREE -> JsonTreeViewer(
-                            element = responseTreeRoot,
-                            expandedPaths = respExpandedPaths,
-                            onTogglePath = { path ->
-                                respExpandedPaths = if (path in respExpandedPaths) respExpandedPaths - path else respExpandedPaths + path
-                            },
-                            onCopyValue = { path, text -> copyToClipboard(path, text) }
-                        )
-                        WireViewMode.RAW -> RawCodePanel(text = responseSummary, wordWrap = rawWordWrap)
-                    }
-                    else -> {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(16.dp)),
-                            contentPadding = PaddingValues(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            if (displayHeaders.isEmpty()) {
-                                item {
-                                    Text(
-                                        text = "（无请求头）",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            } else {
-                                items(displayHeaders.entries.toList(), key = { it.key }) { (k, v) ->
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainer,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        else -> {
+                            val entries = remember(displayHeaders, q) {
+                                val list = displayHeaders.entries.toList()
+                                if (q.isEmpty()) list
+                                else list.filter { it.key.lowercase().contains(q) || it.value.lowercase().contains(q) }
+                            }
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(16.dp)),
+                                contentPadding = PaddingValues(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (entries.isEmpty()) {
+                                    item {
+                                        Text(
+                                            text = if (q.isNotEmpty()) "没有匹配的请求头" else "（无请求头）",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                } else {
+                                    items(entries, key = { it.key }) { (k, v) ->
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainer,
+                                            modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Text(
-                                                text = k,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                            SelectionContainer {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
                                                 Text(
-                                                    text = v,
-                                                    style = codeStyle,
-                                                    color = MaterialTheme.colorScheme.onSurface
+                                                    text = k,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.primary
                                                 )
+                                                SelectionContainer {
+                                                    Text(
+                                                        text = v,
+                                                        style = codeStyle,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -446,6 +610,28 @@ fun WireInspectorSheet(
             }
         }
     }
+}
+
+private fun filterPlainSections(sections: List<PlainParamSection>, q: String): List<PlainParamSection> {
+    if (q.isEmpty()) return sections
+    return sections.mapNotNull { sec ->
+        if (sec.title.lowercase().contains(q)) return@mapNotNull sec
+        val matched = sec.items.filter { item ->
+            item.label.lowercase().contains(q) ||
+                item.value.lowercase().contains(q) ||
+                item.detail?.lowercase()?.contains(q) == true ||
+                item.expandableBody?.lowercase()?.contains(q) == true
+        }
+        if (matched.isEmpty()) null else sec.copy(items = matched)
+    }
+}
+
+private fun filterRawLines(raw: String, q: String): String {
+    if (q.isEmpty()) return raw
+    val lines = raw.lines()
+    val hits = lines.withIndex().filter { it.value.lowercase().contains(q) }
+    if (hits.isEmpty()) return "（未找到包含「$q」的行）"
+    return hits.joinToString("\n") { (idx, line) -> "${idx + 1}: $line" }
 }
 
 private fun buildResponseTreeJson(trace: WireTrace): JsonObject {
@@ -489,9 +675,9 @@ private fun PlainLanguageList(
     var expandedKeys by remember(sections) { mutableStateOf(setOf<String>()) }
 
     LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
-        contentPadding = PaddingValues(bottom = 12.dp)
+        contentPadding = PaddingValues(bottom = 16.dp)
     ) {
         if (sections.isEmpty()) {
             item {
@@ -641,13 +827,25 @@ private fun PlainLanguageList(
 private fun JsonTreeViewer(
     element: JsonElement,
     expandedPaths: Set<String>,
+    filterQuery: String,
     onTogglePath: (String) -> Unit,
     onCopyValue: (String, String) -> Unit
 ) {
     val haptics = rememberHaptics()
     val codeStyle = rememberCodeTextStyle()
-    val rows = remember(element, expandedPaths) {
-        WireTraceFormatter.flattenJsonTree(element, expandedPaths)
+    val effectiveExpanded = remember(element, expandedPaths, filterQuery) {
+        if (filterQuery.isNotEmpty()) WireTraceFormatter.computeAllExpandedPaths(element) else expandedPaths
+    }
+    val allRows = remember(element, effectiveExpanded) {
+        WireTraceFormatter.flattenJsonTree(element, effectiveExpanded)
+    }
+    val rows = remember(allRows, filterQuery) {
+        if (filterQuery.isEmpty()) allRows
+        else allRows.filter { row ->
+            row.keyLabel?.lowercase()?.contains(filterQuery) == true ||
+                row.summaryValue.lowercase().contains(filterQuery) ||
+                row.fullDecodedValue.lowercase().contains(filterQuery)
+        }
     }
 
     val keyColor = MaterialTheme.colorScheme.primary
@@ -657,13 +855,23 @@ private fun JsonTreeViewer(
 
     LazyColumn(
         modifier = Modifier
-            .fillMaxWidth()
+            .fillMaxSize()
             .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(16.dp)),
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
+        if (rows.isEmpty()) {
+            item {
+                Text(
+                    text = "没有匹配的 JSON 节点",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = metaColor,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        }
         items(rows, key = { it.path }) { row ->
-            val indentDp = (row.depth.coerceAtMost(8) * 14).dp
+            val indentDp = (if (filterQuery.isNotEmpty()) 0 else row.depth.coerceAtMost(8) * 14).dp
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -767,13 +975,13 @@ private fun RawCodePanel(
     val codeStyle = rememberCodeTextStyle()
     val scrollMod = if (wordWrap) {
         Modifier
-            .fillMaxWidth()
+            .fillMaxSize()
             .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(16.dp))
             .verticalScroll(rememberScrollState())
             .padding(14.dp)
     } else {
         Modifier
-            .fillMaxWidth()
+            .fillMaxSize()
             .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(16.dp))
             .verticalScroll(rememberScrollState())
             .horizontalScroll(rememberScrollState())

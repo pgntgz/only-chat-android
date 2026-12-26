@@ -96,6 +96,8 @@ import dev.onlychat.app.data.prefs.ChatBackgroundStyle
 import dev.onlychat.app.data.prefs.CompactPromptPresets
 import dev.onlychat.app.data.prefs.FontManager
 import dev.onlychat.app.data.prefs.FontPackCatalog
+import dev.onlychat.app.data.prefs.PostStreamScrollMode
+import dev.onlychat.app.data.prefs.StreamingAnimationStyle
 import dev.onlychat.app.data.prefs.ThemeMode
 import dev.onlychat.app.data.search.SearchIndexState
 import dev.onlychat.app.ui.common.SegmentedChoice
@@ -1201,14 +1203,18 @@ private fun FontTrackPickerDialog(
 fun ChatContextSettingsScreen(
     enterToSend: Boolean,
     autoScrollStreaming: Boolean,
+    streamingAnimStyle: StreamingAnimationStyle = StreamingAnimationStyle.LOGO_SPIN,
+    postStreamScrollMode: PostStreamScrollMode = PostStreamScrollMode.STAY_BOTTOM,
     autoTitleEnabled: Boolean,
     contextTurnLimit: Int,
     contextTokenLimit: Int,
     cacheFriendlyTrimming: Boolean = true,
     compactPrompt: String,
-    webSearchEngine: WebSearchEngine = WebSearchEngine.DUCKDUCKGO,
+    webSearchEngine: WebSearchEngine = WebSearchEngine.GOOGLE_GROUNDING,
     webSearchBaseUrl: String = "",
     webSearchApiKey: String = "",
+    webSearchGoogleCx: String = "",
+    hasGoogleStudioProvider: Boolean = false,
     webSearchMaxResults: Int = 5,
     webSearchRewriteQuery: Boolean = true,
     researchMaxRounds: Int = 3,
@@ -1220,6 +1226,8 @@ fun ChatContextSettingsScreen(
     focusKey: String?,
     onEnterToSendChange: (Boolean) -> Unit,
     onAutoScrollChange: (Boolean) -> Unit,
+    onStreamingAnimStyleChange: (StreamingAnimationStyle) -> Unit = {},
+    onPostStreamScrollModeChange: (PostStreamScrollMode) -> Unit = {},
     onAutoTitleEnabledChange: (Boolean) -> Unit,
     onContextTurnLimitChange: (Int) -> Unit,
     onContextTokenLimitChange: (Int) -> Unit,
@@ -1228,6 +1236,7 @@ fun ChatContextSettingsScreen(
     onWebSearchEngineChange: (WebSearchEngine) -> Unit = {},
     onWebSearchBaseUrlChange: (String) -> Unit = {},
     onWebSearchApiKeyChange: (String) -> Unit = {},
+    onWebSearchGoogleCxChange: (String) -> Unit = {},
     onWebSearchMaxResultsChange: (Int) -> Unit = {},
     onWebSearchRewriteQueryChange: (Boolean) -> Unit = {},
     onResearchMaxRoundsChange: (Int) -> Unit = {},
@@ -1279,10 +1288,100 @@ fun ChatContextSettingsScreen(
                             SwitchItem(
                                 leadingIconRes = R.drawable.ic_vertical_align_bottom,
                                 title = "流式输出自动跟随",
-                                subtitle = "生成回复时保持贴底，手动上滑自动暂停",
+                                subtitle = "生成回复时贴底跟随，触碰或上滑立即交还控制权",
                                 checked = autoScrollStreaming,
                                 onCheckedChange = onAutoScrollChange
                             )
+                        }
+                    }
+                    item {
+                        HighlightableSettingBox("streaming_anim", focusKey) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_auto_awesome),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Column {
+                                        Text("流式与思考动效", style = MaterialTheme.typography.bodyLarge)
+                                        Text(
+                                            text = streamingAnimStyle.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    StreamingAnimationStyle.entries.forEach { style ->
+                                        FilterChip(
+                                            selected = streamingAnimStyle == style,
+                                            onClick = {
+                                                haptics.tick()
+                                                onStreamingAnimStyleChange(style)
+                                            },
+                                            label = { Text(style.label) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        HighlightableSettingBox("post_stream_scroll", focusKey) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_arrow_upward),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Column {
+                                        Text("输出完成后滚动", style = MaterialTheme.typography.bodyLarge)
+                                        Text(
+                                            text = postStreamScrollMode.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    PostStreamScrollMode.entries.forEach { mode ->
+                                        FilterChip(
+                                            selected = postStreamScrollMode == mode,
+                                            onClick = {
+                                                haptics.tick()
+                                                onPostStreamScrollModeChange(mode)
+                                            },
+                                            label = { Text(mode.label) }
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                     item {
@@ -1442,7 +1541,7 @@ fun ChatContextSettingsScreen(
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Text(
-                                    text = "检索后端（免 Key 开箱即用 / 远程研究 MCP / 自建）",
+                                    text = "检索后端（Google 检索 / 远程研究 MCP / 百科 / 自建）",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -1552,24 +1651,65 @@ fun ChatContextSettingsScreen(
                                         }
                                     }
                                 } else {
+                                    if (webSearchEngine == WebSearchEngine.GOOGLE_GROUNDING) {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (hasGoogleStudioProvider || webSearchApiKey.isNotBlank())
+                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                                            else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = when {
+                                                    webSearchApiKey.isNotBlank() -> "将使用下方单独填写的 Google API Key 执行 Grounding 检索"
+                                                    hasGoogleStudioProvider -> "已自动复用你配置的 Google AI Studio 密钥（无需重复填写）"
+                                                    else -> "未检测到已配置的 Google AI Studio 服务商，请在服务商页填写密钥或在下方填入临时 Key"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (hasGoogleStudioProvider || webSearchApiKey.isNotBlank())
+                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                else MaterialTheme.colorScheme.onErrorContainer,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                            )
+                                        }
+                                    }
                                     OutlinedTextField(
                                         value = webSearchBaseUrl,
                                         onValueChange = onWebSearchBaseUrlChange,
                                         label = {
                                             Text(
-                                                if (webSearchEngine == WebSearchEngine.SEARXNG) "SearXNG 实例地址（必填）"
-                                                else "自定义端点（留空用默认）"
+                                                when (webSearchEngine) {
+                                                    WebSearchEngine.SEARXNG -> "SearXNG 实例地址（必填）"
+                                                    WebSearchEngine.GOOGLE_GROUNDING -> "自定义反代 / 端点（留空自动复用 Google 服务商地址）"
+                                                    else -> "自定义端点（留空用默认）"
+                                                }
                                             )
                                         },
                                         placeholder = { Text(webSearchEngine.defaultBaseUrl) },
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth()
                                     )
-                                    if (webSearchEngine.requiresApiKey) {
+                                    if (webSearchEngine.requiresApiKey || webSearchEngine == WebSearchEngine.GOOGLE_GROUNDING) {
                                         OutlinedTextField(
                                             value = webSearchApiKey,
                                             onValueChange = onWebSearchApiKeyChange,
-                                            label = { Text("${webSearchEngine.label} API Key") },
+                                            label = {
+                                                Text(
+                                                    if (webSearchEngine == WebSearchEngine.GOOGLE_GROUNDING)
+                                                        "独立 Google API Key（留空自动复用 Google AI Studio）"
+                                                    else "${webSearchEngine.label} API Key"
+                                                )
+                                            },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                    if (webSearchEngine == WebSearchEngine.GOOGLE_CSE) {
+                                        OutlinedTextField(
+                                            value = webSearchGoogleCx,
+                                            onValueChange = onWebSearchGoogleCxChange,
+                                            label = { Text("Google 搜索引擎 ID (cx，必填)") },
+                                            placeholder = { Text("例如 0123456789abcdef0") },
                                             singleLine = true,
                                             modifier = Modifier.fillMaxWidth()
                                         )
@@ -1634,6 +1774,7 @@ fun ChatContextSettingsScreen(
                                                     apiKey = webSearchApiKey,
                                                     maxResults = webSearchMaxResults,
                                                     rewriteQueryWithAux = webSearchRewriteQuery,
+                                                    googleCx = webSearchGoogleCx,
                                                     mcpUrl = remoteMcpUrl,
                                                     mcpAuthHeader = remoteMcpAuthHeader,
                                                     mcpToolName = remoteMcpToolName
@@ -2353,104 +2494,15 @@ private fun formatBytes(bytes: Long): String {
 }
 
 // =============================================================================
-// 7. 关于与许可
+// 7. 关于与许可 (QuietFlow-family layout + OnlyChat FOSS tech stack)
 // =============================================================================
 @Composable
 fun AboutSettingsScreen(
     focusKey: String?,
     onBack: () -> Unit
 ) {
-    SettingsSubScaffold(
-        title = "关于与许可",
+    AboutLicenseScreen(
+        focusKey = focusKey,
         onBack = onBack
-    ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            item(key = "about_group") {
-                SettingsGroup(title = "应用信息") {
-                    item {
-                        HighlightableSettingBox("version", focusKey) {
-                            ListItem(
-                                leadingContent = {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_info),
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                },
-                                headlineContent = { Text("版本") },
-                                supportingContent = { Text("API 策略优先 · 纯粹聊天客户端") },
-                                trailingContent = {
-                                    Text(
-                                        text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                                        style = rememberCodeTextStyle().withTabularNumerals(),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                },
-                                colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-                            )
-                        }
-                    }
-                    item {
-                        HighlightableSettingBox("license", focusKey) {
-                            ListItem(
-                                leadingContent = {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_description),
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                },
-                                headlineContent = { Text("开源许可") },
-                                supportingContent = {
-                                    Text("GNU AGPL-3.0-or-later · 100% FOSS 依赖（google() / mavenCentral()）")
-                                },
-                                colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-                            )
-                        }
-                    }
-                }
-            }
-            item(key = "oss_credits") {
-                SettingsGroup(title = "核心组件与字体授权") {
-                    item {
-                        ListItem(
-                            headlineContent = { Text("更纱黑体（Sarasa Gothic） / 思源系列（Noto CJK）") },
-                            supportingContent = { Text("SIL Open Font License 1.1 · 按需从官方 GitHub 下载") },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-                        )
-                    }
-                    item {
-                        ListItem(
-                            headlineContent = { Text("文泉驿微米黑 / 文泉驿正黑") },
-                            supportingContent = { Text("GPL / Apache-2.0（含 Font Exception）") },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-                        )
-                    }
-                    item {
-                        ListItem(
-                            headlineContent = { Text("AndroidX Room / SQLite Bundled / CommonMark / OkHttp") },
-                            supportingContent = { Text("Apache License 2.0 / BSD-2-Clause") },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-                        )
-                    }
-                    item {
-                        ListItem(
-                            headlineContent = { Text("Apache Commons Compress / Tukaani XZ") },
-                            supportingContent = { Text("Apache License 2.0 / Public Domain（用于官方 .7z 字体解包）") },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-                        )
-                    }
-                }
-                Spacer(Modifier.height(24.dp))
-            }
-        }
-    }
+    )
 }
