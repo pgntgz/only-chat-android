@@ -182,6 +182,7 @@ fun OnlyChatApp(
             val enterToSend by uiPrefs.enterToSend.collectAsStateWithLifecycle()
             val autoScrollStreaming by uiPrefs.autoScrollStreaming.collectAsStateWithLifecycle()
             val streamingAnimStyle by uiPrefs.streamingAnimStyle.collectAsStateWithLifecycle()
+            val streamingIndicatorSkin by uiPrefs.streamingIndicatorSkin.collectAsStateWithLifecycle()
             val postStreamScrollMode by uiPrefs.postStreamScrollMode.collectAsStateWithLifecycle()
             val showUsageBar by uiPrefs.showUsageBar.collectAsStateWithLifecycle()
             val showDetailedMetrics by uiPrefs.showDetailedMetrics.collectAsStateWithLifecycle()
@@ -203,6 +204,7 @@ fun OnlyChatApp(
                 enterToSend = enterToSend,
                 autoScrollStreaming = autoScrollStreaming,
                 streamingAnimStyle = streamingAnimStyle,
+                streamingIndicatorSkin = streamingIndicatorSkin,
                 postStreamScrollMode = postStreamScrollMode,
                 showUsageBar = showUsageBar,
                 showDetailedMetrics = showDetailedMetrics,
@@ -445,6 +447,7 @@ fun OnlyChatApp(
             val enterToSend by uiPrefs.enterToSend.collectAsStateWithLifecycle()
             val autoScrollStreaming by uiPrefs.autoScrollStreaming.collectAsStateWithLifecycle()
             val streamingAnimStyle by uiPrefs.streamingAnimStyle.collectAsStateWithLifecycle()
+            val streamingIndicatorSkin by uiPrefs.streamingIndicatorSkin.collectAsStateWithLifecycle()
             val postStreamScrollMode by uiPrefs.postStreamScrollMode.collectAsStateWithLifecycle()
             val autoTitleEnabled by uiPrefs.autoTitleEnabled.collectAsStateWithLifecycle()
             val contextTurnLimit by uiPrefs.contextTurnLimit.collectAsStateWithLifecycle()
@@ -475,6 +478,7 @@ fun OnlyChatApp(
                 enterToSend = enterToSend,
                 autoScrollStreaming = autoScrollStreaming,
                 streamingAnimStyle = streamingAnimStyle,
+                streamingIndicatorSkin = streamingIndicatorSkin,
                 postStreamScrollMode = postStreamScrollMode,
                 autoTitleEnabled = autoTitleEnabled,
                 contextTurnLimit = contextTurnLimit,
@@ -498,6 +502,7 @@ fun OnlyChatApp(
                 onEnterToSendChange = uiPrefs::setEnterToSend,
                 onAutoScrollChange = uiPrefs::setAutoScrollStreaming,
                 onStreamingAnimStyleChange = uiPrefs::setStreamingAnimStyle,
+                onStreamingIndicatorSkinChange = uiPrefs::setStreamingIndicatorSkin,
                 onPostStreamScrollModeChange = uiPrefs::setPostStreamScrollMode,
                 onAutoTitleEnabledChange = uiPrefs::setAutoTitleEnabled,
                 onContextTurnLimitChange = uiPrefs::setContextTurnLimit,

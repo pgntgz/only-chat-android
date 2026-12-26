@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import dev.onlychat.app.data.prefs.StreamingAnimationStyle
+import dev.onlychat.app.data.prefs.StreamingIndicatorSkin
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -414,18 +415,20 @@ fun UserBubbleView(
 }
 
 @Composable
-fun SpinningBrandIndicator(
+fun StreamingSkinIndicator(
+    skin: StreamingIndicatorSkin,
     modelId: String?,
     providerType: ProviderType? = null,
     providerName: String? = null,
     isActive: Boolean,
     size: Dp = 20.dp,
     showOrbitRing: Boolean = false,
-    durationMillis: Int = 2200,
+    durationMillis: Int = 2100,
     modifier: Modifier = Modifier
 ) {
     val ringColor = MaterialTheme.colorScheme.primary
-    if (!isActive) {
+    val secondaryColor = MaterialTheme.colorScheme.tertiary
+    if (!isActive || skin == StreamingIndicatorSkin.NONE) {
         BrandBadge(
             modelId = modelId,
             providerType = providerType,
@@ -435,58 +438,208 @@ fun SpinningBrandIndicator(
         )
         return
     }
-    val transition = rememberInfiniteTransition(label = "brandSpin")
-    val angle by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = durationMillis, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "brandAngle"
-    )
-    val pulse by transition.animateFloat(
-        initialValue = 0.92f,
-        targetValue = 1.04f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "brandPulse"
-    )
-    val boxSize = if (showOrbitRing) size + 6.dp else size
-    Box(
-        modifier = modifier.size(boxSize),
-        contentAlignment = Alignment.Center
-    ) {
-        if (showOrbitRing) {
-            Canvas(modifier = Modifier.matchParentSize()) {
-                drawArc(
-                    color = ringColor.copy(alpha = 0.18f),
-                    startAngle = 0f,
-                    sweepAngle = 360f,
-                    useCenter = false,
-                    style = Stroke(width = 1.6.dp.toPx())
-                )
-                drawArc(
-                    color = ringColor,
-                    startAngle = -angle * 1.35f,
-                    sweepAngle = 115f,
-                    useCenter = false,
-                    style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
+    when (skin) {
+        StreamingIndicatorSkin.BRAND_SPIN -> {
+            val transition = rememberInfiniteTransition(label = "brandSpin")
+            val angle by transition.animateFloat(
+                initialValue = 0f,
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = durationMillis, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart
+                ),
+                label = "brandAngle"
+            )
+            val pulse by transition.animateFloat(
+                initialValue = 0.94f,
+                targetValue = 1.05f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 900),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "brandPulse"
+            )
+            val boxSize = if (showOrbitRing) size + 6.dp else size
+            Box(
+                modifier = modifier.size(boxSize),
+                contentAlignment = Alignment.Center
+            ) {
+                if (showOrbitRing) {
+                    Canvas(modifier = Modifier.matchParentSize()) {
+                        drawArc(
+                            color = ringColor.copy(alpha = 0.18f),
+                            startAngle = 0f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            style = Stroke(width = 1.6.dp.toPx())
+                        )
+                        drawArc(
+                            color = ringColor,
+                            startAngle = -angle * 1.35f,
+                            sweepAngle = 115f,
+                            useCenter = false,
+                            style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                    }
+                }
+                BrandBadge(
+                    modelId = modelId,
+                    providerType = providerType,
+                    providerName = providerName,
+                    size = size,
+                    modifier = Modifier.graphicsLayer {
+                        rotationZ = angle
+                        scaleX = pulse
+                        scaleY = pulse
+                    }
                 )
             }
         }
-        BrandBadge(
+        StreamingIndicatorSkin.BRAND_PULSE -> {
+            val transition = rememberInfiniteTransition(label = "brandPulseSkin")
+            val scale by transition.animateFloat(
+                initialValue = 0.88f,
+                targetValue = 1.12f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 850),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "pulseScale"
+            )
+            val haloAlpha by transition.animateFloat(
+                initialValue = 0.42f,
+                targetValue = 0.06f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1200),
+                    repeatMode = RepeatMode.Restart
+                ),
+                label = "haloAlpha"
+            )
+            val haloRadius by transition.animateFloat(
+                initialValue = 0.55f,
+                targetValue = 1.0f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1200),
+                    repeatMode = RepeatMode.Restart
+                ),
+                label = "haloRadius"
+            )
+            val boxSize = size + 8.dp
+            Box(modifier = modifier.size(boxSize), contentAlignment = Alignment.Center) {
+                Canvas(modifier = Modifier.matchParentSize()) {
+                    drawCircle(
+                        color = ringColor.copy(alpha = haloAlpha),
+                        radius = (this.size.minDimension / 2f) * haloRadius
+                    )
+                }
+                BrandBadge(
+                    modelId = modelId,
+                    providerType = providerType,
+                    providerName = providerName,
+                    size = size,
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                )
+            }
+        }
+        StreamingIndicatorSkin.ORBIT_RING -> {
+            val transition = rememberInfiniteTransition(label = "orbitSkin")
+            val angle by transition.animateFloat(
+                initialValue = 0f,
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1350, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart
+                ),
+                label = "orbitAngle"
+            )
+            Canvas(modifier = modifier.size(size)) {
+                val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                drawArc(
+                    color = ringColor.copy(alpha = 0.16f),
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    style = stroke
+                )
+                drawArc(
+                    color = ringColor,
+                    startAngle = angle,
+                    sweepAngle = 110f,
+                    useCenter = false,
+                    style = stroke
+                )
+                drawArc(
+                    color = secondaryColor,
+                    startAngle = angle + 180f,
+                    sweepAngle = 75f,
+                    useCenter = false,
+                    style = stroke
+                )
+            }
+        }
+        StreamingIndicatorSkin.MINIMAL_DOTS -> {
+            TypingDots(modifier = modifier)
+        }
+        StreamingIndicatorSkin.TERMINAL_CURSOR -> {
+            val transition = rememberInfiniteTransition(label = "termCursor")
+            val alpha by transition.animateFloat(
+                initialValue = 0.18f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 480),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "cursorAlpha"
+            )
+            Box(
+                modifier = modifier
+                    .size(width = (size * 0.42f).coerceAtLeast(7.dp), height = (size * 0.85f).coerceAtLeast(15.dp))
+                    .alpha(alpha)
+                    .background(ringColor, RoundedCornerShape(2.dp))
+            )
+        }
+        StreamingIndicatorSkin.NONE -> Unit
+    }
+}
+
+/**
+ * Compact live streaming indicator rendered directly at the leading edge of streaming output
+ * so the user's eye tracking new lines always sees the active skin (e.g. rotating model/provider logo).
+ */
+@Composable
+fun StreamingLiveFrontierRow(
+    skin: StreamingIndicatorSkin,
+    modelId: String?,
+    providerType: ProviderType? = null,
+    providerName: String? = null,
+    label: String = "生成中",
+    modifier: Modifier = Modifier
+) {
+    if (skin == StreamingIndicatorSkin.NONE) return
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        StreamingSkinIndicator(
+            skin = skin,
             modelId = modelId,
             providerType = providerType,
             providerName = providerName,
-            size = size,
-            modifier = Modifier.graphicsLayer {
-                rotationZ = angle
-                scaleX = pulse
-                scaleY = pulse
-            }
+            isActive = true,
+            size = 18.dp,
+            showOrbitRing = false,
+            durationMillis = 1900
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
         )
     }
 }
@@ -499,12 +652,13 @@ fun AssistantHeaderView(
     isBookmarked: Boolean = false,
     providerType: ProviderType? = null,
     providerName: String? = null,
-    streamingAnimStyle: StreamingAnimationStyle = StreamingAnimationStyle.LOGO_SPIN,
+    indicatorSkin: StreamingIndicatorSkin = StreamingIndicatorSkin.BRAND_SPIN,
     onLongClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val haptics = rememberHaptics()
-    val spinActive = isStreaming && streamingAnimStyle != StreamingAnimationStyle.NONE
+    val headerShouldAnimateBrand = isStreaming &&
+        (indicatorSkin == StreamingIndicatorSkin.BRAND_SPIN || indicatorSkin == StreamingIndicatorSkin.BRAND_PULSE)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -520,11 +674,12 @@ fun AssistantHeaderView(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        SpinningBrandIndicator(
+        StreamingSkinIndicator(
+            skin = if (headerShouldAnimateBrand) indicatorSkin else StreamingIndicatorSkin.NONE,
             modelId = modelLabel,
             providerType = providerType,
             providerName = providerName,
-            isActive = spinActive,
+            isActive = headerShouldAnimateBrand,
             size = 20.dp,
             showOrbitRing = false,
             durationMillis = 2400
@@ -545,8 +700,15 @@ fun AssistantHeaderView(
                 modifier = Modifier.size(15.dp)
             )
         }
-        if (isStreaming && streamingAnimStyle != StreamingAnimationStyle.NONE && streamingAnimStyle != StreamingAnimationStyle.LOGO_SPIN) {
-            TypingDots()
+        if (isStreaming && !headerShouldAnimateBrand && indicatorSkin != StreamingIndicatorSkin.NONE) {
+            StreamingSkinIndicator(
+                skin = indicatorSkin,
+                modelId = modelLabel,
+                providerType = providerType,
+                providerName = providerName,
+                isActive = true,
+                size = 16.dp
+            )
         }
     }
 }
@@ -558,7 +720,7 @@ fun ThinkingCardView(
     modelId: String? = null,
     providerType: ProviderType? = null,
     providerName: String? = null,
-    animateBrandLogo: Boolean = true,
+    indicatorSkin: StreamingIndicatorSkin = StreamingIndicatorSkin.BRAND_SPIN,
     modifier: Modifier = Modifier
 ) {
     val haptics = rememberHaptics()
@@ -599,14 +761,15 @@ fun ThinkingCardView(
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (isStreaming && animateBrandLogo) {
-                    SpinningBrandIndicator(
+                if (isStreaming && indicatorSkin != StreamingIndicatorSkin.NONE) {
+                    StreamingSkinIndicator(
+                        skin = indicatorSkin,
                         modelId = modelId,
                         providerType = providerType,
                         providerName = providerName,
                         isActive = true,
                         size = 20.dp,
-                        showOrbitRing = true,
+                        showOrbitRing = indicatorSkin == StreamingIndicatorSkin.BRAND_SPIN,
                         durationMillis = 1900
                     )
                 } else {

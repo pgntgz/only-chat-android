@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -98,7 +99,9 @@ import dev.onlychat.app.data.prefs.FontManager
 import dev.onlychat.app.data.prefs.FontPackCatalog
 import dev.onlychat.app.data.prefs.PostStreamScrollMode
 import dev.onlychat.app.data.prefs.StreamingAnimationStyle
+import dev.onlychat.app.data.prefs.StreamingIndicatorSkin
 import dev.onlychat.app.data.prefs.ThemeMode
+import dev.onlychat.app.ui.chat.StreamingSkinIndicator
 import dev.onlychat.app.data.search.SearchIndexState
 import dev.onlychat.app.ui.common.SegmentedChoice
 import dev.onlychat.app.ui.common.SettingsGroup
@@ -1203,7 +1206,8 @@ private fun FontTrackPickerDialog(
 fun ChatContextSettingsScreen(
     enterToSend: Boolean,
     autoScrollStreaming: Boolean,
-    streamingAnimStyle: StreamingAnimationStyle = StreamingAnimationStyle.LOGO_SPIN,
+    streamingAnimStyle: StreamingAnimationStyle = StreamingAnimationStyle.TYPEWRITER,
+    streamingIndicatorSkin: StreamingIndicatorSkin = StreamingIndicatorSkin.BRAND_SPIN,
     postStreamScrollMode: PostStreamScrollMode = PostStreamScrollMode.STAY_BOTTOM,
     autoTitleEnabled: Boolean,
     contextTurnLimit: Int,
@@ -1227,6 +1231,7 @@ fun ChatContextSettingsScreen(
     onEnterToSendChange: (Boolean) -> Unit,
     onAutoScrollChange: (Boolean) -> Unit,
     onStreamingAnimStyleChange: (StreamingAnimationStyle) -> Unit = {},
+    onStreamingIndicatorSkinChange: (StreamingIndicatorSkin) -> Unit = {},
     onPostStreamScrollModeChange: (PostStreamScrollMode) -> Unit = {},
     onAutoTitleEnabledChange: (Boolean) -> Unit,
     onContextTurnLimitChange: (Int) -> Unit,
@@ -1251,6 +1256,7 @@ fun ChatContextSettingsScreen(
 ) {
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
     var showCompactPromptDialog by remember { mutableStateOf(false) }
     var showCustomTokenLimitDialog by remember { mutableStateOf(false) }
     var testingSearch by remember { mutableStateOf(false) }
@@ -1259,11 +1265,26 @@ fun ChatContextSettingsScreen(
     var mcpTestResult by remember { mutableStateOf<String?>(null) }
     var discoveredMcpTools by remember { mutableStateOf<List<RemoteMcpTool>>(emptyList()) }
 
+    LaunchedEffect(focusKey) {
+        val targetIdx = when (focusKey) {
+            "enter_to_send", "auto_scroll", "auto_title" -> 0
+            "streaming_skin", "streaming_anim", "post_stream_scroll" -> 1
+            "context_turn_limit", "context_token_limit", "cache_friendly_trimming", "compact_prompt" -> 2
+            "web_search_config" -> 3
+            else -> -1
+        }
+        if (targetIdx >= 0) {
+            delay(50)
+            listState.animateScrollToItem(targetIdx)
+        }
+    }
+
     SettingsSubScaffold(
         title = "对话与上下文",
         onBack = onBack
     ) { innerPadding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
@@ -1295,45 +1316,181 @@ fun ChatContextSettingsScreen(
                         }
                     }
                     item {
+                        HighlightableSettingBox("auto_title", focusKey) {
+                            SwitchItem(
+                                leadingIconRes = R.drawable.ic_auto_awesome,
+                                title = "自动生成对话标题",
+                                subtitle = "新对话首轮回复完成后，自动总结简短中文标题",
+                                checked = autoTitleEnabled,
+                                onCheckedChange = onAutoTitleEnabledChange
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "streaming_visuals_group") {
+                SettingsGroup(title = "流式输出与动效皮肤") {
+                    item {
+                        HighlightableSettingBox("streaming_skin", focusKey) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("思考与流式指示器小皮肤", style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        text = "独立应用于思考中、回复头部与流式输出最前沿，不与吐字方式绑定",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                StreamingIndicatorSkin.entries.chunked(2).forEach { rowSkins ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        rowSkins.forEach { skin ->
+                                            val selected = streamingIndicatorSkin == skin
+                                            Surface(
+                                                onClick = {
+                                                    haptics.tick()
+                                                    onStreamingIndicatorSkinChange(skin)
+                                                },
+                                                shape = RoundedCornerShape(16.dp),
+                                                color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+                                                else MaterialTheme.colorScheme.surfaceContainer,
+                                                border = BorderStroke(
+                                                    width = if (selected) 1.5.dp else 0.5.dp,
+                                                    color = if (selected) MaterialTheme.colorScheme.primary
+                                                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 96.dp)
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(12.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.SpaceBetween
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(32.dp)
+                                                                .clip(RoundedCornerShape(10.dp))
+                                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            StreamingSkinIndicator(
+                                                                skin = skin,
+                                                                modelId = "google/gemini-2.5-pro",
+                                                                isActive = true,
+                                                                size = 18.dp,
+                                                                showOrbitRing = skin == StreamingIndicatorSkin.BRAND_SPIN,
+                                                                durationMillis = 2000
+                                                            )
+                                                        }
+                                                        if (selected) {
+                                                            Icon(
+                                                                painter = painterResource(R.drawable.ic_check_circle_filled),
+                                                                contentDescription = "已选中",
+                                                                tint = MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier.size(18.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                        Text(
+                                                            text = skin.label,
+                                                            style = MaterialTheme.typography.titleSmall,
+                                                            color = MaterialTheme.colorScheme.onSurface,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = skin.description,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (rowSkins.size == 1) {
+                                            Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item {
                         HighlightableSettingBox("streaming_anim", focusKey) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    .padding(horizontal = 14.dp, vertical = 14.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_auto_awesome),
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                    Column {
-                                        Text("流式与思考动效", style = MaterialTheme.typography.bodyLarge)
-                                        Text(
-                                            text = streamingAnimStyle.description,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                Row(
-                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    StreamingAnimationStyle.entries.forEach { style ->
-                                        FilterChip(
-                                            selected = streamingAnimStyle == style,
-                                            onClick = {
-                                                haptics.tick()
-                                                onStreamingAnimStyleChange(style)
-                                            },
-                                            label = { Text(style.label) }
-                                        )
+                                Text("正文流式吐字方式", style = MaterialTheme.typography.titleSmall)
+                                StreamingAnimationStyle.entries.forEach { style ->
+                                    val selected = streamingAnimStyle == style
+                                    Surface(
+                                        onClick = {
+                                            haptics.tick()
+                                            onStreamingAnimStyleChange(style)
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                        else MaterialTheme.colorScheme.surfaceContainer,
+                                        border = BorderStroke(
+                                            width = if (selected) 1.5.dp else 0.5.dp,
+                                            color = if (selected) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = style.label,
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = style.description,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            if (selected) {
+                                                Icon(
+                                                    painter = painterResource(R.drawable.ic_check_circle_filled),
+                                                    contentDescription = "已选中",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1344,55 +1501,61 @@ fun ChatContextSettingsScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    .padding(horizontal = 14.dp, vertical = 14.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_arrow_upward),
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                    Column {
-                                        Text("输出完成后滚动", style = MaterialTheme.typography.bodyLarge)
-                                        Text(
-                                            text = postStreamScrollMode.description,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                Row(
-                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    PostStreamScrollMode.entries.forEach { mode ->
-                                        FilterChip(
-                                            selected = postStreamScrollMode == mode,
-                                            onClick = {
-                                                haptics.tick()
-                                                onPostStreamScrollModeChange(mode)
-                                            },
-                                            label = { Text(mode.label) }
-                                        )
+                                Text("输出完成后滚动行为", style = MaterialTheme.typography.titleSmall)
+                                PostStreamScrollMode.entries.forEach { mode ->
+                                    val selected = postStreamScrollMode == mode
+                                    Surface(
+                                        onClick = {
+                                            haptics.tick()
+                                            onPostStreamScrollModeChange(mode)
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                        else MaterialTheme.colorScheme.surfaceContainer,
+                                        border = BorderStroke(
+                                            width = if (selected) 1.5.dp else 0.5.dp,
+                                            color = if (selected) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = mode.label,
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = mode.description,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            if (selected) {
+                                                Icon(
+                                                    painter = painterResource(R.drawable.ic_check_circle_filled),
+                                                    contentDescription = "已选中",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
-                        }
-                    }
-                    item {
-                        HighlightableSettingBox("auto_title", focusKey) {
-                            SwitchItem(
-                                leadingIconRes = R.drawable.ic_auto_awesome,
-                                title = "自动生成对话标题",
-                                subtitle = "新对话首轮回复完成后，自动总结简短中文标题",
-                                checked = autoTitleEnabled,
-                                onCheckedChange = onAutoTitleEnabledChange
-                            )
                         }
                     }
                 }

@@ -114,6 +114,7 @@ import dev.onlychat.app.data.prefs.BackgroundStorage
 import dev.onlychat.app.data.prefs.ChatBackgroundStyle
 import dev.onlychat.app.data.prefs.PostStreamScrollMode
 import dev.onlychat.app.data.prefs.StreamingAnimationStyle
+import dev.onlychat.app.data.prefs.StreamingIndicatorSkin
 import dev.onlychat.app.data.websearch.WebSearchMode
 import dev.onlychat.app.ui.common.BrandBadge
 import dev.onlychat.app.ui.common.rememberHaptics
@@ -131,7 +132,8 @@ fun ChatScreen(
     state: ChatUiState,
     enterToSend: Boolean,
     autoScrollStreaming: Boolean,
-    streamingAnimStyle: StreamingAnimationStyle = StreamingAnimationStyle.LOGO_SPIN,
+    streamingAnimStyle: StreamingAnimationStyle = StreamingAnimationStyle.TYPEWRITER,
+    streamingIndicatorSkin: StreamingIndicatorSkin = StreamingIndicatorSkin.BRAND_SPIN,
     postStreamScrollMode: PostStreamScrollMode = PostStreamScrollMode.STAY_BOTTOM,
     showUsageBar: Boolean,
     showDetailedMetrics: Boolean,
@@ -929,42 +931,65 @@ fun ChatScreen(
                 MaterialTheme(colorScheme = chatColorScheme) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     if (isResearchConversation) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
-                            modifier = Modifier.fillMaxWidth()
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                             ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_public),
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "深度研究模式 · ${appWebSearchEngineLabel.ifBlank { "内置检索" }}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = "配置",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier
-                                        .clickable {
+                                Row(
+                                    modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_public),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "深度研究 · ${appWebSearchEngineLabel.ifBlank { "内置检索" }}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Surface(
+                                        onClick = {
                                             haptics.tick()
                                             onOpenWebSearchSettings()
-                                        }
-                                        .padding(horizontal = 4.dp, vertical = 2.dp)
-                                )
+                                        },
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                                    ) {
+                                        Text(
+                                            text = "配置",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            haptics.tick()
+                                            onToggleResearchMode()
+                                        },
+                                        modifier = Modifier.size(22.dp)
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_close),
+                                            contentDescription = "退出深度研究模式",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1094,7 +1119,7 @@ fun ChatScreen(
                                     isBookmarked = item.isBookmarked,
                                     providerType = item.providerType,
                                     providerName = item.providerName,
-                                    streamingAnimStyle = streamingAnimStyle,
+                                    indicatorSkin = streamingIndicatorSkin,
                                     onLongClick = {
                                         val footer = currentItemsRef.filterIsInstance<ChatListItem.AssistantFooter>()
                                             .firstOrNull { it.nodeId == item.nodeId }
@@ -1115,7 +1140,7 @@ fun ChatScreen(
                                     modelId = item.modelId,
                                     providerType = item.providerType,
                                     providerName = item.providerName,
-                                    animateBrandLogo = streamingAnimStyle != StreamingAnimationStyle.NONE,
+                                    indicatorSkin = streamingIndicatorSkin,
                                     modifier = itemMod
                                 )
                                 is ChatListItem.MarkdownBlockItem -> {
@@ -1129,10 +1154,18 @@ fun ChatScreen(
                                     } else {
                                         itemMod
                                     }
-                                    MarkdownBlockView(
-                                        block = item.block,
-                                        modifier = blockMod
-                                    )
+                                    Column(modifier = blockMod) {
+                                        MarkdownBlockView(block = item.block)
+                                        if (item.isStreamingTail && streamingIndicatorSkin != StreamingIndicatorSkin.NONE) {
+                                            StreamingLiveFrontierRow(
+                                                skin = streamingIndicatorSkin,
+                                                modelId = state.activeModel?.baseModelId,
+                                                providerType = providerType,
+                                                providerName = state.activeProvider?.name,
+                                                label = "正在输出"
+                                            )
+                                        }
+                                    }
                                 }
                                 is ChatListItem.ErrorBlock -> ErrorBannerView(
                                     message = item.message,
