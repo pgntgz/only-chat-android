@@ -45,6 +45,7 @@ import dev.onlychat.app.data.db.ProviderEntity
 import dev.onlychat.app.data.model.ProviderType
 import dev.onlychat.app.data.prefs.CompactPromptPresets
 import dev.onlychat.app.ui.common.BrandBadge
+import dev.onlychat.app.ui.common.OnlyChatDropdownMenu
 import dev.onlychat.app.ui.common.rememberHaptics
 
 enum class CompactionVerbosity(
@@ -188,7 +189,7 @@ fun CompactionSheet(
                         )
                     }
                 }
-                DropdownMenu(
+                OnlyChatDropdownMenu(
                     expanded = showModelMenu,
                     onDismissRequest = { showModelMenu = false }
                 ) {

@@ -8,10 +8,12 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,19 +36,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,9 +75,11 @@ import dev.onlychat.app.R
 import dev.onlychat.app.data.model.MessageUsage
 import dev.onlychat.app.data.model.PolicyMerger
 import dev.onlychat.app.data.model.WireTrace
+import dev.onlychat.app.ui.common.SegmentedChoice
 import dev.onlychat.app.ui.common.rememberHaptics
 import dev.onlychat.app.ui.theme.Motion
 import dev.onlychat.app.ui.theme.rememberCodeTextStyle
+import dev.onlychat.app.ui.theme.withTabularNumerals
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
@@ -87,12 +93,21 @@ private enum class WireViewMode(val label: String) {
     RAW("原始")
 }
 
+private enum class WireTargetTab(val index: Int, val label: String) {
+    REQUEST(0, "请求"),
+    RESPONSE(1, "响应"),
+    HEADERS(2, "请求头")
+}
+
 /**
- * Full-screen Wire Inspector dialog (replaces cramped ModalBottomSheet + non-functional DragHandle).
- * Keeps header chrome ultra-compact with a collapsible metrics/URL summary strip so 75%+ of the
- * screen height is dedicated to reading requests, responses, and headers with zero gesture conflicts.
+ * Full-screen M3E Wire Inspector.
+ * Single source of truth for controls:
+ * - Top bar: Back, Title, Search toggle (no redundant copy button)
+ * - Hero metrics strip: HTTP status, finish reason, latency/tokens/cache, expandable URL & breakdown chart
+ * - Target switcher: Connected M3E ToggleButtons (请求 / 响应 / 请求头)
+ * - Bottom HorizontalFloatingToolbar: View mode switcher (大白话 / 折叠树 / 原始) + Copy button
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun WireInspectorSheet(
     trace: WireTrace,
@@ -170,7 +185,7 @@ fun WireInspectorSheet(
         1 -> responseSummary
         else -> headersText
     }
-    val tabs = listOf("请求", "响应", "请求头")
+    val activeTarget = WireTargetTab.entries.firstOrNull { it.index == selectedTab } ?: WireTargetTab.REQUEST
 
     val compactMetricsSummary = remember(trace) {
         val parts = mutableListOf<String>()
@@ -179,7 +194,7 @@ fun WireInspectorSheet(
             val cached = (u.cachedTokens ?: 0).coerceAtLeast(0)
             if (cached > 0 && prompt > 0) {
                 val pct = ((cached * 100L) / prompt).toInt().coerceIn(1, 100)
-                parts += "缓存 $pct%"
+                parts += "输入 $prompt（缓存 $pct%）"
             } else if (prompt > 0) {
                 parts += "输入 $prompt"
             }
@@ -207,11 +222,11 @@ fun WireInspectorSheet(
                     .statusBarsPadding()
                     .navigationBarsPadding()
             ) {
-                // Top Bar (full-screen, no useless bottom-sheet drag handle)
+                // 1. Clean Top Bar (Back + Title + Search only; copy lives in bottom floating toolbar)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
@@ -226,93 +241,121 @@ fun WireInspectorSheet(
                             modifier = Modifier.size(22.dp)
                         )
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "请求检视器",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            maxLines = 1
-                        )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "请求检视器",
+                                style = MaterialTheme.typography.titleMediumEmphasized,
+                                maxLines = 1
+                            )
+                            AnimatedVisibility(
+                                visible = copiedLabel != null,
+                                enter = fadeIn(Motion.effectsFast()),
+                                exit = fadeOut(Motion.effectsFast())
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Text(
+                                        text = "已复制",
+                                        style = MaterialTheme.typography.labelSmallEmphasized,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
                         if (compactMetricsSummary.isNotBlank()) {
                             Text(
                                 text = compactMetricsSummary,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.withTabularNumerals(),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                    IconButton(
+                    Surface(
                         onClick = {
                             haptics.tick()
                             showSearchBar = !showSearchBar
                             if (!showSearchBar) filterQuery = ""
-                        }
+                        },
+                        shape = CircleShape,
+                        color = if (showSearchBar || filterQuery.isNotBlank()) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            Color.Transparent
+                        },
+                        modifier = Modifier.size(40.dp)
                     ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_search),
-                            contentDescription = "页内筛选",
-                            tint = if (showSearchBar || filterQuery.isNotBlank()) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = { copyToClipboard("tab:$selectedTab", currentCopyText) }
-                    ) {
-                        val isCopied = copiedLabel == "tab:$selectedTab"
-                        AnimatedContent(
-                            targetState = isCopied,
-                            transitionSpec = { fadeIn(Motion.effectsFast()) togetherWith fadeOut(Motion.effectsFast()) },
-                            label = "copyAllIcon"
-                        ) { done ->
+                        Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                painter = painterResource(if (done) R.drawable.ic_check else R.drawable.ic_copy),
-                                contentDescription = "复制当前页全文",
-                                tint = if (done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                painter = painterResource(R.drawable.ic_search),
+                                contentDescription = "页内筛选",
+                                tint = if (showSearchBar || filterQuery.isNotBlank()) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                                 modifier = Modifier.size(20.dp)
                             )
                         }
                     }
                 }
 
-                // Compact collapsible status & metrics strip
+                // 2. Collapsible Hero Status & Metrics Card (tonal elevation, no harsh border)
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    onClick = {
+                        haptics.tick()
+                        showMetaDetails = !showMetaDetails
+                    },
+                    shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 2.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable {
-                            haptics.tick()
-                            showMetaDetails = !showMetaDetails
-                        }
+                        .padding(horizontal = 16.dp, vertical = 2.dp)
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = trace.method,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer
+                            ) {
+                                Text(
+                                    text = trace.method,
+                                    style = MaterialTheme.typography.labelSmallEmphasized,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
                             trace.responseStatus?.let { code ->
+                                val ok = code in 200..299
                                 Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = if (code in 200..299) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                                    shape = CircleShape,
+                                    color = if (ok) MaterialTheme.colorScheme.primaryContainer
                                     else MaterialTheme.colorScheme.errorContainer
                                 ) {
                                     Text(
                                         text = "HTTP $code",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (code in 200..299) MaterialTheme.colorScheme.onPrimaryContainer
+                                        style = MaterialTheme.typography.labelSmallEmphasized.withTabularNumerals(),
+                                        color = if (ok) MaterialTheme.colorScheme.onPrimaryContainer
                                         else MaterialTheme.colorScheme.onErrorContainer,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                     )
                                 }
                             }
@@ -320,15 +363,17 @@ fun WireInspectorSheet(
                                 val abnormal = fr.uppercase() !in setOf("STOP", "END_TURN", "COMPLETE")
                                 Text(
                                     text = fr.uppercase(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (abnormal) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
+                                    style = MaterialTheme.typography.labelSmallEmphasized,
+                                    color = if (abnormal) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             Spacer(Modifier.weight(1f))
                             Text(
-                                text = if (showMetaDetails) "收起概览" else "URL 与图表",
-                                style = MaterialTheme.typography.labelSmall,
+                                text = if (showMetaDetails) "收起" else "详情图表",
+                                style = MaterialTheme.typography.labelSmallEmphasized,
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Icon(
@@ -340,21 +385,115 @@ fun WireInspectorSheet(
                                 modifier = Modifier.size(16.dp)
                             )
                         }
+
+                        // Direct always-visible Cache Hit Donut Ring + Token/Timing summary
+                        trace.usage?.let { usage ->
+                            val prompt = (usage.promptTokens ?: 0).coerceAtLeast(0)
+                            val cached = (usage.cachedTokens ?: 0).coerceAtLeast(0)
+                            val cacheWrite = (usage.cacheCreationTokens ?: 0).coerceAtLeast(0)
+                            val completion = (usage.completionTokens ?: 0).coerceAtLeast(0)
+                            if (prompt > 0 || completion > 0 || cached > 0 || cacheWrite > 0) {
+                                val hitRatio = if (prompt > 0) (cached.toFloat() / prompt.toFloat()).coerceIn(0f, 1f) else 0f
+                                val writeRatio = if (prompt > 0) (cacheWrite.toFloat() / prompt.toFloat()).coerceIn(0f, 1f - hitRatio) else 0f
+                                val hitPct = if (prompt > 0 && cached > 0) ((cached * 100L) / prompt).toInt().coerceIn(1, 100) else 0
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    CacheHitDonutRing(
+                                        hitRatio = hitRatio,
+                                        writeRatio = writeRatio,
+                                        centerText = when {
+                                            prompt > 0 && cached > 0 -> "$hitPct%"
+                                            prompt > 0 && usage.cachedTokens != null -> "0%"
+                                            else -> "--"
+                                        }
+                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        val headline = when {
+                                            cached > 0 && prompt > 0 -> "缓存命中 $cached / $prompt"
+                                            cached > 0 -> "缓存命中 $cached"
+                                            cacheWrite > 0 -> "缓存写入 $cacheWrite"
+                                            prompt > 0 && usage.cachedTokens != null -> "未命中缓存 · 输入 $prompt"
+                                            prompt > 0 -> "未上报缓存 · 输入 $prompt"
+                                            else -> "输出 $completion"
+                                        }
+                                        Text(
+                                            text = headline,
+                                            style = MaterialTheme.typography.titleSmallEmphasized.withTabularNumerals(),
+                                            color = if (cached > 0) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val subLine = buildList {
+                                            if (completion > 0) add("输出 $completion")
+                                            usage.reasoningTokens?.takeIf { it > 0 }?.let { add("思考 $it") }
+                                            usage.ttftMs?.let { add("首字 ${it}ms") }
+                                            usage.totalMs?.let { ms ->
+                                                add(String.format("%.1fs", ms / 1000.0))
+                                                if (completion > 0 && ms > 200L) {
+                                                    add(String.format("%.1f tok/s", completion / (ms / 1000.0)))
+                                                }
+                                            }
+                                        }.joinToString(" · ")
+                                        if (subLine.isNotBlank()) {
+                                            Text(
+                                                text = subLine,
+                                                style = MaterialTheme.typography.labelSmall.withTabularNumerals(),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         AnimatedVisibility(
                             visible = showMetaDetails,
                             enter = expandVertically(Motion.spatialFast()) + fadeIn(Motion.effectsFast()),
                             exit = shrinkVertically(Motion.spatialFast()) + fadeOut(Motion.effectsFast())
                         ) {
                             Column(
-                                modifier = Modifier.padding(top = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                SelectionContainer {
-                                    Text(
-                                        text = trace.url,
-                                        style = codeStyle,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        SelectionContainer(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = trace.url,
+                                                style = codeStyle,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { copyToClipboard("url", trace.url) },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_copy),
+                                                contentDescription = "复制 URL",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                    }
                                 }
                                 trace.usage?.let { usage ->
                                     WireUsageMiniChart(usage = usage)
@@ -402,121 +541,170 @@ fun WireInspectorSheet(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 4.dp)
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
                     )
                 }
 
-                PrimaryTabRow(selectedTabIndex = selectedTab) {
-                    tabs.forEachIndexed { index, title ->
-                        Tab(
-                            selected = selectedTab == index,
-                            onClick = {
-                                if (selectedTab != index) haptics.tick()
-                                selectedTab = index
-                            },
-                            text = { Text(title) }
-                        )
-                    }
-                }
+                // 3. M3E Connected Target Switcher (请求 / 响应 / 请求头)
+                SegmentedChoice(
+                    options = WireTargetTab.entries.map { it to it.label },
+                    selected = activeTarget,
+                    onSelect = { target ->
+                        selectedTab = target.index
+                    },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
 
-                // Single compact control strip (mode chips + contextual actions on one row)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                // 4. Contextual Sub-bar ONLY when the current view actually needs extra controls
+                val showTreeControls = (selectedTab == 0 || selectedTab == 1) && viewMode == WireViewMode.TREE
+                val showRawControls = (selectedTab == 0 || selectedTab == 1) && viewMode == WireViewMode.RAW
+                val showHeadersControls = selectedTab == 2
+
+                AnimatedVisibility(
+                    visible = showTreeControls || showRawControls || showHeadersControls,
+                    enter = expandVertically(Motion.spatialFast()) + fadeIn(Motion.effectsFast()),
+                    exit = shrinkVertically(Motion.spatialFast()) + fadeOut(Motion.effectsFast())
                 ) {
-                    if (selectedTab == 0 || selectedTab == 1) {
-                        WireViewMode.entries.forEach { mode ->
-                            FilterChip(
-                                selected = viewMode == mode,
-                                onClick = {
-                                    haptics.tick()
-                                    viewMode = mode
-                                },
-                                label = { Text(mode.label) }
-                            )
-                        }
-                        if (viewMode == WireViewMode.TREE) {
-                            val activeRoot = if (selectedTab == 0) parsedRequestJson else responseTreeRoot
-                            if (activeRoot != null) {
-                                Spacer(Modifier.width(4.dp))
-                                TextButton(
-                                    onClick = {
-                                        haptics.tick()
-                                        if (selectedTab == 0) reqExpandedPaths = emptySet()
-                                        else respExpandedPaths = emptySet()
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
-                                ) { Text("全折", style = MaterialTheme.typography.labelMedium) }
-                                TextButton(
-                                    onClick = {
-                                        haptics.tick()
-                                        val core = WireTraceFormatter.computeCoreExpandedPaths(activeRoot)
-                                        if (selectedTab == 0) reqExpandedPaths = core
-                                        else respExpandedPaths = core
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
-                                ) { Text("核心", style = MaterialTheme.typography.labelMedium) }
-                                TextButton(
-                                    onClick = {
-                                        haptics.tick()
-                                        val all = WireTraceFormatter.computeAllExpandedPaths(activeRoot)
-                                        if (selectedTab == 0) reqExpandedPaths = all
-                                        else respExpandedPaths = all
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
-                                ) { Text("全展", style = MaterialTheme.typography.labelMedium) }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        when {
+                            showTreeControls -> {
+                                val activeRoot = if (selectedTab == 0) parsedRequestJson else responseTreeRoot
+                                if (activeRoot != null) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
+                                    ) {
+                                        listOf(
+                                            "全部折叠" to {
+                                                if (selectedTab == 0) reqExpandedPaths = emptySet()
+                                                else respExpandedPaths = emptySet()
+                                            },
+                                            "核心字段" to {
+                                                val core = WireTraceFormatter.computeCoreExpandedPaths(activeRoot)
+                                                if (selectedTab == 0) reqExpandedPaths = core
+                                                else respExpandedPaths = core
+                                            },
+                                            "全部展开" to {
+                                                val all = WireTraceFormatter.computeAllExpandedPaths(activeRoot)
+                                                if (selectedTab == 0) reqExpandedPaths = all
+                                                else respExpandedPaths = all
+                                            }
+                                        ).forEachIndexed { idx, (label, action) ->
+                                            val shapes = when (idx) {
+                                                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                                                2 -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                                                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                                            }
+                                            ToggleButton(
+                                                checked = false,
+                                                onCheckedChange = {
+                                                    haptics.tick()
+                                                    action()
+                                                },
+                                                shapes = shapes,
+                                                colors = ToggleButtonDefaults.colors(
+                                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(34.dp),
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                        } else if (viewMode == WireViewMode.RAW) {
-                            Spacer(Modifier.width(4.dp))
-                            FilterChip(
-                                selected = rawWordWrap,
-                                onClick = {
-                                    haptics.tick()
-                                    rawWordWrap = !rawWordWrap
-                                },
-                                label = { Text(if (rawWordWrap) "自动换行" else "单行横滑") }
-                            )
-                        }
-                    } else {
-                        FilterChip(
-                            selected = showSecrets,
-                            onClick = {
-                                haptics.tick()
-                                showSecrets = !showSecrets
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    painter = painterResource(if (showSecrets) R.drawable.ic_visibility_off else R.drawable.ic_visibility),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
+                            showRawControls -> {
+                                val rawText = if (selectedTab == 0) formattedBody else responseSummary
+                                val lineCount = remember(rawText) { rawText.count { it == '\n' } + 1 }
+                                Text(
+                                    text = "$lineCount 行 · ${rawText.length} 字符",
+                                    style = MaterialTheme.typography.labelSmall.withTabularNumerals(),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
                                 )
-                            },
-                            label = { Text(if (showSecrets) "已显示明文密钥" else "显示密钥") }
-                        )
-                    }
-                    if (copiedLabel != null) {
-                        Text(
-                            text = "已复制",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(start = 6.dp)
-                        )
+                                Surface(
+                                    onClick = {
+                                        haptics.tick()
+                                        rawWordWrap = !rawWordWrap
+                                    },
+                                    shape = CircleShape,
+                                    color = if (rawWordWrap) MaterialTheme.colorScheme.secondaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainer
+                                ) {
+                                    Text(
+                                        text = if (rawWordWrap) "自动换行" else "单行横滑",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (rawWordWrap) MaterialTheme.colorScheme.onSecondaryContainer
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                            showHeadersControls -> {
+                                Text(
+                                    text = "共 ${displayHeaders.size} 项请求头",
+                                    style = MaterialTheme.typography.labelSmall.withTabularNumerals(),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Surface(
+                                    onClick = {
+                                        haptics.tick()
+                                        showSecrets = !showSecrets
+                                    },
+                                    shape = CircleShape,
+                                    color = if (showSecrets) MaterialTheme.colorScheme.errorContainer
+                                    else MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(
+                                                if (showSecrets) R.drawable.ic_visibility_off else R.drawable.ic_visibility
+                                            ),
+                                            contentDescription = null,
+                                            tint = if (showSecrets) MaterialTheme.colorScheme.onErrorContainer
+                                            else MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = if (showSecrets) "已显示明文密钥" else "显示密钥",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (showSecrets) MaterialTheme.colorScheme.onErrorContainer
+                                            else MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
-
-                // Main Content Area (takes 75%+ of the entire screen!)
+                // 5. Main Content Area + Single Bottom M3E Floating Toolbar
                 val q = filterQuery.trim().lowercase()
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .padding(horizontal = 16.dp)
                 ) {
                     when (selectedTab) {
                         0 -> when (viewMode) {
@@ -562,46 +750,134 @@ fun WireInspectorSheet(
                                 else list.filter { it.key.lowercase().contains(q) || it.value.lowercase().contains(q) }
                             }
                             LazyColumn(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(16.dp)),
-                                contentPadding = PaddingValues(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(top = 4.dp, bottom = 84.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 if (entries.isEmpty()) {
                                     item {
                                         Text(
                                             text = if (q.isNotEmpty()) "没有匹配的请求头" else "（无请求头）",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(16.dp)
                                         )
                                     }
                                 } else {
                                     items(entries, key = { it.key }) { (k, v) ->
                                         Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = MaterialTheme.colorScheme.surfaceContainer,
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerLow,
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Column(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
-                                                Text(
-                                                    text = k,
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                                SelectionContainer {
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                                ) {
                                                     Text(
-                                                        text = v,
-                                                        style = codeStyle,
-                                                        color = MaterialTheme.colorScheme.onSurface
+                                                        text = k,
+                                                        style = MaterialTheme.typography.labelMediumEmphasized,
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    )
+                                                    SelectionContainer {
+                                                        Text(
+                                                            text = v,
+                                                            style = codeStyle,
+                                                            color = MaterialTheme.colorScheme.onSurface
+                                                        )
+                                                    }
+                                                }
+                                                IconButton(
+                                                    onClick = { copyToClipboard("hdr:$k", v) },
+                                                    modifier = Modifier.size(28.dp)
+                                                ) {
+                                                    Icon(
+                                                        painter = painterResource(
+                                                            if (copiedLabel == "hdr:$k") R.drawable.ic_check else R.drawable.ic_copy
+                                                        ),
+                                                        contentDescription = "复制此项",
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(15.dp)
                                                     )
                                                 }
                                             }
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    // Single M3E HorizontalFloatingToolbar: exclusive view mode switcher + copy
+                    HorizontalFloatingToolbar(
+                        expanded = true,
+                        colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 12.dp)
+                    ) {
+                        if (selectedTab == 0 || selectedTab == 1) {
+                            WireViewMode.entries.forEach { mode ->
+                                val active = viewMode == mode
+                                Surface(
+                                    onClick = {
+                                        if (!active) haptics.tick()
+                                        viewMode = mode
+                                    },
+                                    shape = CircleShape,
+                                    color = if (active) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.18f)
+                                    else Color.Transparent
+                                ) {
+                                    Text(
+                                        text = mode.label,
+                                        style = if (active) MaterialTheme.typography.labelMediumEmphasized
+                                        else MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(2.dp))
+                        }
+                        val isCopied = copiedLabel == "tab:$selectedTab"
+                        Surface(
+                            onClick = { copyToClipboard("tab:$selectedTab", currentCopyText) },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.14f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(
+                                    horizontal = if (selectedTab == 2) 14.dp else 10.dp,
+                                    vertical = 7.dp
+                                ),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                AnimatedContent(
+                                    targetState = isCopied,
+                                    transitionSpec = { fadeIn(Motion.effectsFast()) togetherWith fadeOut(Motion.effectsFast()) },
+                                    label = "toolbarCopy"
+                                ) { done ->
+                                    Icon(
+                                        painter = painterResource(if (done) R.drawable.ic_check else R.drawable.ic_copy),
+                                        contentDescription = "复制当前内容",
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                                if (selectedTab == 2) {
+                                    Text(
+                                        text = if (isCopied) "已复制请求头" else "复制全部请求头",
+                                        style = MaterialTheme.typography.labelMediumEmphasized,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
                                 }
                             }
                         }
@@ -676,8 +952,8 @@ private fun PlainLanguageList(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        contentPadding = PaddingValues(bottom = 16.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 84.dp)
     ) {
         if (sections.isEmpty()) {
             item {
@@ -691,33 +967,36 @@ private fun PlainLanguageList(
         }
         sections.forEachIndexed { sIdx, section ->
             item(key = "sec_$sIdx") {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth()
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    Text(
+                        text = section.title,
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 6.dp)
+                    )
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        Text(
-                            text = section.title,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
-                        )
                         section.items.forEachIndexed { iIdx, item ->
                             val itemKey = "$sIdx:$iIdx"
                             val hasExpandable = !item.expandableBody.isNullOrBlank()
                             val expanded = itemKey in expandedKeys
+                            val shape = when {
+                                section.items.size == 1 -> RoundedCornerShape(18.dp)
+                                iIdx == 0 -> RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
+                                iIdx == section.items.lastIndex -> RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 18.dp, bottomEnd = 18.dp)
+                                else -> RoundedCornerShape(6.dp)
+                            }
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                shape = shape,
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(shape)
                                     .clickable(enabled = hasExpandable) {
                                         haptics.tick()
                                         expandedKeys = if (expanded) expandedKeys - itemKey else expandedKeys + itemKey
@@ -726,12 +1005,12 @@ private fun PlainLanguageList(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        .padding(horizontal = 14.dp, vertical = 11.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Text(
                                             text = item.label,
@@ -741,14 +1020,14 @@ private fun PlainLanguageList(
                                         )
                                         if (!item.badge.isNullOrBlank()) {
                                             Surface(
-                                                shape = RoundedCornerShape(6.dp),
-                                                color = MaterialTheme.colorScheme.secondaryContainer
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.tertiaryContainer
                                             ) {
                                                 Text(
                                                     text = item.badge,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                    style = MaterialTheme.typography.labelSmallEmphasized,
+                                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                                 )
                                             }
                                         }
@@ -785,10 +1064,10 @@ private fun PlainLanguageList(
                                         Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(top = 4.dp)
+                                                .padding(top = 6.dp)
                                                 .background(
-                                                    MaterialTheme.colorScheme.surfaceContainerLowest,
-                                                    RoundedCornerShape(10.dp)
+                                                    MaterialTheme.colorScheme.surfaceContainer,
+                                                    RoundedCornerShape(12.dp)
                                                 )
                                                 .padding(10.dp),
                                             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -852,12 +1131,14 @@ private fun JsonTreeViewer(
     val stringColor = MaterialTheme.colorScheme.tertiary
     val numberColor = MaterialTheme.colorScheme.secondary
     val metaColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val guideColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(16.dp)),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow),
+        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         if (rows.isEmpty()) {
@@ -866,50 +1147,70 @@ private fun JsonTreeViewer(
                     text = "没有匹配的 JSON 节点",
                     style = MaterialTheme.typography.bodySmall,
                     color = metaColor,
-                    modifier = Modifier.padding(12.dp)
+                    modifier = Modifier.padding(14.dp)
                 )
             }
         }
         items(rows, key = { it.path }) { row ->
-            val indentDp = (if (filterQuery.isNotEmpty()) 0 else row.depth.coerceAtMost(8) * 14).dp
+            val effectiveDepth = if (filterQuery.isNotEmpty()) 0 else row.depth.coerceAtMost(7)
+            val isContainer = row.kind == JsonNodeKind.OBJECT || row.kind == JsonNodeKind.ARRAY
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .clickable(enabled = row.isExpandable) {
                         haptics.tick()
                         onTogglePath(row.path)
                     }
-                    .padding(start = indentDp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+                    .padding(horizontal = 4.dp, vertical = 5.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalAlignment = Alignment.Top
                 ) {
+                    if (effectiveDepth > 0) {
+                        Row(modifier = Modifier.padding(top = 2.dp)) {
+                            repeat(effectiveDepth) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(14.dp)
+                                        .height(16.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(start = 5.dp)
+                                            .width(1.dp)
+                                            .fillMaxHeight()
+                                            .background(guideColor)
+                                    )
+                                }
+                            }
+                        }
+                    }
                     if (row.isExpandable) {
                         Icon(
                             painter = painterResource(
                                 if (row.isExpanded) R.drawable.ic_expand_more else R.drawable.ic_chevron_right
                             ),
                             contentDescription = null,
-                            tint = metaColor,
+                            tint = keyColor.copy(alpha = 0.8f),
                             modifier = Modifier
-                                .padding(top = 1.dp)
+                                .padding(top = 1.dp, end = 4.dp)
                                 .size(16.dp)
                         )
                     } else {
-                        Spacer(Modifier.width(16.dp))
+                        Spacer(Modifier.width(20.dp))
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             if (row.keyLabel != null) {
                                 Text(
                                     text = "${row.keyLabel}:",
-                                    style = codeStyle.copy(fontWeight = FontWeight.Medium),
+                                    style = codeStyle.copy(fontWeight = FontWeight.SemiBold),
                                     color = keyColor,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -933,11 +1234,11 @@ private fun JsonTreeViewer(
                         }
                         if (row.kind == JsonNodeKind.LONG_STRING && row.isExpanded) {
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = 4.dp, bottom = 2.dp)
+                                    .padding(top = 6.dp, bottom = 2.dp)
                             ) {
                                 SelectionContainer {
                                     Text(
@@ -950,16 +1251,18 @@ private fun JsonTreeViewer(
                             }
                         }
                     }
-                    IconButton(
-                        onClick = { onCopyValue(row.path, row.fullDecodedValue) },
-                        modifier = Modifier.size(24.dp)
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_copy),
-                            contentDescription = "复制字段值",
-                            tint = metaColor.copy(alpha = 0.65f),
-                            modifier = Modifier.size(13.dp)
-                        )
+                    if (!isContainer) {
+                        IconButton(
+                            onClick = { onCopyValue(row.path, row.fullDecodedValue) },
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_copy),
+                                contentDescription = "复制字段值",
+                                tint = metaColor.copy(alpha = 0.45f),
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -973,19 +1276,17 @@ private fun RawCodePanel(
     wordWrap: Boolean
 ) {
     val codeStyle = rememberCodeTextStyle()
+    val baseMod = Modifier
+        .fillMaxSize()
+        .clip(RoundedCornerShape(20.dp))
+        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+        .verticalScroll(rememberScrollState())
     val scrollMod = if (wordWrap) {
-        Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(16.dp))
-            .verticalScroll(rememberScrollState())
-            .padding(14.dp)
+        baseMod.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 84.dp)
     } else {
-        Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(16.dp))
-            .verticalScroll(rememberScrollState())
+        baseMod
             .horizontalScroll(rememberScrollState())
-            .padding(14.dp)
+            .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 84.dp)
     }
     Box(modifier = scrollMod) {
         SelectionContainer {
@@ -1018,9 +1319,9 @@ private fun WireUsageMiniChart(usage: MessageUsage) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(12.dp))
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         val cacheHeadline = when {
             cached > 0 && prompt > 0 -> {
@@ -1043,11 +1344,11 @@ private fun WireUsageMiniChart(usage: MessageUsage) {
                     painter = painterResource(if (cached > 0) R.drawable.ic_bolt else R.drawable.ic_layers),
                     contentDescription = null,
                     tint = if (cached > 0) cacheHitColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(14.dp)
+                    modifier = Modifier.size(15.dp)
                 )
                 Text(
                     text = cacheHeadline,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelMediumEmphasized.withTabularNumerals(),
                     color = if (cached > 0) cacheHitColor else MaterialTheme.colorScheme.onSurface
                 )
             }
@@ -1060,7 +1361,7 @@ private fun WireUsageMiniChart(usage: MessageUsage) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(8.dp)
+                    .height(10.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surfaceContainerHighest)
             ) {
@@ -1093,7 +1394,7 @@ private fun WireUsageMiniChart(usage: MessageUsage) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(6.dp)
+                        .height(7.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                 ) {
@@ -1118,10 +1419,62 @@ private fun WireUsageMiniChart(usage: MessageUsage) {
         if (metricsLine.isNotBlank()) {
             Text(
                 text = metricsLine,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.withTabularNumerals(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+    }
+}
+
+@Composable
+private fun CacheHitDonutRing(
+    hitRatio: Float,
+    writeRatio: Float,
+    centerText: String
+) {
+    val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    val hitColor = MaterialTheme.colorScheme.tertiary
+    val writeColor = MaterialTheme.colorScheme.secondary
+    val hasHit = hitRatio > 0f
+
+    Box(
+        modifier = Modifier.size(48.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize().padding(3.dp)) {
+            val stroke = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
+            drawArc(
+                color = trackColor,
+                startAngle = 0f,
+                sweepAngle = 360f,
+                useCenter = false,
+                style = stroke
+            )
+            if (hitRatio > 0f) {
+                drawArc(
+                    color = hitColor,
+                    startAngle = -90f,
+                    sweepAngle = (hitRatio * 360f).coerceAtLeast(8f),
+                    useCenter = false,
+                    style = stroke
+                )
+            }
+            if (writeRatio > 0f) {
+                drawArc(
+                    color = writeColor,
+                    startAngle = -90f + hitRatio * 360f,
+                    sweepAngle = (writeRatio * 360f).coerceAtLeast(6f),
+                    useCenter = false,
+                    style = stroke
+                )
+            }
+        }
+        Text(
+            text = centerText,
+            style = MaterialTheme.typography.labelSmallEmphasized.withTabularNumerals(),
+            color = if (hasHit) hitColor else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
     }
 }
 
@@ -1139,7 +1492,7 @@ private fun LegendDot(color: Color, label: String) {
         )
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.withTabularNumerals(),
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }

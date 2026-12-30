@@ -107,19 +107,27 @@ private data class OssDependencyItem(
 private val OSS_DEPENDENCIES = listOf(
     OssDependencyItem(
         name = "Kotlin & Kotlinx Coroutines / Serialization",
-        version = "2.1.0 / 1.10.1 / 1.7.3",
+        version = "2.3.21 / 1.10.1 / 1.7.3",
         license = "Apache-2.0",
         author = "JetBrains s.r.o.",
         purpose = "语言运行时、协程并发与 JSON 序列化",
         url = "https://github.com/JetBrains/kotlin"
     ),
     OssDependencyItem(
-        name = "AndroidX Jetpack Compose & Material 3",
-        version = "BOM 2025.10.00 / M3 1.4.0",
+        name = "AndroidX Jetpack Compose & Material 3 Expressive",
+        version = "BOM 2026.12.00 / M3 1.5.0",
         license = "Apache-2.0",
         author = "The Android Open Source Project",
-        purpose = "原生声明式 UI、Material Design 3 组件与动效系统",
+        purpose = "原生声明式 UI、Material 3 Expressive 组件、35 种几何形状与弹性动效系统",
         url = "https://developer.android.com/jetpack/androidx/releases/compose"
+    ),
+    OssDependencyItem(
+        name = "Material Color Utilities (Kotlin) & AndroidX Palette",
+        version = "6.1.0 / 1.1.0",
+        license = "MIT / Apache-2.0",
+        author = "MaterialKolor / Google Material & AndroidX",
+        purpose = "HCT 色彩空间与 2025 M3E 8 种动态配色算法（Expressive / Vibrant / FruitSalad 等）及头像取色",
+        url = "https://github.com/jordond/MaterialKolor"
     ),
     OssDependencyItem(
         name = "AndroidX Room / SQLite Bundled / WorkManager / Navigation",
@@ -170,11 +178,11 @@ private val OSS_DEPENDENCIES = listOf(
         url = "https://commons.apache.org/proper/commons-compress/"
     ),
     OssDependencyItem(
-        name = "更纱黑体 (Sarasa Gothic) & 思源系列 (Noto CJK)",
+        name = "更纱黑体 (Sarasa Gothic) & 思源系列 (Noto CJK / VF)",
         version = "按需下载",
         license = "SIL OFL 1.1",
         author = "be5invis / Google & Adobe",
-        purpose = "可选现代中文排版与等宽代码字体套装（按需从官方 GitHub 下载）",
+        purpose = "可选现代中文排版、可变字重（Noto Sans SC VF）与等宽代码字体套装",
         url = "https://github.com/be5invis/Sarasa-Gothic"
     ),
     OssDependencyItem(
@@ -343,8 +351,7 @@ fun AboutLicenseScreen(
                             Spacer(modifier = Modifier.height(14.dp))
 
                             Text(
-                                text = "开源、零追踪、API 策略优先的 Material Design 3 原生纯粹 AI 聊天客户端。" +
-                                    "不做臃肿 Agent，把完整的路由策略、思考参数、请求检视、本地 FTS5 检索与端到端加密同步交还给用户。",
+                                text = "纯粹的 Android API 聊天客户端。不做 Agent，把参数与记录留给你自己。",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -389,7 +396,7 @@ fun AboutLicenseScreen(
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "help your neighbors！· 100% FOSS（仅依赖 google() / mavenCentral()）",
+                                    text = "Help your neighbors · 100% 自由开源软件",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -403,7 +410,7 @@ fun AboutLicenseScreen(
                             FilledTonalButton(
                                 onClick = { openUrl(OnlyChatMeta.AGPL_URL) }
                             ) {
-                                Text("查看 AGPL-3.0 协议全文")
+                                Text("AGPL-3.0 全文")
                                 Icon(
                                     painter = painterResource(R.drawable.ic_open_in_new),
                                     contentDescription = null,
@@ -418,12 +425,7 @@ fun AboutLicenseScreen(
                                     showLocalLicenseDialog = true
                                 }
                             ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_description),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(" 协议摘要与条款", modifier = Modifier.padding(start = 4.dp))
+                                Text("协议摘要")
                             }
                         }
                     }

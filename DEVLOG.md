@@ -6,17 +6,17 @@
 
 ## 0. 上下文压缩快速交接卡片 (Handoff Checkpoint)
 
-* **当前版本**：`v1.4.0` (`versionCode = 140`)，数据库 `version = 8`
+* **当前版本**：`v1.6.0` (`versionCode = 160`)，数据库 `version = 8`
 * **远端仓库**：`https://github.com/pgntgz/only-chat-android`（`origin/master`）
 * **关键架构文档**：[`docs/V1_0_0_PLAN.md`](docs/V1_0_0_PLAN.md)、[`docs/V1_1_0_PLAN.md`](docs/V1_1_0_PLAN.md)、[`docs/V1_2_0_PLAN.md`](docs/V1_2_0_PLAN.md)、[`docs/TYPOGRAPHY_SPEC.md`](docs/TYPOGRAPHY_SPEC.md)、[`docs/BACKUP_FORMAT.md`](docs/BACKUP_FORMAT.md)
 * **许可证**：`GNU AGPL-3.0-or-later`（根目录 [`LICENSE`](LICENSE)）
 * **稳定 APK 输出目录**：`releases/`（已列入 `.gitignore`）
-  * **Release（推荐日常使用）**：`releases/OnlyChat-v1.4.0-release.apk`（`pgntgz.org` 正式签名 + R8 混淆压缩，包名 `dev.onlychat.app`）
+  * **Release（推荐日常使用）**：`releases/OnlyChat-v1.6.0-release.apk`（`pgntgz.org` 正式签名 + R8 混淆压缩，包名 `dev.onlychat.app`）
   * **Debug**：`releases/OnlyChat-v1.2.0-debug.apk`（包名 `dev.onlychat.app.debug`，可与 Release 并存、数据独立）
-* **工具链**：AGP `8.10.1`、`compileSdk = 36`、`minSdk = 29`、`targetSdk = 35`、Compose BOM `2025.10.00`、`material3 = 1.4.0`、`Room = 2.7.2` + `androidx.sqlite:sqlite-bundled:2.5.2`、`commonmark = 0.24.0`（含 `tables` / `strikethrough` / `autolink`）、`commons-compress = 1.27.1` + `xz = 1.10`、`profileinstaller = 1.4.1`。
+* **工具链**：AGP `9.1.1`（内置 Kotlin）、Gradle `9.5.1`、Kotlin `2.3.21`、KSP `2.3.16`、`compileSdk = 37`、`minSdk = 29`、`targetSdk = 35`、Compose BOM `2026.12.00`、`material3 = 1.5.0`（Material 3 Expressive 稳定版）、`material-color-utilities = 6.1.0`、`androidx.palette = 1.1.0`、`Room = 2.7.2` + `androidx.sqlite:sqlite-bundled:2.5.2`、`commonmark = 0.24.0`、`commons-compress = 1.27.1` + `xz = 1.10`、`profileinstaller = 1.4.1`。
 * **本机已验证构建命令**（需 `BypassSandbox: true`）：
   ```bash
-  /home/archuser/.gradle/wrapper/dists/gradle-8.11.1-bin/bpt9gzteqjrbo1mjrsomdt32c/gradle-8.11.1/bin/gradle -Djdk.tls.client.protocols=TLSv1.2 testDebugUnitTest assembleDebug assembleRelease exportDebugApk exportReleaseApk --no-daemon
+  /home/archuser/.gradle/wrapper/dists/gradle-9.5.1-bin/iq79hdu3mqx29lgffhp8bfmx/gradle-9.5.1/bin/gradle testDebugUnitTest exportReleaseApk --no-daemon
   ```
 * **不可违背红线（Invariants）**：
   1. **严禁读取工作区内私人备份压缩包**（`cherry-studio.*.zip`、`rikkahub_backup_*.zip`）的任何聊天正文内容；绝不可提交进 Git。
@@ -253,3 +253,66 @@
   * **83/83 单元测试全部通过**（含新增 `V140FeaturesTest` 4 项测试）；`lintVitalRelease` + R8 Release 构建绿灯。
   * 导出正式签名包 `releases/OnlyChat-v1.4.0-release.apk`（14 MB，SHA-256 `b1b46718632a47eaed5f8d45e14b30ef24fc6603c31bab09dd8608b38463872d`），已通过 ADB 覆盖安装到真机 `A059` 并推送发布 GitHub Release `v1.4.0`。
 * **下一步**：待用户长期日常使用与反馈。
+
+---
+
+## 2026-12-30 — v1.5.0：Material 3 Expressive 1.5.0 正式版升级、可变中文字体引擎与滚动锚点状态机重写
+
+* **完成内容**：
+  1. **工具链与 Material 3 Expressive 1.5.0 稳定版升级** (`gradle/libs.versions.toml`, `gradle-wrapper.properties`, `build.gradle.kts`, `app/build.gradle.kts`, `ProviderDetailScreen.kt`)：
+     * 安装 Android SDK `platforms;android-37.0` 与 `build-tools;37.0.0`，升级至 AGP `9.1.1`（内置 Kotlin）、Gradle `9.5.1`、Kotlin `2.3.21`、KSP `2.3.16`、Compose BOM `2026.12.00`（`material3 = 1.5.0`）。
+     * 修复 `ProviderDetailScreen.kt` 适配 `material3:1.5.0` 的 `ExposedDropdownMenu` 扩展函数导入。
+  2. **M3E 主题、物理弹簧动效、双轨 CJK 排版与可变字体引擎** (`Theme.kt`, `Type.kt`, `FontManager.kt`)：
+     * `OnlyChatTheme` 切换为 `MaterialExpressiveTheme(motionScheme = MotionScheme.expressive())`，为全部 5 套内置配色补齐 `tertiary` / `tertiaryContainer` 角色提升视觉层次。
+     * `buildOnlyChatTypography()` 完整填充 15 级基线样式 + 15 级 `*Emphasized` 强调轨，继续锁定 `zh-CN`、`LineBreak.Paragraph` 与 `chws, halt` 标点挤压。
+     * `FontManager` 新增可变字体 `FontVariation.Settings(wght)` 支持，上线 **思源黑体 SC 可变版 (`NotoSansSC-VF.ttf`，约 18 MB，SIL OFL-1.1)**；为更纱黑体 UI / Mono 套装增加 `SemiBold` 三档字重解包；字体选择框新增「可变字体 VF」徽章与波浪下载进度条。
+  3. **高频组件 M3E 形变升级** (`UiPrefs.kt`, `ChatComponents.kt`, `SettingsGroup.kt`, `ModelPickerSheet.kt`, `Composer.kt`, `HomeScreen.kt`, `AboutLicenseScreen.kt`)：
+     * 新增流式/思考皮肤 `StreamingIndicatorSkin.M3E_MORPH`（`LoadingIndicator` / `ContainedLoadingIndicator` 多边形形变）。
+     * 深度研究检索中卡片、上下文压缩中卡片与字体下载进度升级为 `LinearWavyProgressIndicator` 波浪进度条。
+     * `SegmentedChoice` 与模型选择器「全部 / 已收藏」筛选栏升级为 `ButtonGroupDefaults` 连接式形变 `ToggleButton`；发送/停止按钮增加 `fastSpatialSpec` 圆形⇄圆角矩形平滑形变；首页应用 `*Emphasized` 排版层级与按压缩放反馈；同步更新「关于与开源许可」依赖版本声明。
+  4. **从根上重写流式滚动锚点状态机** (`ChatScrollAnchorController.kt`, `ChatScreen.kt`, `ChatViewModel.kt`, `SettingsSubScreens.kt`, `V150ScrollAndM3ETest.kt`)：
+     * 抽离零 Compose 依赖的纯 Kotlin 状态机 `ChatScrollAnchorController`，强制锁死 7 项不变量：关闭自动跟随时发送与流式吐字绝不自动下拉、首轮建库不触发二次滚底、手指上滑立即锁定本轮且微小回弹（`< 48px`）绝不误判重新吸底、用户打断后连「回到回复顶端」也绝不抢屏。
+     * `ChatViewModel` 新增 `finalizeStreamingMarkdownIntoCache()`，流式结束时复用已冻结段落实例，消除 `isStreaming` 翻转导致的块索引/高度跳变。
+     * 将设置页分散的「流式输出自动跟随」与「输出完成后滚动行为」合并置顶到同一分组。
+* **验证结果**：
+  * `versionCode = 150` / `versionName = "1.5.0"`，数据库 `version = 8`。
+  * **91/91 单元测试全部通过**（含新增 `V150ScrollAndM3ETest` 8 项测试）；`lintVitalRelease` + R8 混淆压缩 + 正式签名构建成功。
+  * 导出正式签名包 `releases/OnlyChat-v1.5.0-release.apk`（14 MB，SHA-256 `be1016c0166d37a7067f98c0fe203840b31b1ca3230eae3216a40bf706dad5e8`）。
+  * 当前未检测到已连接的 ADB 设备（未推送手机，待插线后可直接 `adb install -r`）；暂未推送 GitHub。
+* **下一步**：插线安装真机实测 M3E `1.5.0` 视觉动效、思源黑体 SC 可变版与流式滚动控制，确认满意后再发布 GitHub Release `v1.5.0`。
+
+---
+
+## 2026-12-30 — v1.6.0：Material 3 Expressive 全量深化（HCT 2025 八风格色彩引擎、语义化 35 几何形状、全屏字体工作台与高阶 M3E 组件）
+
+* **完成内容**：
+  1. **M3E 2025 HCT 色彩引擎与高度自由定制** (`M3EColorEngine.kt`, `Theme.kt`, `UiPrefs.kt`, `MainActivity.kt`, `OnlyChatApp.kt`, `SettingsSubScreens.kt`)：
+     * 引入纯 Kotlin 开源 `com.materialkolor:material-color-utilities:6.1.0` 与 `androidx.palette:palette-ktx:1.1.0`（100% FOSS），按 Google Material Color Utilities `SPEC_2025` 生成全部 48 槽位 M3 色彩角色（含 `primaryFixed` / `secondaryFixed` / `tertiaryFixed`）。
+     * 开放 **8 种 M3E 配色算法**（`M3E 表现力` / `活力高饱和` / `水果沙拉` / `彩虹流转` / `高保真还原` / `经典柔和` / `克制中性` / `极简黑白灰`）、**3 档 WCAG 对比度**（标准 / 较高 / 极高）、**动态壁纸种子色再合成**（动态壁纸也能套用 `Expressive`/`Vibrant` 摆脱灰淡）、**12 款精选表现力种子色 + 自定义 `#RRGGBB` Hex**，以及可选的 **「角色专属动态主题色」**（进入聊天时按当前角色头像自动提取氛围色）。
+  2. **语义化 35 几何形状与形变系统（提升可读性与扫描辨识度）** (`M3EShapes.kt`, `RoleAvatar.kt`, `HomeScreen.kt`, `SettingsScreen.kt`, `UsageStatsScreen.kt`, `AssistantDetailScreen.kt`)：
+     * 封装 15 款精选官方 `MaterialShapes`（`Circle` / `Cookie9Sided` / `Clover4Leaf` / `SoftBurst` / `Arch` / `Cookie6Sided` / `Gem` / `Sunny` / `Slanted` / `Clover8Leaf` / `Pill` / `Square` / `Heart` / `Ghostish` / `Flower`）、`MorphPolygonShape` + `rememberAnimatedMorphShape` 实时多边形形变、以及 `SemanticIconMedallion`。
+     * 开放 **默认角色头像几何轮廓**、**逐角色独立头像形状覆盖**（零数据库迁移，存于 `UiPrefs`）、**界面圆角风格**（灵动饱满 / 均衡标准 / 利落紧凑）与 **M3E 物理弹簧动效开关**。
+     * 为 **首页**（Hero 徽标按下 `SoftBurst ↔ Cookie9Sided` 形变、1×2 主角头像按压形变、2×2 快捷入口 4 种语义几何底座 + 4 色容器）、**设置主页**（9 大类目各自配语义几何徽章）、**使用统计页**（`ContainedLoadingIndicator` 加载器 + 2×2 几何 KPI 卡片 + `LinearWavyProgressIndicator` 排行进度条）建立统一视觉辨识体系。
+  3. **重做全屏「字体与排版工作台」** (`FontStudioSheet.kt`, `SettingsSubScreens.kt`)：
+     * 彻底移除过时的 `AlertDialog` 字体单选框，改为全屏 M3E 工作台：顶部带**中文大标题 + 盘古之白段落 + 代码连字实时预览卡**、连接式 `ToggleButton` 切换正文/代码轨、几何字样卡片（`"变"` / `"永"` / `"<>"`）、能力标签（`可变字体 VF` / `多档真字重` / `标点挤压` / `代码连字`）、`LinearWavyProgressIndicator` 下载条、本地缓存清理与一键导入本地字体。
+  4. **高阶 M3E 1.5.0 原生交互组件** (`AssistantsScreen.kt`, `ConversationDrawer.kt`, `ChatComponents.kt`, `WireInspectorSheet.kt`, `AboutLicenseScreen.kt`)：
+     * **角色与提示词页**：升级为 M3E **`FloatingActionButtonMenu`**（`ToggleFloatingActionButton` 旋转展开：新建空白角色 / 导入酒馆角色卡 / 新建提示词模块）。
+     * **侧边栏新建入口**：升级为 M3E **`SplitButtonLayout`**（左端一键新对话，右端展开新建深度研究对话）。
+     * **消息收藏按钮**：增加 `Circle ↔ SoftBurst` 弹簧微形变与缩放反馈。
+     * **请求检视器**：底部增加 M3E 鲜明悬浮 **`HorizontalFloatingToolbar`**（大白话 / 树状 / 原始 + 一键复制）。
+* **验证结果**：
+  * `versionCode = 160` / `versionName = "1.6.0"`，数据库 `version = 8`。
+  * **97/97 单元测试全部通过**（含 `V160M3EColorAndShapesTest` 6 项测试覆盖全部 8×3×3 色彩组合、`StatsTimeRange` 区间计算、crDroid 图标风格与重组后设置注册表）；`lintVitalRelease` + R8 混淆压缩 + 正式签名构建成功。
+  * **v1.6.0 二轮体验深化打磨**（同日完成）：
+    1. **请求检视器整体重做** (`WireInspectorSheet.kt`)：彻底移除顶部重复模式栏与重复复制按钮、修复「全展」裁切；改为紧凑 Hero 状态/图表概览卡 + M3E 连接式 `ToggleButton` 目标切换（请求/响应/请求头）+ 按需对称子控制栏 + 底部单一悬浮 `HorizontalFloatingToolbar` + JSON 树缩进引导线。
+    2. **首页 4 等宽正方形几何快捷入口 + 长按换形** (`HomeScreen.kt`, `UiPrefs.kt`, `OnlyChatApp.kt`)：将 2×2 扁框改为单行 4 列 1:1 等宽 M3E 几何形状（`aspectRatio(1f)`，无外框），按压弹簧形变，长按弹出 15 形状选择器（含随机换一个）并持久化；首页近期对话改为无描边 Android 16 分组层次。
+    3. **crDroid 风格设置图标自定义 + 设置架构重组** (`M3EShapes.kt`, `SettingsScreen.kt`, `SettingsSubScreens.kt`, `SettingsRegistry.kt`, `OnlyChatApp.kt`)：新增 5 种设置图标风格（默认「统一柔和胶囊」+ 自选统一几何轮廓，含实时 4 图标预览）；拆分臃肿的「外观与排版」为「主题与色彩」+「形状、图标与排版」，独立拆出「联网与深度研究」（修复条数/轮数按钮换行），将仅 2 项的「信息与调试显示」并入「对话、流式与显示」，并将流式指示器皮肤修复为完美 2×3 对称网格 + 总开关，双轨字体入口合并为单张工作台卡片。
+    4. **使用统计时间区间筛选** (`UsageStatsLoader.kt`, `UsageStatsScreen.kt`)：新增 `今天` / `近7天` / `近30天` / `全部` 连接式切换 + `自定义日期区间`（M3 `DateRangePicker`），全部 KPI、自适应趋势图（今日 4 小时分段 / 7 日逐日 / 长周期分桶）、模型排行与角色排行均按所选区间实时计算。
+    5. **消灭尖角方框选单 & 重塑聊天发送栏** (`OnlyChatMenus.kt`, `ConversationDrawer.kt`, `ChatScreen.kt`, `CompactionSheet.kt`, `Composer.kt`)：侧边栏 `SplitButtonLayout` 下的尖角下拉改为平滑内联弹簧展开双卡片；全局 `DropdownMenu` 统一升级为 `22.dp` 圆角悬浮 `OnlyChatDropdownMenu`；底部发送栏改为无僵硬边框雕塑胶囊，发送按钮随输入/按压/流式呈现 `Circle ↔ Clover4 ↔ SoftBurst / Sunny` 几何形变，底栏集成模型徽章、旋转 `+`、直达联网/研究状态胶囊与情绪着色的思考深度胶囊。
+  * **v1.6.0 三轮收尾打磨**（同日完成）：
+    1. **首页长按直换形状 + 设置内完整自定义快捷入口** (`HomeScreen.kt`, `HomeShortcutsEditorSheet.kt`, `UiPrefs.kt`, `SettingsSubScreens.kt`, `SettingsRegistry.kt`, `OnlyChatApp.kt`)：移除「长按更换形状」提示文字，长按首页快捷入口直接震动并弹簧循环切换下一个几何轮廓（不弹菜单）；在「设置 → 形状、图标与排版 → 首页快捷入口」提供完整编辑器，支持从 10 项入口池中自由增删排序（1~8 项）、切换 `每行 4 列 / 每行 2 列（大块）/ 每行 3 列` 布局并逐项指定形状。
+    2. **全应用文案去 AI 味精简** (`AboutLicenseScreen.kt`, `SettingsSubScreens.kt`, `SettingsScreen.kt`, `M3EColorEngine.kt`, `M3EShapes.kt`, `UiPrefs.kt`, `FontManager.kt`, `FontStudioSheet.kt`, `HomeScreen.kt`)：关于页精简为「Help your neighbors · 100% 自由开源软件」，删去冗余的仓库依赖自证与营销式副标题，砍掉全设置页大量画蛇添足的括号说教与自明开关的废话副标题。
+    3. **升级 4 步初次使用引导** (`FontOnboardingScreen.kt`, `FontStudioSheet.kt`, `OnlyChatApp.kt`)：改为可随时跳过的 4 步流程（欢迎 → 完整中立服务商选单与旧记录导入 → 自由软件 Stallman 中西文混排/等宽易混字示范 + 思源可变 VF 与更纱套装区别说明 → 主题与配色实时点选）。
+    4. **请求检视器顶部常驻缓存圆环** (`WireInspectorSheet.kt`)：顶部状态卡直接展示缓存命中/写入环形图（含百分比、输入/输出、首字/总耗时与 tok/s），无需展开即可一眼看清缓存命中情况。
+  * 导出正式签名包 `releases/OnlyChat-v1.6.0-release.apk`（14 MB，SHA-256 `2685b4d7c7e176f2889b59cc91140aed3e797405d4173501dbd9b27f27c38505`），已通过 ADB 覆盖安装至真机 `A059`（`dev.onlychat.app`）且 `logcat` 零崩溃，并提交推送发布 GitHub Release `v1.6.0`。
+* **下一步**：撰写说明文档或根据日常使用继续迭代。

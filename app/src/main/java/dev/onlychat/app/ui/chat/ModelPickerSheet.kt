@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -29,6 +30,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -65,6 +68,7 @@ fun ModelPickerSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val haptics = rememberHaptics()
     var query by remember { mutableStateOf("") }
+    var favoritesOnly by remember { mutableStateOf(false) }
 
     val providerById = remember(providers) { providers.associateBy { it.id } }
 
@@ -150,6 +154,65 @@ fun ModelPickerSheet(
             )
 
             Spacer(Modifier.height(8.dp))
+
+            if (favoriteModels.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
+                ) {
+                    ToggleButton(
+                        checked = !favoritesOnly,
+                        onCheckedChange = { checked ->
+                            if (checked && favoritesOnly) {
+                                haptics.tick()
+                                favoritesOnly = false
+                            }
+                        },
+                        shapes = ButtonGroupDefaults.connectedLeadingButtonShapes(),
+                        colors = ToggleButtonDefaults.colors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        ),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "全部 (${grouped.sumOf { it.second.size }})",
+                            style = if (!favoritesOnly) MaterialTheme.typography.labelLargeEmphasized
+                            else MaterialTheme.typography.labelLarge,
+                            maxLines = 1
+                        )
+                    }
+                    ToggleButton(
+                        checked = favoritesOnly,
+                        onCheckedChange = { checked ->
+                            if (checked && !favoritesOnly) {
+                                haptics.tick()
+                                favoritesOnly = true
+                            }
+                        },
+                        shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
+                        colors = ToggleButtonDefaults.colors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        ),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "已收藏 (${favoriteModels.size})",
+                            style = if (favoritesOnly) MaterialTheme.typography.labelLargeEmphasized
+                            else MaterialTheme.typography.labelLarge,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+            }
 
             LazyColumn(
                 modifier = Modifier
@@ -273,7 +336,7 @@ fun ModelPickerSheet(
                         }
                     }
                 }
-                grouped.forEach { (prov, provModels) ->
+                if (!favoritesOnly) grouped.forEach { (prov, provModels) ->
                     item(key = "hdr:${prov.id}") {
                         Row(
                             modifier = Modifier

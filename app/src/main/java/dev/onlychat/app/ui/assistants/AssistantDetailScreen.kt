@@ -19,8 +19,11 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.draganddrop.dragAndDropSource
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -98,6 +101,7 @@ import dev.onlychat.app.ui.common.RoleAvatarStorage
 import dev.onlychat.app.ui.common.SettingsGroup
 import dev.onlychat.app.ui.common.rememberHaptics
 import dev.onlychat.app.ui.policy.PolicyBottomSheet
+import dev.onlychat.app.ui.theme.M3EShapePreset
 import dev.onlychat.app.ui.theme.Motion
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
@@ -117,6 +121,8 @@ fun AssistantDetailScreen(
     currentModel: ModelPresetEntity?,
     currentSessionPolicy: ApiPolicy,
     sortOrderForNew: Int,
+    avatarShapeOverride: M3EShapePreset? = null,
+    onAvatarShapeChange: (assistantId: String, M3EShapePreset?) -> Unit = { _, _ -> },
     onToggleModelFavorite: (String, Boolean) -> Unit,
     onGenerateDescription: suspend (name: String, corePrompt: String) -> Result<String>,
     onSaveAssistant: (AssistantEntity) -> Unit,
@@ -150,6 +156,7 @@ fun AssistantDetailScreen(
     var corePrompt by remember(initial.id) { mutableStateOf(initial.corePrompt) }
     var corePromptExpanded by remember(initial.id) { mutableStateOf(false) }
     var avatarPath by remember(initial.id) { mutableStateOf(initial.avatarPath) }
+    var selectedShape by remember(initial.id, avatarShapeOverride) { mutableStateOf(avatarShapeOverride) }
     var defaultProviderId by remember(initial.id) { mutableStateOf(initial.defaultProviderId) }
     var defaultModelId by remember(initial.id) { mutableStateOf(initial.defaultModelId) }
     var defaultPolicy by remember(initial.id) {
@@ -247,6 +254,7 @@ fun AssistantDetailScreen(
                         onClick = {
                             haptics.confirm()
                             val cleanIds = attachedIds.filter { it in moduleMap }
+                            onAvatarShapeChange(initial.id, selectedShape)
                             onSaveAssistant(
                                 initial.copy(
                                     name = name.trim(),
@@ -302,6 +310,8 @@ fun AssistantDetailScreen(
                                     RoleAvatar(
                                         name = name.ifBlank { "助" },
                                         avatarPath = avatarPath,
+                                        assistantId = initial.id,
+                                        shapeOverride = selectedShape,
                                         size = 56.dp
                                     )
                                 }
@@ -331,6 +341,82 @@ fun AssistantDetailScreen(
                                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                                             ) {
                                                 Text("恢复首字")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "头像几何轮廓（当前：${selectedShape?.label ?: "跟随全局默认"}）",
+                                    style = MaterialTheme.typography.labelMediumEmphasized,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Surface(
+                                        onClick = {
+                                            haptics.tick()
+                                            selectedShape = null
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (selectedShape == null) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        border = BorderStroke(
+                                            if (selectedShape == null) 1.5.dp else 0.5.dp,
+                                            if (selectedShape == null) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                        )
+                                    ) {
+                                        Text(
+                                            text = "默认",
+                                            style = MaterialTheme.typography.labelSmallEmphasized,
+                                            color = if (selectedShape == null) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                        )
+                                    }
+                                    M3EShapePreset.entries.forEach { preset ->
+                                        val isPicked = selectedShape == preset
+                                        Surface(
+                                            onClick = {
+                                                haptics.tick()
+                                                selectedShape = preset
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (isPicked) MaterialTheme.colorScheme.primaryContainer
+                                            else MaterialTheme.colorScheme.surfaceContainerLow,
+                                            border = BorderStroke(
+                                                if (isPicked) 1.5.dp else 0.5.dp,
+                                                if (isPicked) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                            )
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(20.dp)
+                                                        .clip(preset.toComposeShape())
+                                                        .background(
+                                                            if (isPicked) MaterialTheme.colorScheme.primary
+                                                            else MaterialTheme.colorScheme.secondaryContainer
+                                                        )
+                                                )
+                                                Text(
+                                                    text = preset.label,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (isPicked) MaterialTheme.colorScheme.onPrimaryContainer
+                                                    else MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1
+                                                )
                                             }
                                         }
                                     }

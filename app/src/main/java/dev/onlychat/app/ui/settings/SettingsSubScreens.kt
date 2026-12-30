@@ -40,6 +40,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -97,6 +98,8 @@ import dev.onlychat.app.data.prefs.ChatBackgroundStyle
 import dev.onlychat.app.data.prefs.CompactPromptPresets
 import dev.onlychat.app.data.prefs.FontManager
 import dev.onlychat.app.data.prefs.FontPackCatalog
+import dev.onlychat.app.data.prefs.HomeShortcutId
+import dev.onlychat.app.data.prefs.HomeShortcutLayout
 import dev.onlychat.app.data.prefs.PostStreamScrollMode
 import dev.onlychat.app.data.prefs.StreamingAnimationStyle
 import dev.onlychat.app.data.prefs.StreamingIndicatorSkin
@@ -108,6 +111,14 @@ import dev.onlychat.app.ui.common.SettingsGroup
 import dev.onlychat.app.ui.common.SwitchItem
 import dev.onlychat.app.ui.common.rememberHaptics
 import dev.onlychat.app.ui.theme.Motion
+import dev.onlychat.app.ui.theme.ExpressiveSeedCatalog
+import dev.onlychat.app.ui.theme.M3EColorEngine
+import dev.onlychat.app.ui.theme.M3EPaletteStyle
+import dev.onlychat.app.ui.theme.M3EShapePreset
+import dev.onlychat.app.ui.theme.SettingsCategoryIcon
+import dev.onlychat.app.ui.theme.SettingsIconStyle
+import dev.onlychat.app.ui.theme.UiContrastLevel
+import dev.onlychat.app.ui.theme.UiShapeStyle
 import dev.onlychat.app.ui.theme.rememberCodeTextStyle
 import dev.onlychat.app.ui.theme.resolveDarkTheme
 import dev.onlychat.app.ui.theme.withTabularNumerals
@@ -411,42 +422,34 @@ private fun configuredProviderText(configured: Int, total: Int): String =
     "$configured / $total 个服务商"
 
 // =============================================================================
-// 3. 外观与排版
+// 3. 主题与色彩
 // =============================================================================
 @Composable
 fun AppearanceSettingsScreen(
     themeMode: ThemeMode,
     colorPreset: AppColorPreset,
     pureBlack: Boolean,
+    paletteStyle: M3EPaletteStyle = M3EPaletteStyle.EXPRESSIVE,
+    contrastLevel: UiContrastLevel = UiContrastLevel.STANDARD,
+    customSeedArgb: Long = 0L,
+    defaultAvatarShape: M3EShapePreset = M3EShapePreset.COOKIE_9,
+    assistantDynamicColor: Boolean = false,
     chatBackgroundStyle: ChatBackgroundStyle,
     chatBackgroundImagePath: String,
     chatBackgroundDim: Float,
     chatBackgroundBlur: Float,
-    uiFontId: String,
-    uiFontLabel: String,
-    codeFontId: String,
-    codeFontLabel: String,
-    fontScale: Float,
-    panguSpacingEnabled: Boolean,
-    punctuationCompressionEnabled: Boolean,
-    codeLigaturesEnabled: Boolean,
-    hapticsEnabled: Boolean,
     focusKey: String?,
     onThemeModeChange: (ThemeMode) -> Unit,
     onColorPresetChange: (AppColorPreset) -> Unit,
     onPureBlackChange: (Boolean) -> Unit,
+    onPaletteStyleChange: (M3EPaletteStyle) -> Unit = {},
+    onContrastLevelChange: (UiContrastLevel) -> Unit = {},
+    onCustomSeedArgbChange: (Long) -> Unit = {},
+    onAssistantDynamicColorChange: (Boolean) -> Unit = {},
     onChatBackgroundStyleChange: (ChatBackgroundStyle) -> Unit,
     onChatBackgroundImageChange: (String) -> Unit,
     onChatBackgroundDimChange: (Float) -> Unit,
     onChatBackgroundBlurChange: (Float) -> Unit,
-    onUiFontChange: (id: String, label: String) -> Unit,
-    onCodeFontChange: (id: String, label: String) -> Unit,
-    onFontScaleChange: (Float) -> Unit,
-    onPanguSpacingChange: (Boolean) -> Unit,
-    onPunctuationCompressionChange: (Boolean) -> Unit,
-    onCodeLigaturesChange: (Boolean) -> Unit,
-    onHapticsChange: (Boolean) -> Unit,
-    onOpenFontOnboarding: () -> Unit,
     onBack: () -> Unit
 ) {
     val haptics = rememberHaptics()
@@ -456,46 +459,11 @@ fun AppearanceSettingsScreen(
     val isDark = resolveDarkTheme(themeMode)
     val listState = rememberLazyListState()
 
-    var showUiFontDialog by remember { mutableStateOf(false) }
-    var showCodeFontDialog by remember { mutableStateOf(false) }
-    var downloadingPackId by remember { mutableStateOf<String?>(null) }
-    var downloadProgress by remember { mutableFloatStateOf(0f) }
-    var downloadStatus by remember { mutableStateOf("") }
-
-    val uiFontPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                FontManager.importFontFromUri(context, uri)
-                    .onSuccess { (file, label) ->
-                        onUiFontChange("custom:$file", label)
-                        haptics.confirm()
-                        snackbarHostState.showSnackbar("已导入正文字体：$label")
-                    }
-                    .onFailure { e ->
-                        snackbarHostState.showSnackbar("导入字体失败：${e.message}")
-                    }
-            }
-        }
-    }
-
-    val codeFontPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                FontManager.importFontFromUri(context, uri)
-                    .onSuccess { (file, label) ->
-                        onCodeFontChange("custom:$file", label)
-                        haptics.confirm()
-                        snackbarHostState.showSnackbar("已导入代码字体：$label")
-                    }
-                    .onFailure { e ->
-                        snackbarHostState.showSnackbar("导入字体失败：${e.message}")
-                    }
-            }
-        }
+    var showCustomHexDialog by remember { mutableStateOf(false) }
+    var customHexInput by remember(customSeedArgb) {
+        mutableStateOf(
+            if (customSeedArgb != 0L) String.format("#%06X", (customSeedArgb and 0xFFFFFFL)) else "#635BFF"
+        )
     }
 
     val bgPicker = rememberLauncherForActivityResult(
@@ -517,12 +485,10 @@ fun AppearanceSettingsScreen(
         }
     }
 
-    // Scroll straight to target section when entered via Settings Search
     LaunchedEffect(focusKey) {
         val targetIdx = when (focusKey) {
-            "theme_mode", "color_preset", "chat_bg", "pure_black" -> 0
-            "fonts", "font_onboarding", "font_scale", "pangu_spacing", "punct_compression", "code_ligatures" -> 1
-            "haptics" -> 2
+            "theme_mode", "color_preset", "pure_black" -> 0
+            "chat_bg" -> 1
             else -> -1
         }
         if (targetIdx >= 0) {
@@ -531,7 +497,7 @@ fun AppearanceSettingsScreen(
     }
 
     SettingsSubScaffold(
-        title = "外观与排版",
+        title = "主题与色彩",
         onBack = onBack,
         snackbarHostState = snackbarHostState
     ) { innerPadding ->
@@ -543,9 +509,9 @@ fun AppearanceSettingsScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Theme, colors & chat background
+            // Theme & Color Engine
             item(key = "theme_section") {
-                SettingsGroup(title = "主题与背景") {
+                SettingsGroup(title = "主题与色彩") {
                     item {
                         HighlightableSettingBox("theme_mode", focusKey) {
                             Column(
@@ -576,30 +542,123 @@ fun AppearanceSettingsScreen(
                     }
                     item {
                         HighlightableSettingBox("color_preset", focusKey) {
+                            val currentThemePrimary = MaterialTheme.colorScheme.primary
+                            val activePreviewSeed = remember(customSeedArgb, colorPreset, currentThemePrimary) {
+                                when {
+                                    customSeedArgb != 0L -> Color(customSeedArgb)
+                                    colorPreset == AppColorPreset.DYNAMIC -> currentThemePrimary
+                                    else -> ExpressiveSeedCatalog.seedForPreset(colorPreset)
+                                }
+                            }
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
+                                // Live Mini Chat & Color Hierarchy Preview
+                                Surface(
+                                    shape = MaterialTheme.shapes.medium,
+                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(18.dp)
+                                                    .clip(M3EShapePreset.SOFT_BURST.toComposeShape())
+                                                    .background(MaterialTheme.colorScheme.primary)
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(18.dp)
+                                                    .clip(M3EShapePreset.CLOVER_4.toComposeShape())
+                                                    .background(MaterialTheme.colorScheme.secondary)
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(18.dp)
+                                                    .clip(M3EShapePreset.COOKIE_9.toComposeShape())
+                                                    .background(MaterialTheme.colorScheme.tertiary)
+                                            )
+                                            Spacer(Modifier.weight(1f))
+                                            Text(
+                                                text = "${paletteStyle.label} · ${contrastLevel.label}对比",
+                                                style = MaterialTheme.typography.labelSmallEmphasized,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.End
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = MaterialTheme.colorScheme.primaryContainer
+                                            ) {
+                                                Text(
+                                                    text = "晚上吃什么好？",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(22.dp)
+                                                    .clip(defaultAvatarShape.toComposeShape())
+                                                    .background(MaterialTheme.colorScheme.tertiaryContainer),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "助",
+                                                    style = MaterialTheme.typography.labelSmallEmphasized,
+                                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                                )
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                            ) {
+                                                Text(
+                                                    text = "煮碗面吧，顺便清一下冰箱。",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Seed Color Picker (Dynamic Wallpaper + 12 Swatches + Custom Hex)
                                 Row(
                                     modifier = Modifier.padding(horizontal = 16.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_auto_awesome),
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(24.dp)
+                                    Text(
+                                        text = "种子色",
+                                        style = MaterialTheme.typography.titleSmallEmphasized,
+                                        modifier = Modifier.weight(1f)
                                     )
-                                    Column {
-                                        Text("配色方案", style = MaterialTheme.typography.bodyLarge)
-                                        Text(
-                                            text = "当前：${colorPreset.label} · ${colorPreset.description}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                    TextButton(onClick = { showCustomHexDialog = true }) {
+                                        Text("自定义 Hex")
                                     }
                                 }
                                 val dynamicSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -610,54 +669,91 @@ fun AppearanceSettingsScreen(
                                         .padding(horizontal = 16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    AppColorPreset.entries.forEach { preset ->
-                                        if (preset == AppColorPreset.DYNAMIC && !dynamicSupported) return@forEach
-                                        val selected = colorPreset == preset
-                                        val bgPreview = Color(if (isDark) preset.swatchSurfaceDark else preset.swatchSurfaceLight)
-                                        val accentPreview = Color(preset.swatchPrimary)
+                                    if (dynamicSupported) {
+                                        val isDynamicSelected = customSeedArgb == 0L && colorPreset == AppColorPreset.DYNAMIC
                                         Surface(
                                             onClick = {
                                                 haptics.tick()
-                                                onColorPresetChange(preset)
+                                                onCustomSeedArgbChange(0L)
+                                                onColorPresetChange(AppColorPreset.DYNAMIC)
                                             },
-                                            shape = RoundedCornerShape(14.dp),
-                                            color = if (selected) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainerLow,
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = if (isDynamicSelected) MaterialTheme.colorScheme.primaryContainer
+                                            else MaterialTheme.colorScheme.surfaceContainer,
                                             border = BorderStroke(
-                                                width = if (selected) 1.5.dp else 0.5.dp,
-                                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                                if (isDynamicSelected) 1.5.dp else 0.5.dp,
+                                                if (isDynamicSelected) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
                                             )
                                         ) {
                                             Column(
-                                                modifier = Modifier
-                                                    .width(88.dp)
-                                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                                modifier = Modifier.width(74.dp).padding(vertical = 8.dp),
                                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
                                                 Box(
                                                     modifier = Modifier
-                                                        .size(34.dp)
-                                                        .clip(CircleShape)
-                                                        .background(bgPreview),
+                                                        .size(30.dp)
+                                                        .clip(M3EShapePreset.SOFT_BURST.toComposeShape())
+                                                        .background(MaterialTheme.colorScheme.primary),
                                                     contentAlignment = Alignment.Center
                                                 ) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(18.dp)
-                                                            .clip(CircleShape)
-                                                            .background(accentPreview)
+                                                    Icon(
+                                                        painter = painterResource(if (isDynamicSelected) R.drawable.ic_check else R.drawable.ic_auto_awesome),
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                                        modifier = Modifier.size(14.dp)
                                                     )
+                                                }
+                                                Text(
+                                                    text = "动态壁纸",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (isDynamicSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    ExpressiveSeedCatalog.SWATCHES.forEach { swatch ->
+                                        val selected = customSeedArgb == swatch.argb
+                                        Surface(
+                                            onClick = {
+                                                haptics.tick()
+                                                onCustomSeedArgbChange(swatch.argb)
+                                            },
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = if (selected) MaterialTheme.colorScheme.surfaceContainerHighest
+                                            else MaterialTheme.colorScheme.surfaceContainerLow,
+                                            border = BorderStroke(
+                                                if (selected) 1.5.dp else 0.5.dp,
+                                                if (selected) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                            )
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.width(68.dp).padding(vertical = 8.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(30.dp)
+                                                        .clip(M3EShapePreset.COOKIE_9.toComposeShape())
+                                                        .background(swatch.color),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
                                                     if (selected) {
                                                         Icon(
                                                             painter = painterResource(R.drawable.ic_check),
                                                             contentDescription = null,
                                                             tint = Color.White,
-                                                            modifier = Modifier.size(12.dp)
+                                                            modifier = Modifier.size(14.dp)
                                                         )
                                                     }
                                                 }
                                                 Text(
-                                                    text = preset.label,
+                                                    text = swatch.label,
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                                     maxLines = 1,
@@ -667,9 +763,124 @@ fun AppearanceSettingsScreen(
                                         }
                                     }
                                 }
+
+                                // 8 Palette Styles
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text("配色风格", style = MaterialTheme.typography.titleSmallEmphasized)
+                                    Text(
+                                        text = paletteStyle.subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    M3EPaletteStyle.entries.forEach { style ->
+                                        val selected = paletteStyle == style
+                                        val previewScheme = remember(activePreviewSeed, isDark, style, contrastLevel) {
+                                            M3EColorEngine.buildColorScheme(
+                                                seedColor = activePreviewSeed,
+                                                isDark = isDark,
+                                                style = style,
+                                                contrast = contrastLevel,
+                                                pureBlack = false
+                                            )
+                                        }
+                                        Surface(
+                                            onClick = {
+                                                haptics.tick()
+                                                onPaletteStyleChange(style)
+                                            },
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                            else MaterialTheme.colorScheme.surfaceContainer,
+                                            border = BorderStroke(
+                                                if (selected) 1.5.dp else 0.5.dp,
+                                                if (selected) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                            )
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .width(106.dp)
+                                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(22.dp)
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(previewScheme.surfaceContainerHigh)
+                                                        .padding(3.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                ) {
+                                                    Box(Modifier.weight(1.4f).fillMaxSize().clip(RoundedCornerShape(5.dp)).background(previewScheme.primary))
+                                                    Box(Modifier.weight(1f).fillMaxSize().clip(RoundedCornerShape(5.dp)).background(previewScheme.secondary))
+                                                    Box(Modifier.weight(1f).fillMaxSize().clip(RoundedCornerShape(5.dp)).background(previewScheme.tertiary))
+                                                }
+                                                Text(
+                                                    text = style.label,
+                                                    style = if (selected) MaterialTheme.typography.labelMediumEmphasized
+                                                    else MaterialTheme.typography.labelMedium,
+                                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Contrast Level
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text("对比度", style = MaterialTheme.typography.titleSmallEmphasized)
+                                    SegmentedChoice(
+                                        options = UiContrastLevel.entries.map { it to it.label },
+                                        selected = contrastLevel,
+                                        onSelect = onContrastLevelChange
+                                    )
+                                }
+
+                                SwitchItem(
+                                    leadingIconRes = R.drawable.ic_person,
+                                    title = "角色主题色",
+                                    subtitle = "聊天时按当前角色头像取色",
+                                    checked = assistantDynamicColor,
+                                    onCheckedChange = onAssistantDynamicColorChange
+                                )
                             }
                         }
                     }
+                    item {
+                        HighlightableSettingBox("pure_black", focusKey) {
+                            SwitchItem(
+                                leadingIconRes = R.drawable.ic_contrast,
+                                title = "纯黑深色界面",
+                                subtitle = "深色模式下使用纯黑底色",
+                                checked = pureBlack,
+                                onCheckedChange = onPureBlackChange
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "chat_bg_section") {
+                SettingsGroup(title = "聊天背景") {
                     item {
                         HighlightableSettingBox("chat_bg", focusKey) {
                             Column(
@@ -690,9 +901,9 @@ fun AppearanceSettingsScreen(
                                         modifier = Modifier.size(24.dp)
                                     )
                                     Column {
-                                        Text("聊天阅读背景", style = MaterialTheme.typography.bodyLarge)
+                                        Text("背景样式", style = MaterialTheme.typography.bodyLarge)
                                         Text(
-                                            text = "当前：${chatBackgroundStyle.label} · ${chatBackgroundStyle.description}",
+                                            text = chatBackgroundStyle.label,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -725,7 +936,6 @@ fun AppearanceSettingsScreen(
                                         ) {
                                             Column(
                                                 modifier = Modifier
-                                                    // Widened 92.dp -> 100.dp so "纸墨高对比" never truncates
                                                     .width(100.dp)
                                                     .padding(horizontal = 8.dp, vertical = 10.dp),
                                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -859,61 +1069,567 @@ fun AppearanceSettingsScreen(
                             }
                         }
                     }
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+
+    if (showCustomHexDialog) {
+        val parsedColor = remember(customHexInput) {
+            val clean = customHexInput.trim().removePrefix("#")
+            if (clean.length == 6 && clean.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }) {
+                runCatching { 0xFF000000L or clean.toLong(16) }.getOrNull()
+            } else null
+        }
+        AlertDialog(
+            onDismissRequest = { showCustomHexDialog = false },
+            title = { Text("自定义种子色 (Hex)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(M3EShapePreset.COOKIE_9.toComposeShape())
+                                .background(parsedColor?.let { Color(it) } ?: MaterialTheme.colorScheme.surfaceContainerHighest)
+                        )
+                        OutlinedTextField(
+                            value = customHexInput,
+                            onValueChange = { customHexInput = it },
+                            label = { Text("例如 #635BFF") },
+                            singleLine = true,
+                            isError = parsedColor == null,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Text(
+                        text = "输入任意 6 位十六进制颜色，将结合你选择的 M3E 算法自动生成完整 48 角色配色。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = parsedColor != null,
+                    onClick = {
+                        parsedColor?.let {
+                            haptics.confirm()
+                            onCustomSeedArgbChange(it)
+                        }
+                        showCustomHexDialog = false
+                    }
+                ) { Text("应用") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCustomHexDialog = false }) { Text("取消") }
+            }
+        )
+    }
+}
+
+// =============================================================================
+// 3b. 形状、图标与排版（crDroid 设置图标自定义 + M3E 形状动效 + 双轨字体工作台）
+// =============================================================================
+@Composable
+fun StyleTypographySettingsScreen(
+    settingsIconStyle: SettingsIconStyle,
+    settingsUnifiedShape: M3EShapePreset,
+    homeShortcuts: List<HomeShortcutId> = listOf(
+        HomeShortcutId.PROVIDERS,
+        HomeShortcutId.ASSISTANTS,
+        HomeShortcutId.STATS,
+        HomeShortcutId.SETTINGS
+    ),
+    homeShortcutLayout: HomeShortcutLayout = HomeShortcutLayout.ROW_4,
+    homeShortcutShapeMap: Map<HomeShortcutId, M3EShapePreset> = emptyMap(),
+    defaultAvatarShape: M3EShapePreset,
+    uiShapeStyle: UiShapeStyle,
+    expressiveMotion: Boolean,
+    hapticsEnabled: Boolean,
+    uiFontId: String,
+    uiFontLabel: String,
+    codeFontId: String,
+    codeFontLabel: String,
+    fontScale: Float,
+    panguSpacingEnabled: Boolean,
+    punctuationCompressionEnabled: Boolean,
+    codeLigaturesEnabled: Boolean,
+    focusKey: String?,
+    onSettingsIconStyleChange: (SettingsIconStyle) -> Unit,
+    onSettingsUnifiedShapeChange: (M3EShapePreset) -> Unit,
+    onHomeShortcutsChange: (List<HomeShortcutId>) -> Unit = {},
+    onHomeShortcutLayoutChange: (HomeShortcutLayout) -> Unit = {},
+    onHomeShortcutShapeChange: (HomeShortcutId, M3EShapePreset) -> Unit = { _, _ -> },
+    onDefaultAvatarShapeChange: (M3EShapePreset) -> Unit,
+    onUiShapeStyleChange: (UiShapeStyle) -> Unit,
+    onExpressiveMotionChange: (Boolean) -> Unit,
+    onHapticsChange: (Boolean) -> Unit,
+    onUiFontChange: (id: String, label: String) -> Unit,
+    onCodeFontChange: (id: String, label: String) -> Unit,
+    onFontScaleChange: (Float) -> Unit,
+    onPanguSpacingChange: (Boolean) -> Unit,
+    onPunctuationCompressionChange: (Boolean) -> Unit,
+    onCodeLigaturesChange: (Boolean) -> Unit,
+    onOpenFontOnboarding: () -> Unit,
+    onBack: () -> Unit
+) {
+    val haptics = rememberHaptics()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val listState = rememberLazyListState()
+
+    var showFontStudioTrack by remember { mutableStateOf<Int?>(null) }
+    var showHomeShortcutsEditor by remember { mutableStateOf(false) }
+    var downloadingPackId by remember { mutableStateOf<String?>(null) }
+    var downloadProgress by remember { mutableFloatStateOf(0f) }
+    var downloadStatus by remember { mutableStateOf("") }
+
+    val uiFontPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                FontManager.importFontFromUri(context, uri)
+                    .onSuccess { (file, label) ->
+                        onUiFontChange("custom:$file", label)
+                        haptics.confirm()
+                        snackbarHostState.showSnackbar("已导入正文字体：$label")
+                    }
+                    .onFailure { e ->
+                        snackbarHostState.showSnackbar("导入字体失败：${e.message}")
+                    }
+            }
+        }
+    }
+
+    val codeFontPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                FontManager.importFontFromUri(context, uri)
+                    .onSuccess { (file, label) ->
+                        onCodeFontChange("custom:$file", label)
+                        haptics.confirm()
+                        snackbarHostState.showSnackbar("已导入代码字体：$label")
+                    }
+                    .onFailure { e ->
+                        snackbarHostState.showSnackbar("导入字体失败：${e.message}")
+                    }
+            }
+        }
+    }
+
+    LaunchedEffect(focusKey) {
+        val targetIdx = when (focusKey) {
+            "settings_icon_style", "home_shortcuts" -> 0
+            "m3e_shapes_motion", "haptics" -> 1
+            "fonts", "font_onboarding", "font_scale", "pangu_spacing", "punct_compression", "code_ligatures" -> 2
+            else -> -1
+        }
+        if (targetIdx >= 0) {
+            listState.animateScrollToItem(targetIdx)
+        }
+    }
+
+    SettingsSubScaffold(
+        title = "形状、图标与排版",
+        onBack = onBack,
+        snackbarHostState = snackbarHostState
+    ) { innerPadding ->
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // 1. Settings Icon Style + Home Shortcuts Editor
+            item(key = "settings_icon_style_section") {
+                SettingsGroup(title = "图标与首页入口") {
                     item {
-                        HighlightableSettingBox("pure_black", focusKey) {
+                        HighlightableSettingBox("home_shortcuts", focusKey) {
+                            SettingsNavRow(
+                                iconRes = R.drawable.ic_home,
+                                iconTint = MaterialTheme.colorScheme.primary,
+                                title = "首页快捷入口",
+                                subtitle = "已选 ${homeShortcuts.size} 项 · ${homeShortcutLayout.label}",
+                                onClick = {
+                                    haptics.tick()
+                                    showHomeShortcutsEditor = true
+                                }
+                            )
+                        }
+                    }
+                    item {
+                        HighlightableSettingBox("settings_icon_style", focusKey) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                // Live preview strip of 4 sample icons
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        horizontalArrangement = Arrangement.SpaceEvenly,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        listOf(
+                                            Triple(R.drawable.ic_dns, M3EShapePreset.CLOVER_4, MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer),
+                                            Triple(R.drawable.ic_person, M3EShapePreset.COOKIE_9, MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer),
+                                            Triple(R.drawable.ic_palette, M3EShapePreset.SOFT_BURST, MaterialTheme.colorScheme.primaryFixed to MaterialTheme.colorScheme.onPrimaryFixed),
+                                            Triple(R.drawable.ic_data_usage, M3EShapePreset.ARCH, MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer)
+                                        ).forEach { (iconRes, variedShape, colors) ->
+                                            SettingsCategoryIcon(
+                                                iconRes = iconRes,
+                                                variedShape = variedShape,
+                                                unifiedShape = settingsUnifiedShape,
+                                                iconStyle = settingsIconStyle,
+                                                variedContainerColor = colors.first,
+                                                variedContentColor = colors.second,
+                                                size = 42.dp,
+                                                iconSize = 21.dp
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "设置图标风格",
+                                        style = MaterialTheme.typography.titleSmallEmphasized
+                                    )
+                                    Text(
+                                        text = settingsIconStyle.subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    SettingsIconStyle.entries.forEach { style ->
+                                        val selected = settingsIconStyle == style
+                                        FilterChip(
+                                            selected = selected,
+                                            onClick = {
+                                                haptics.tick()
+                                                onSettingsIconStyleChange(style)
+                                            },
+                                            label = { Text(style.label) }
+                                        )
+                                    }
+                                }
+
+                                val usesUnifiedShape = settingsIconStyle == SettingsIconStyle.UNIFIED_TONAL ||
+                                    settingsIconStyle == SettingsIconStyle.COLORFUL_UNIFIED ||
+                                    settingsIconStyle == SettingsIconStyle.OUTLINED_FRAME
+
+                                AnimatedVisibility(
+                                    visible = usesUnifiedShape,
+                                    enter = expandVertically(Motion.spatialFast()) + fadeIn(Motion.effectsFast()),
+                                    exit = shrinkVertically(Motion.spatialFast()) + fadeOut(Motion.effectsFast())
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            text = "统一图标形状（${settingsUnifiedShape.label}）",
+                                            style = MaterialTheme.typography.labelMediumEmphasized,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 16.dp)
+                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState())
+                                                .padding(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            listOf(
+                                                M3EShapePreset.CIRCLE,
+                                                M3EShapePreset.SQUARE,
+                                                M3EShapePreset.CLOVER_4,
+                                                M3EShapePreset.COOKIE_9,
+                                                M3EShapePreset.SOFT_BURST,
+                                                M3EShapePreset.ARCH,
+                                                M3EShapePreset.SLANTED,
+                                                M3EShapePreset.GEM,
+                                                M3EShapePreset.PILL
+                                            ).forEach { preset ->
+                                                val selected = settingsUnifiedShape == preset
+                                                Surface(
+                                                    onClick = {
+                                                        haptics.tick()
+                                                        onSettingsUnifiedShapeChange(preset)
+                                                    },
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                                                    else MaterialTheme.colorScheme.surfaceContainerLow
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .width(64.dp)
+                                                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(28.dp)
+                                                                .clip(preset.toComposeShape())
+                                                                .background(
+                                                                    if (selected) MaterialTheme.colorScheme.primary
+                                                                    else MaterialTheme.colorScheme.secondaryContainer
+                                                                )
+                                                        )
+                                                        Text(
+                                                            text = preset.label,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = if (selected) MaterialTheme.colorScheme.primary
+                                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Geometric Shapes, Corner Style, Motion & Haptics
+            item(key = "shapes_motion_section") {
+                SettingsGroup(title = "头像形状、圆角与动效") {
+                    item {
+                        HighlightableSettingBox("m3e_shapes_motion", focusKey) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text("默认头像形状", style = MaterialTheme.typography.titleSmallEmphasized)
+                                    Text(
+                                        text = defaultAvatarShape.label,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    M3EShapePreset.entries.forEach { preset ->
+                                        val selected = defaultAvatarShape == preset
+                                        Surface(
+                                            onClick = {
+                                                haptics.tick()
+                                                onDefaultAvatarShapeChange(preset)
+                                            },
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                            else MaterialTheme.colorScheme.surfaceContainerLow
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .width(70.dp)
+                                                    .padding(vertical = 10.dp, horizontal = 6.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(34.dp)
+                                                        .clip(preset.toComposeShape())
+                                                        .background(
+                                                            if (selected) MaterialTheme.colorScheme.primary
+                                                            else MaterialTheme.colorScheme.secondaryContainer
+                                                        ),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        text = "角",
+                                                        style = MaterialTheme.typography.labelMediumEmphasized,
+                                                        color = if (selected) MaterialTheme.colorScheme.onPrimary
+                                                        else MaterialTheme.colorScheme.onSecondaryContainer
+                                                    )
+                                                }
+                                                Text(
+                                                    text = preset.label,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text("卡片圆角", style = MaterialTheme.typography.titleSmallEmphasized)
+                                    SegmentedChoice(
+                                        options = UiShapeStyle.entries.map { it to it.label },
+                                        selected = uiShapeStyle,
+                                        onSelect = onUiShapeStyleChange
+                                    )
+                                }
+
+                                SwitchItem(
+                                    leadingIconRes = R.drawable.ic_auto_awesome,
+                                    title = "弹簧动效",
+                                    subtitle = null,
+                                    checked = expressiveMotion,
+                                    onCheckedChange = onExpressiveMotionChange
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        HighlightableSettingBox("haptics", focusKey) {
                             SwitchItem(
-                                leadingIconRes = R.drawable.ic_contrast,
-                                title = "纯黑背景（OLED）",
-                                subtitle = "深色模式下使用纯粹黑色界面底色",
-                                checked = pureBlack,
-                                onCheckedChange = onPureBlackChange
+                                leadingIconRes = R.drawable.ic_vibration,
+                                title = "触感反馈",
+                                subtitle = null,
+                                checked = hapticsEnabled,
+                                onCheckedChange = onHapticsChange
                             )
                         }
                     }
                 }
             }
 
-            // Dual-track fonts & modern Chinese typography
+            // 3. Consolidated Dual-Track Fonts & Chinese Typography
             item(key = "typography_section") {
-                SettingsGroup(title = "双轨字体与中文排版") {
+                SettingsGroup(title = "字体与排版") {
                     item {
                         HighlightableSettingBox("fonts", focusKey) {
-                            SettingsNavRow(
-                                iconRes = R.drawable.ic_text_fields,
-                                iconTint = MaterialTheme.colorScheme.primary,
-                                title = "界面与正文字体轨",
-                                subtitle = "当前：$uiFontLabel · 支持更纱 / 思源 / 文泉驿 / 本地导入",
-                                onClick = {
-                                    haptics.tick()
-                                    showUiFontDialog = true
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "字体工作台",
+                                        style = MaterialTheme.typography.titleSmallEmphasized,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            haptics.tick()
+                                            onOpenFontOnboarding()
+                                        }
+                                    ) {
+                                        Text("初次设置引导")
+                                    }
                                 }
-                            )
-                        }
-                    }
-                    item {
-                        SettingsNavRow(
-                            iconRes = R.drawable.ic_code,
-                            iconTint = MaterialTheme.colorScheme.primary,
-                            title = "代码与指标字体轨",
-                            subtitle = "当前：$codeFontLabel · 独立应用于代码块、行内代码与检视器",
-                            onClick = {
-                                haptics.tick()
-                                showCodeFontDialog = true
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Surface(
+                                        onClick = {
+                                            haptics.tick()
+                                            showFontStudioTrack = 0
+                                        },
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Text(
+                                                text = "正文字体",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Text(
+                                                text = uiFontLabel,
+                                                style = MaterialTheme.typography.titleSmallEmphasized,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        onClick = {
+                                            haptics.tick()
+                                            showFontStudioTrack = 1
+                                        },
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Text(
+                                                text = "代码等宽字体",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.secondary
+                                            )
+                                            Text(
+                                                text = codeFontLabel,
+                                                style = MaterialTheme.typography.titleSmallEmphasized,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
                             }
-                        )
-                    }
-                    item {
-                        HighlightableSettingBox("font_onboarding", focusKey) {
-                            SettingsNavRow(
-                                iconRes = R.drawable.ic_auto_awesome,
-                                iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                title = "打开字体与排版引导页",
-                                subtitle = "查看实时排版预览并一键下载推荐套装",
-                                onClick = {
-                                    haptics.tick()
-                                    onOpenFontOnboarding()
-                                }
-                            )
                         }
                     }
                     item {
@@ -966,8 +1682,8 @@ fun AppearanceSettingsScreen(
                         HighlightableSettingBox("pangu_spacing", focusKey) {
                             SwitchItem(
                                 leadingIconRes = R.drawable.ic_text_fields,
-                                title = "盘古之白（纯视觉留白）",
-                                subtitle = "中西文自动留白，绝不污染复制文本",
+                                title = "盘古之白",
+                                subtitle = "中西文间自动留白",
                                 checked = panguSpacingEnabled,
                                 onCheckedChange = onPanguSpacingChange
                             )
@@ -977,8 +1693,8 @@ fun AppearanceSettingsScreen(
                         HighlightableSettingBox("punct_compression", focusKey) {
                             SwitchItem(
                                 leadingIconRes = R.drawable.ic_tune,
-                                title = "标点挤压（OpenType chws）",
-                                subtitle = "优化连续全角标点间距",
+                                title = "标点挤压",
+                                subtitle = "收紧连续全角标点间距",
                                 checked = punctuationCompressionEnabled,
                                 onCheckedChange = onPunctuationCompressionChange
                             )
@@ -988,26 +1704,10 @@ fun AppearanceSettingsScreen(
                         HighlightableSettingBox("code_ligatures", focusKey) {
                             SwitchItem(
                                 leadingIconRes = R.drawable.ic_code,
-                                title = "代码连字（calt / liga）",
-                                subtitle = "Sarasa Mono 等字体编程连字",
+                                title = "代码连字",
+                                subtitle = "合并代码块中的编程符号",
                                 checked = codeLigaturesEnabled,
                                 onCheckedChange = onCodeLigaturesChange
-                            )
-                        }
-                    }
-                }
-            }
-
-            item(key = "haptics_section") {
-                SettingsGroup(title = "反馈") {
-                    item {
-                        HighlightableSettingBox("haptics", focusKey) {
-                            SwitchItem(
-                                leadingIconRes = R.drawable.ic_vibration,
-                                title = "触感反馈",
-                                subtitle = "操作时提供细腻震动反馈",
-                                checked = hapticsEnabled,
-                                onCheckedChange = onHapticsChange
                             )
                         }
                     }
@@ -1017,25 +1717,34 @@ fun AppearanceSettingsScreen(
         }
     }
 
-    if (showUiFontDialog) {
-        val options = FontPackCatalog.UI_PACKS + listOf(FontPackCatalog.SARASA_MONO_SC_CODE)
-        FontTrackPickerDialog(
-            title = "选择界面与正文字体",
-            systemLabel = "系统默认字体",
-            systemId = "system",
-            activeId = uiFontId,
-            packs = options,
+    if (showHomeShortcutsEditor) {
+        HomeShortcutsEditorDialog(
+            enabledShortcuts = homeShortcuts,
+            layout = homeShortcutLayout,
+            shapeMap = homeShortcutShapeMap,
+            onShortcutsChange = onHomeShortcutsChange,
+            onLayoutChange = onHomeShortcutLayoutChange,
+            onShapeChange = onHomeShortcutShapeChange,
+            onDismiss = { showHomeShortcutsEditor = false }
+        )
+    }
+
+    showFontStudioTrack?.let { initialTrack ->
+        FontStudioDialog(
+            initialTrackIndex = initialTrack,
+            uiFontId = uiFontId,
+            uiFontLabel = uiFontLabel,
+            codeFontId = codeFontId,
+            codeFontLabel = codeFontLabel,
             downloadingPackId = downloadingPackId,
             downloadProgress = downloadProgress,
             downloadStatus = downloadStatus,
-            onSelectSystem = {
+            onSelectUiSystem = {
                 onUiFontChange("system", "系统默认")
-                showUiFontDialog = false
             },
-            onSelectPack = { pack ->
+            onSelectUiPack = { pack ->
                 if (FontManager.isPackInstalled(context, pack)) {
                     onUiFontChange(pack.id, pack.displayName)
-                    showUiFontDialog = false
                 } else {
                     downloadingPackId = pack.id
                     downloadProgress = 0f
@@ -1048,7 +1757,6 @@ fun AppearanceSettingsScreen(
                             onUiFontChange(pack.id, pack.displayName)
                             haptics.confirm()
                             snackbarHostState.showSnackbar("已应用正文字体：${pack.displayName}")
-                            showUiFontDialog = false
                         }.onFailure { err ->
                             haptics.reject()
                             snackbarHostState.showSnackbar("下载失败：${err.message}")
@@ -1057,32 +1765,16 @@ fun AppearanceSettingsScreen(
                     }
                 }
             },
-            onImportLocal = {
-                showUiFontDialog = false
+            onImportUiLocal = {
+                showFontStudioTrack = null
                 uiFontPicker.launch(arrayOf("*/*"))
             },
-            onDismiss = { showUiFontDialog = false }
-        )
-    }
-
-    if (showCodeFontDialog) {
-        FontTrackPickerDialog(
-            title = "选择代码与指标字体",
-            systemLabel = "系统等宽字体",
-            systemId = "system_mono",
-            activeId = codeFontId,
-            packs = FontPackCatalog.CODE_PACKS,
-            downloadingPackId = downloadingPackId,
-            downloadProgress = downloadProgress,
-            downloadStatus = downloadStatus,
-            onSelectSystem = {
+            onSelectCodeSystem = {
                 onCodeFontChange("system_mono", "系统等宽")
-                showCodeFontDialog = false
             },
-            onSelectPack = { pack ->
+            onSelectCodePack = { pack ->
                 if (FontManager.isPackInstalled(context, pack)) {
                     onCodeFontChange(pack.id, pack.displayName)
-                    showCodeFontDialog = false
                 } else {
                     downloadingPackId = pack.id
                     downloadProgress = 0f
@@ -1095,7 +1787,6 @@ fun AppearanceSettingsScreen(
                             onCodeFontChange(pack.id, pack.displayName)
                             haptics.confirm()
                             snackbarHostState.showSnackbar("已应用代码字体：${pack.displayName}")
-                            showCodeFontDialog = false
                         }.onFailure { err ->
                             haptics.reject()
                             snackbarHostState.showSnackbar("下载失败：${err.message}")
@@ -1104,116 +1795,20 @@ fun AppearanceSettingsScreen(
                     }
                 }
             },
-            onImportLocal = {
-                showCodeFontDialog = false
+            onImportCodeLocal = {
+                showFontStudioTrack = null
                 codeFontPicker.launch(arrayOf("*/*"))
             },
-            onDismiss = { showCodeFontDialog = false }
+            onDismiss = { showFontStudioTrack = null }
         )
     }
 }
 
-@Composable
-private fun FontTrackPickerDialog(
-    title: String,
-    systemLabel: String,
-    systemId: String,
-    activeId: String,
-    packs: List<dev.onlychat.app.data.prefs.FontPack>,
-    downloadingPackId: String?,
-    downloadProgress: Float,
-    downloadStatus: String,
-    onSelectSystem: () -> Unit,
-    onSelectPack: (dev.onlychat.app.data.prefs.FontPack) -> Unit,
-    onImportLocal: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    val haptics = rememberHaptics()
-    AlertDialog(
-        onDismissRequest = { if (downloadingPackId == null) onDismiss() },
-        title = { Text(title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                ListItem(
-                    leadingContent = { RadioButton(selected = activeId == systemId, onClick = null) },
-                    headlineContent = { Text(systemLabel) },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = Modifier.clickable(enabled = downloadingPackId == null) {
-                        haptics.tick()
-                        onSelectSystem()
-                    }
-                )
-                packs.forEach { pack ->
-                    val installed = FontManager.isPackInstalled(context, pack)
-                    val isDownloading = downloadingPackId == pack.id
-                    Column {
-                        ListItem(
-                            leadingContent = { RadioButton(selected = activeId == pack.id, onClick = null) },
-                            headlineContent = { Text(pack.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            supportingContent = {
-                                Text(
-                                    text = if (installed) "已下载 · ${pack.subtitle}" else "${pack.approxSizeLabel} · ${pack.subtitle}",
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                            modifier = Modifier.clickable(enabled = downloadingPackId == null) {
-                                haptics.tick()
-                                onSelectPack(pack)
-                            }
-                        )
-                        if (isDownloading) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(downloadStatus, style = MaterialTheme.typography.labelSmall)
-                                LinearProgressIndicator(
-                                    progress = { downloadProgress },
-                                    modifier = Modifier.fillMaxWidth().height(3.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                OutlinedButton(
-                    onClick = onImportLocal,
-                    enabled = downloadingPackId == null,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("导入本地字体（.ttf / .otf / .ttc）")
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onDismiss,
-                enabled = downloadingPackId == null
-            ) {
-                Text("关闭")
-            }
-        }
-    )
-}
-
 // =============================================================================
-// 4. 对话与上下文
+// 3c. 联网与深度研究（从对话页独立拆出，修复按钮换行与不对称）
 // =============================================================================
 @Composable
-fun ChatContextSettingsScreen(
-    enterToSend: Boolean,
-    autoScrollStreaming: Boolean,
-    streamingAnimStyle: StreamingAnimationStyle = StreamingAnimationStyle.TYPEWRITER,
-    streamingIndicatorSkin: StreamingIndicatorSkin = StreamingIndicatorSkin.BRAND_SPIN,
-    postStreamScrollMode: PostStreamScrollMode = PostStreamScrollMode.STAY_BOTTOM,
-    autoTitleEnabled: Boolean,
-    contextTurnLimit: Int,
-    contextTokenLimit: Int,
-    cacheFriendlyTrimming: Boolean = true,
-    compactPrompt: String,
+fun SearchResearchSettingsScreen(
     webSearchEngine: WebSearchEngine = WebSearchEngine.GOOGLE_GROUNDING,
     webSearchBaseUrl: String = "",
     webSearchApiKey: String = "",
@@ -1228,16 +1823,6 @@ fun ChatContextSettingsScreen(
     remoteMcpAuthHeader: String = "",
     remoteMcpToolName: String = "",
     focusKey: String?,
-    onEnterToSendChange: (Boolean) -> Unit,
-    onAutoScrollChange: (Boolean) -> Unit,
-    onStreamingAnimStyleChange: (StreamingAnimationStyle) -> Unit = {},
-    onStreamingIndicatorSkinChange: (StreamingIndicatorSkin) -> Unit = {},
-    onPostStreamScrollModeChange: (PostStreamScrollMode) -> Unit = {},
-    onAutoTitleEnabledChange: (Boolean) -> Unit,
-    onContextTurnLimitChange: (Int) -> Unit,
-    onContextTokenLimitChange: (Int) -> Unit,
-    onCacheFriendlyTrimmingChange: (Boolean) -> Unit = {},
-    onCompactPromptChange: (String) -> Unit,
     onWebSearchEngineChange: (WebSearchEngine) -> Unit = {},
     onWebSearchBaseUrlChange: (String) -> Unit = {},
     onWebSearchApiKeyChange: (String) -> Unit = {},
@@ -1256,21 +1841,373 @@ fun ChatContextSettingsScreen(
 ) {
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
-    val listState = rememberLazyListState()
-    var showCompactPromptDialog by remember { mutableStateOf(false) }
-    var showCustomTokenLimitDialog by remember { mutableStateOf(false) }
     var testingSearch by remember { mutableStateOf(false) }
     var searchTestResult by remember { mutableStateOf<String?>(null) }
     var testingMcp by remember { mutableStateOf(false) }
     var mcpTestResult by remember { mutableStateOf<String?>(null) }
     var discoveredMcpTools by remember { mutableStateOf<List<RemoteMcpTool>>(emptyList()) }
 
+    SettingsSubScaffold(
+        title = "联网与深度研究",
+        onBack = onBack
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            item(key = "engine_group") {
+                HighlightableSettingBox("web_search_config", focusKey) {
+                    SettingsGroup(title = "检索后端与凭据") {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "检索后端",
+                                    style = MaterialTheme.typography.titleSmallEmphasized
+                                )
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    WebSearchEngine.entries.forEach { eng ->
+                                        FilterChip(
+                                            selected = webSearchEngine == eng,
+                                            onClick = {
+                                                haptics.tick()
+                                                onWebSearchEngineChange(eng)
+                                                searchTestResult = null
+                                            },
+                                            label = { Text(eng.label) }
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = webSearchEngine.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                if (webSearchEngine == WebSearchEngine.REMOTE_MCP) {
+                                    OutlinedTextField(
+                                        value = remoteMcpUrl,
+                                        onValueChange = onRemoteMcpUrlChange,
+                                        label = { Text("远程 Streamable HTTP MCP 端点 URL") },
+                                        placeholder = { Text("https://mcp.exa.ai/mcp") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    OutlinedTextField(
+                                        value = remoteMcpAuthHeader,
+                                        onValueChange = onRemoteMcpAuthHeaderChange,
+                                        label = { Text("Authorization / Bearer Token（公共端点可留空）") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    if (onTestRemoteMcp != null) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            FilledTonalButton(
+                                                enabled = !testingMcp && remoteMcpUrl.isNotBlank(),
+                                                onClick = {
+                                                    haptics.tick()
+                                                    testingMcp = true
+                                                    mcpTestResult = null
+                                                    scope.launch {
+                                                        val res = onTestRemoteMcp(remoteMcpUrl, remoteMcpAuthHeader)
+                                                        testingMcp = false
+                                                        res.onSuccess { (serverName, tools) ->
+                                                            discoveredMcpTools = tools
+                                                            mcpTestResult = "已连接「$serverName」，发现 ${tools.size} 个只读工具"
+                                                        }.onFailure { err ->
+                                                            mcpTestResult = "连接失败：${err.message ?: "未知错误"}"
+                                                        }
+                                                    }
+                                                }
+                                            ) {
+                                                Text(if (testingMcp) "握手中…" else "测试 MCP 并拉取工具")
+                                            }
+                                            mcpTestResult?.let { msg ->
+                                                Text(
+                                                    text = msg,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (msg.startsWith("已连接")) MaterialTheme.colorScheme.primary
+                                                    else MaterialTheme.colorScheme.error,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (discoveredMcpTools.isNotEmpty()) {
+                                        Text(
+                                            text = "指定优先调用的工具（不选则自动匹配 search 类工具）",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Row(
+                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            FilterChip(
+                                                selected = remoteMcpToolName.isBlank(),
+                                                onClick = {
+                                                    haptics.tick()
+                                                    onRemoteMcpToolNameChange("")
+                                                },
+                                                label = { Text("自动匹配") }
+                                            )
+                                            discoveredMcpTools.forEach { t ->
+                                                FilterChip(
+                                                    selected = remoteMcpToolName == t.name,
+                                                    onClick = {
+                                                        haptics.tick()
+                                                        onRemoteMcpToolNameChange(t.name)
+                                                    },
+                                                    label = { Text(t.name) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    if (webSearchEngine == WebSearchEngine.GOOGLE_GROUNDING) {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (hasGoogleStudioProvider || webSearchApiKey.isNotBlank())
+                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                            else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = when {
+                                                    webSearchApiKey.isNotBlank() -> "将使用下方单独填写的 Google API Key 执行 Grounding 检索"
+                                                    hasGoogleStudioProvider -> "已自动复用你配置的 Google AI Studio 密钥（无需重复填写）"
+                                                    else -> "未检测到已配置的 Google AI Studio 服务商，请在服务商页填写密钥或在下方填入临时 Key"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (hasGoogleStudioProvider || webSearchApiKey.isNotBlank())
+                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                else MaterialTheme.colorScheme.onErrorContainer,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                            )
+                                        }
+                                    }
+                                    OutlinedTextField(
+                                        value = webSearchBaseUrl,
+                                        onValueChange = onWebSearchBaseUrlChange,
+                                        label = {
+                                            Text(
+                                                when (webSearchEngine) {
+                                                    WebSearchEngine.SEARXNG -> "SearXNG 实例地址（必填）"
+                                                    WebSearchEngine.GOOGLE_GROUNDING -> "自定义反代 / 端点（留空自动复用）"
+                                                    else -> "自定义端点（留空用默认）"
+                                                }
+                                            )
+                                        },
+                                        placeholder = { Text(webSearchEngine.defaultBaseUrl) },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    if (webSearchEngine.requiresApiKey || webSearchEngine == WebSearchEngine.GOOGLE_GROUNDING) {
+                                        OutlinedTextField(
+                                            value = webSearchApiKey,
+                                            onValueChange = onWebSearchApiKeyChange,
+                                            label = {
+                                                Text(
+                                                    if (webSearchEngine == WebSearchEngine.GOOGLE_GROUNDING)
+                                                        "独立 Google API Key（留空自动复用）"
+                                                    else "${webSearchEngine.label} API Key"
+                                                )
+                                            },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                    if (webSearchEngine == WebSearchEngine.GOOGLE_CSE) {
+                                        OutlinedTextField(
+                                            value = webSearchGoogleCx,
+                                            onValueChange = onWebSearchGoogleCxChange,
+                                            label = { Text("Google 搜索引擎 ID (cx，必填)") },
+                                            placeholder = { Text("例如 0123456789abcdef0") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
+
+                                if (onTestWebSearch != null) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        FilledTonalButton(
+                                            enabled = !testingSearch,
+                                            onClick = {
+                                                haptics.tick()
+                                                testingSearch = true
+                                                searchTestResult = null
+                                                val cfg = WebSearchConfig(
+                                                    engine = webSearchEngine,
+                                                    baseUrl = webSearchBaseUrl,
+                                                    apiKey = webSearchApiKey,
+                                                    maxResults = webSearchMaxResults,
+                                                    rewriteQueryWithAux = webSearchRewriteQuery,
+                                                    googleCx = webSearchGoogleCx,
+                                                    mcpUrl = remoteMcpUrl,
+                                                    mcpAuthHeader = remoteMcpAuthHeader,
+                                                    mcpToolName = remoteMcpToolName
+                                                )
+                                                scope.launch {
+                                                    val res = onTestWebSearch(cfg, "Kotlin Coroutines")
+                                                    testingSearch = false
+                                                    searchTestResult = res.fold(
+                                                        onSuccess = { list -> "连通成功，返回 ${list.size} 条结果" },
+                                                        onFailure = { err -> "测试失败：${err.message ?: "未知错误"}" }
+                                                    )
+                                                }
+                                            }
+                                        ) {
+                                            Text(if (testingSearch) "测试中…" else "测试检索连通性")
+                                        }
+                                        searchTestResult?.let { msg ->
+                                            Text(
+                                                text = msg,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (msg.startsWith("连通成功")) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item(key = "research_behavior_group") {
+                SettingsGroup(title = "检索深度与策略") {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("单次检索返回条数", style = MaterialTheme.typography.titleSmallEmphasized)
+                                SegmentedChoice(
+                                    options = listOf(3 to "3 条", 5 to "5 条", 8 to "8 条", 10 to "10 条"),
+                                    selected = webSearchMaxResults,
+                                    onSelect = onWebSearchMaxResultsChange
+                                )
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("深度研究最大补搜轮数", style = MaterialTheme.typography.titleSmallEmphasized)
+                                SegmentedChoice(
+                                    options = listOf(2 to "2 轮", 3 to "3 轮", 4 to "4 轮", 5 to "5 轮"),
+                                    selected = researchMaxRounds,
+                                    onSelect = onResearchMaxRoundsChange
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        SwitchItem(
+                            leadingIconRes = R.drawable.ic_description,
+                            title = "深度研究读取网页正文",
+                            subtitle = "提取高相关页面正文，失败自动回退摘要",
+                            checked = researchFetchPages,
+                            onCheckedChange = onResearchFetchPagesChange
+                        )
+                    }
+                    item {
+                        SwitchItem(
+                            leadingIconRes = R.drawable.ic_bolt,
+                            title = "研究规划使用辅助模型",
+                            subtitle = "拆解搜索词走辅助模型，正文仍由主模型输出",
+                            checked = researchUseAuxPlanner,
+                            onCheckedChange = onResearchUseAuxPlannerChange
+                        )
+                    }
+                    item {
+                        SwitchItem(
+                            leadingIconRes = R.drawable.ic_auto_awesome,
+                            title = "搜索前改写关键词",
+                            subtitle = "用辅助模型结合上下文提炼搜索词",
+                            checked = webSearchRewriteQuery,
+                            onCheckedChange = onWebSearchRewriteQueryChange
+                        )
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+}
+
+// =============================================================================
+// 4. 对话、流式与显示（合并消息底栏指标 + 2x3 对称皮肤网格）
+// =============================================================================
+@Composable
+fun ChatContextSettingsScreen(
+    enterToSend: Boolean,
+    autoScrollStreaming: Boolean,
+    streamingAnimStyle: StreamingAnimationStyle = StreamingAnimationStyle.TYPEWRITER,
+    streamingIndicatorSkin: StreamingIndicatorSkin = StreamingIndicatorSkin.BRAND_SPIN,
+    postStreamScrollMode: PostStreamScrollMode = PostStreamScrollMode.STAY_BOTTOM,
+    autoTitleEnabled: Boolean,
+    contextTurnLimit: Int,
+    contextTokenLimit: Int,
+    cacheFriendlyTrimming: Boolean = true,
+    compactPrompt: String,
+    showUsageBar: Boolean = true,
+    showDetailedMetrics: Boolean = false,
+    focusKey: String?,
+    onEnterToSendChange: (Boolean) -> Unit,
+    onAutoScrollChange: (Boolean) -> Unit,
+    onStreamingAnimStyleChange: (StreamingAnimationStyle) -> Unit = {},
+    onStreamingIndicatorSkinChange: (StreamingIndicatorSkin) -> Unit = {},
+    onPostStreamScrollModeChange: (PostStreamScrollMode) -> Unit = {},
+    onAutoTitleEnabledChange: (Boolean) -> Unit,
+    onContextTurnLimitChange: (Int) -> Unit,
+    onContextTokenLimitChange: (Int) -> Unit,
+    onCacheFriendlyTrimmingChange: (Boolean) -> Unit = {},
+    onCompactPromptChange: (String) -> Unit,
+    onShowUsageBarChange: (Boolean) -> Unit = {},
+    onShowDetailedMetricsChange: (Boolean) -> Unit = {},
+    onBack: () -> Unit
+) {
+    val haptics = rememberHaptics()
+    val listState = rememberLazyListState()
+    var showCompactPromptDialog by remember { mutableStateOf(false) }
+    var showCustomTokenLimitDialog by remember { mutableStateOf(false) }
+    var lastActiveSkin by remember {
+        mutableStateOf(
+            if (streamingIndicatorSkin == StreamingIndicatorSkin.NONE) StreamingIndicatorSkin.M3E_MORPH
+            else streamingIndicatorSkin
+        )
+    }
+    if (streamingIndicatorSkin != StreamingIndicatorSkin.NONE) {
+        lastActiveSkin = streamingIndicatorSkin
+    }
+
     LaunchedEffect(focusKey) {
         val targetIdx = when (focusKey) {
-            "enter_to_send", "auto_scroll", "auto_title" -> 0
-            "streaming_skin", "streaming_anim", "post_stream_scroll" -> 1
+            "enter_to_send", "auto_title" -> 0
+            "auto_scroll", "post_stream_scroll", "streaming_skin", "streaming_anim" -> 1
             "context_turn_limit", "context_token_limit", "cache_friendly_trimming", "compact_prompt" -> 2
-            "web_search_config" -> 3
+            "usage_bar", "detailed_metrics" -> 3
             else -> -1
         }
         if (targetIdx >= 0) {
@@ -1280,7 +2217,7 @@ fun ChatContextSettingsScreen(
     }
 
     SettingsSubScaffold(
-        title = "对话与上下文",
+        title = "对话、流式与显示",
         onBack = onBack
     ) { innerPadding ->
         LazyColumn(
@@ -1292,26 +2229,15 @@ fun ChatContextSettingsScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item(key = "chat_interaction") {
-                SettingsGroup(title = "交互行为") {
+                SettingsGroup(title = "交互") {
                     item {
                         HighlightableSettingBox("enter_to_send", focusKey) {
                             SwitchItem(
                                 leadingIconRes = R.drawable.ic_keyboard_return,
                                 title = "回车直接发送",
-                                subtitle = "开启后按键盘发送键立即发出消息（适合外接键盘）",
+                                subtitle = null,
                                 checked = enterToSend,
                                 onCheckedChange = onEnterToSendChange
-                            )
-                        }
-                    }
-                    item {
-                        HighlightableSettingBox("auto_scroll", focusKey) {
-                            SwitchItem(
-                                leadingIconRes = R.drawable.ic_vertical_align_bottom,
-                                title = "流式输出自动跟随",
-                                subtitle = "生成回复时贴底跟随，触碰或上滑立即交还控制权",
-                                checked = autoScrollStreaming,
-                                onCheckedChange = onAutoScrollChange
                             )
                         }
                     }
@@ -1319,8 +2245,8 @@ fun ChatContextSettingsScreen(
                         HighlightableSettingBox("auto_title", focusKey) {
                             SwitchItem(
                                 leadingIconRes = R.drawable.ic_auto_awesome,
-                                title = "自动生成对话标题",
-                                subtitle = "新对话首轮回复完成后，自动总结简短中文标题",
+                                title = "自动生成标题",
+                                subtitle = "首轮对话后自动命名",
                                 checked = autoTitleEnabled,
                                 onCheckedChange = onAutoTitleEnabledChange
                             )
@@ -1330,104 +2256,190 @@ fun ChatContextSettingsScreen(
             }
 
             item(key = "streaming_visuals_group") {
-                SettingsGroup(title = "流式输出与动效皮肤") {
+                SettingsGroup(title = "流式与滚动") {
                     item {
-                        HighlightableSettingBox("streaming_skin", focusKey) {
+                        HighlightableSettingBox("auto_scroll", focusKey) {
+                            SwitchItem(
+                                leadingIconRes = R.drawable.ic_vertical_align_bottom,
+                                title = "流式自动跟随",
+                                subtitle = "关闭后生成期间不自动滚动",
+                                checked = autoScrollStreaming,
+                                onCheckedChange = onAutoScrollChange
+                            )
+                        }
+                    }
+                    item {
+                        HighlightableSettingBox("post_stream_scroll", focusKey) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 14.dp, vertical = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text("思考与流式指示器小皮肤", style = MaterialTheme.typography.titleSmall)
-                                    Text(
-                                        text = "独立应用于思考中、回复头部与流式输出最前沿，不与吐字方式绑定",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                StreamingIndicatorSkin.entries.chunked(2).forEach { rowSkins ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                Text("输出完成后滚动行为", style = MaterialTheme.typography.titleSmall)
+                                PostStreamScrollMode.entries.forEach { mode ->
+                                    val selected = postStreamScrollMode == mode
+                                    Surface(
+                                        onClick = {
+                                            haptics.tick()
+                                            onPostStreamScrollModeChange(mode)
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                        else MaterialTheme.colorScheme.surfaceContainer,
+                                        border = BorderStroke(
+                                            width = if (selected) 1.5.dp else 0.5.dp,
+                                            color = if (selected) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        rowSkins.forEach { skin ->
-                                            val selected = streamingIndicatorSkin == skin
-                                            Surface(
-                                                onClick = {
-                                                    haptics.tick()
-                                                    onStreamingIndicatorSkinChange(skin)
-                                                },
-                                                shape = RoundedCornerShape(16.dp),
-                                                color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
-                                                else MaterialTheme.colorScheme.surfaceContainer,
-                                                border = BorderStroke(
-                                                    width = if (selected) 1.5.dp else 0.5.dp,
-                                                    color = if (selected) MaterialTheme.colorScheme.primary
-                                                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                                                ),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 96.dp)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
                                             ) {
-                                                Column(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(12.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.SpaceBetween
+                                                Text(
+                                                    text = mode.label,
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = mode.description,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            if (selected) {
+                                                Icon(
+                                                    painter = painterResource(R.drawable.ic_check_circle_filled),
+                                                    contentDescription = "已选中",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        HighlightableSettingBox("streaming_skin", focusKey) {
+                            val skinEnabled = streamingIndicatorSkin != StreamingIndicatorSkin.NONE
+                            val visualSkins = remember {
+                                StreamingIndicatorSkin.entries.filter { it != StreamingIndicatorSkin.NONE }
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                SwitchItem(
+                                    leadingIconRes = R.drawable.ic_auto_awesome,
+                                    title = "思考与流式指示器",
+                                    subtitle = if (skinEnabled) streamingIndicatorSkin.label else "已关闭",
+                                    checked = skinEnabled,
+                                    onCheckedChange = { enabled ->
+                                        onStreamingIndicatorSkinChange(
+                                            if (enabled) lastActiveSkin else StreamingIndicatorSkin.NONE
+                                        )
+                                    }
+                                )
+                                AnimatedVisibility(
+                                    visible = skinEnabled,
+                                    enter = expandVertically(Motion.spatialFast()) + fadeIn(Motion.effectsFast()),
+                                    exit = shrinkVertically(Motion.spatialFast()) + fadeOut(Motion.effectsFast())
+                                ) {
+                                    // Symmetrical 2x3 = 6 grid (no orphan half-row!)
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        visualSkins.chunked(2).forEach { rowSkins ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                rowSkins.forEach { skin ->
+                                                    val selected = streamingIndicatorSkin == skin
+                                                    Surface(
+                                                        onClick = {
+                                                            haptics.tick()
+                                                            onStreamingIndicatorSkinChange(skin)
+                                                        },
+                                                        shape = RoundedCornerShape(16.dp),
+                                                        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                                        else MaterialTheme.colorScheme.surfaceContainerLow,
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .heightIn(min = 96.dp)
                                                     ) {
-                                                        Box(
+                                                        Column(
                                                             modifier = Modifier
-                                                                .size(32.dp)
-                                                                .clip(RoundedCornerShape(10.dp))
-                                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                                                            contentAlignment = Alignment.Center
+                                                                .fillMaxWidth()
+                                                                .padding(12.dp),
+                                                            verticalArrangement = Arrangement.spacedBy(8.dp)
                                                         ) {
-                                                            StreamingSkinIndicator(
-                                                                skin = skin,
-                                                                modelId = "google/gemini-2.5-pro",
-                                                                isActive = true,
-                                                                size = 18.dp,
-                                                                showOrbitRing = skin == StreamingIndicatorSkin.BRAND_SPIN,
-                                                                durationMillis = 2000
-                                                            )
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.SpaceBetween
+                                                            ) {
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .size(32.dp)
+                                                                        .clip(RoundedCornerShape(10.dp))
+                                                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                                                    contentAlignment = Alignment.Center
+                                                                ) {
+                                                                    StreamingSkinIndicator(
+                                                                        skin = skin,
+                                                                        modelId = "google/gemini-2.5-pro",
+                                                                        isActive = true,
+                                                                        size = 18.dp,
+                                                                        showOrbitRing = skin == StreamingIndicatorSkin.BRAND_SPIN,
+                                                                        durationMillis = 2000
+                                                                    )
+                                                                }
+                                                                if (selected) {
+                                                                    Icon(
+                                                                        painter = painterResource(R.drawable.ic_check_circle_filled),
+                                                                        contentDescription = "已选中",
+                                                                        tint = MaterialTheme.colorScheme.primary,
+                                                                        modifier = Modifier.size(18.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                                Text(
+                                                                    text = skin.label,
+                                                                    style = MaterialTheme.typography.titleSmall,
+                                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                                Text(
+                                                                    text = skin.description,
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    maxLines = 2,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                            }
                                                         }
-                                                        if (selected) {
-                                                            Icon(
-                                                                painter = painterResource(R.drawable.ic_check_circle_filled),
-                                                                contentDescription = "已选中",
-                                                                tint = MaterialTheme.colorScheme.primary,
-                                                                modifier = Modifier.size(18.dp)
-                                                            )
-                                                        }
-                                                    }
-                                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                        Text(
-                                                            text = skin.label,
-                                                            style = MaterialTheme.typography.titleSmall,
-                                                            color = MaterialTheme.colorScheme.onSurface,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                        Text(
-                                                            text = skin.description,
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            maxLines = 2,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
                                                     }
                                                 }
                                             }
-                                        }
-                                        if (rowSkins.size == 1) {
-                                            Spacer(Modifier.weight(1f))
                                         }
                                     }
                                 }
@@ -1478,68 +2490,6 @@ fun ChatContextSettingsScreen(
                                                 )
                                                 Text(
                                                     text = style.description,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                            if (selected) {
-                                                Icon(
-                                                    painter = painterResource(R.drawable.ic_check_circle_filled),
-                                                    contentDescription = "已选中",
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    item {
-                        HighlightableSettingBox("post_stream_scroll", focusKey) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text("输出完成后滚动行为", style = MaterialTheme.typography.titleSmall)
-                                PostStreamScrollMode.entries.forEach { mode ->
-                                    val selected = postStreamScrollMode == mode
-                                    Surface(
-                                        onClick = {
-                                            haptics.tick()
-                                            onPostStreamScrollModeChange(mode)
-                                        },
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                                        else MaterialTheme.colorScheme.surfaceContainer,
-                                        border = BorderStroke(
-                                            width = if (selected) 1.5.dp else 0.5.dp,
-                                            color = if (selected) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                                        ),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.weight(1f),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                                            ) {
-                                                Text(
-                                                    text = mode.label,
-                                                    style = MaterialTheme.typography.bodyLarge,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
-                                                Text(
-                                                    text = mode.description,
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
@@ -1669,8 +2619,8 @@ fun ChatContextSettingsScreen(
                         HighlightableSettingBox("cache_friendly_trimming", focusKey) {
                             SwitchItem(
                                 leadingIconRes = R.drawable.ic_bolt,
-                                title = "缓存友好阶梯裁剪",
-                                subtitle = "触发轮数上限时按 4 轮批量裁剪而非每轮滑动，保持 KV 缓存前缀稳定",
+                                title = "缓存友好裁剪",
+                                subtitle = "按批次裁剪历史以保护缓存前缀",
                                 checked = cacheFriendlyTrimming,
                                 onCheckedChange = onCacheFriendlyTrimmingChange
                             )
@@ -1693,305 +2643,28 @@ fun ChatContextSettingsScreen(
                 }
             }
 
-            item(key = "web_search_group") {
-                HighlightableSettingBox("web_search_config", focusKey) {
-                    SettingsGroup(title = "联网搜索与深度研究（含远程研究 MCP）") {
-                        item {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Text(
-                                    text = "检索后端（Google 检索 / 远程研究 MCP / 百科 / 自建）",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Row(
-                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    WebSearchEngine.entries.forEach { eng ->
-                                        FilterChip(
-                                            selected = webSearchEngine == eng,
-                                            onClick = {
-                                                haptics.tick()
-                                                onWebSearchEngineChange(eng)
-                                                searchTestResult = null
-                                            },
-                                            label = { Text(eng.label) }
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = webSearchEngine.description,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-
-                                if (webSearchEngine == WebSearchEngine.REMOTE_MCP) {
-                                    OutlinedTextField(
-                                        value = remoteMcpUrl,
-                                        onValueChange = onRemoteMcpUrlChange,
-                                        label = { Text("远程 Streamable HTTP MCP 端点 URL") },
-                                        placeholder = { Text("https://mcp.exa.ai/mcp") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    OutlinedTextField(
-                                        value = remoteMcpAuthHeader,
-                                        onValueChange = onRemoteMcpAuthHeaderChange,
-                                        label = { Text("Authorization / Bearer Token（公共端点可留空）") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    if (onTestRemoteMcp != null) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            FilledTonalButton(
-                                                enabled = !testingMcp && remoteMcpUrl.isNotBlank(),
-                                                onClick = {
-                                                    haptics.tick()
-                                                    testingMcp = true
-                                                    mcpTestResult = null
-                                                    scope.launch {
-                                                        val res = onTestRemoteMcp(remoteMcpUrl, remoteMcpAuthHeader)
-                                                        testingMcp = false
-                                                        res.onSuccess { (serverName, tools) ->
-                                                            discoveredMcpTools = tools
-                                                            mcpTestResult = "已连接「$serverName」，发现 ${tools.size} 个只读工具"
-                                                        }.onFailure { err ->
-                                                            mcpTestResult = "连接失败：${err.message ?: "未知错误"}"
-                                                        }
-                                                    }
-                                                }
-                                            ) {
-                                                Text(if (testingMcp) "握手中…" else "测试 MCP 并拉取工具")
-                                            }
-                                            mcpTestResult?.let { msg ->
-                                                Text(
-                                                    text = msg,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = if (msg.startsWith("已连接")) MaterialTheme.colorScheme.primary
-                                                    else MaterialTheme.colorScheme.error,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                            }
-                                        }
-                                    }
-                                    if (discoveredMcpTools.isNotEmpty()) {
-                                        Text(
-                                            text = "指定优先调用的工具（不选则自动匹配 search 类工具）",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Row(
-                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            FilterChip(
-                                                selected = remoteMcpToolName.isBlank(),
-                                                onClick = {
-                                                    haptics.tick()
-                                                    onRemoteMcpToolNameChange("")
-                                                },
-                                                label = { Text("自动匹配") }
-                                            )
-                                            discoveredMcpTools.forEach { t ->
-                                                FilterChip(
-                                                    selected = remoteMcpToolName == t.name,
-                                                    onClick = {
-                                                        haptics.tick()
-                                                        onRemoteMcpToolNameChange(t.name)
-                                                    },
-                                                    label = { Text(t.name) }
-                                                )
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    if (webSearchEngine == WebSearchEngine.GOOGLE_GROUNDING) {
-                                        Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = if (hasGoogleStudioProvider || webSearchApiKey.isNotBlank())
-                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                                            else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Text(
-                                                text = when {
-                                                    webSearchApiKey.isNotBlank() -> "将使用下方单独填写的 Google API Key 执行 Grounding 检索"
-                                                    hasGoogleStudioProvider -> "已自动复用你配置的 Google AI Studio 密钥（无需重复填写）"
-                                                    else -> "未检测到已配置的 Google AI Studio 服务商，请在服务商页填写密钥或在下方填入临时 Key"
-                                                },
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (hasGoogleStudioProvider || webSearchApiKey.isNotBlank())
-                                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                                else MaterialTheme.colorScheme.onErrorContainer,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                                            )
-                                        }
-                                    }
-                                    OutlinedTextField(
-                                        value = webSearchBaseUrl,
-                                        onValueChange = onWebSearchBaseUrlChange,
-                                        label = {
-                                            Text(
-                                                when (webSearchEngine) {
-                                                    WebSearchEngine.SEARXNG -> "SearXNG 实例地址（必填）"
-                                                    WebSearchEngine.GOOGLE_GROUNDING -> "自定义反代 / 端点（留空自动复用 Google 服务商地址）"
-                                                    else -> "自定义端点（留空用默认）"
-                                                }
-                                            )
-                                        },
-                                        placeholder = { Text(webSearchEngine.defaultBaseUrl) },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    if (webSearchEngine.requiresApiKey || webSearchEngine == WebSearchEngine.GOOGLE_GROUNDING) {
-                                        OutlinedTextField(
-                                            value = webSearchApiKey,
-                                            onValueChange = onWebSearchApiKeyChange,
-                                            label = {
-                                                Text(
-                                                    if (webSearchEngine == WebSearchEngine.GOOGLE_GROUNDING)
-                                                        "独立 Google API Key（留空自动复用 Google AI Studio）"
-                                                    else "${webSearchEngine.label} API Key"
-                                                )
-                                            },
-                                            singleLine = true,
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                    }
-                                    if (webSearchEngine == WebSearchEngine.GOOGLE_CSE) {
-                                        OutlinedTextField(
-                                            value = webSearchGoogleCx,
-                                            onValueChange = onWebSearchGoogleCxChange,
-                                            label = { Text("Google 搜索引擎 ID (cx，必填)") },
-                                            placeholder = { Text("例如 0123456789abcdef0") },
-                                            singleLine = true,
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                    }
-                                }
-
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = "单次检索条数",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    listOf(3, 5, 8, 10).forEach { n ->
-                                        FilterChip(
-                                            selected = webSearchMaxResults == n,
-                                            onClick = {
-                                                haptics.tick()
-                                                onWebSearchMaxResultsChange(n)
-                                            },
-                                            label = { Text("$n") }
-                                        )
-                                    }
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = "深度研究最大轮数",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    listOf(2, 3, 4, 5).forEach { r ->
-                                        FilterChip(
-                                            selected = researchMaxRounds == r,
-                                            onClick = {
-                                                haptics.tick()
-                                                onResearchMaxRoundsChange(r)
-                                            },
-                                            label = { Text("${r} 轮") }
-                                        )
-                                    }
-                                }
-                                if (onTestWebSearch != null) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        FilledTonalButton(
-                                            enabled = !testingSearch,
-                                            onClick = {
-                                                haptics.tick()
-                                                testingSearch = true
-                                                searchTestResult = null
-                                                val cfg = WebSearchConfig(
-                                                    engine = webSearchEngine,
-                                                    baseUrl = webSearchBaseUrl,
-                                                    apiKey = webSearchApiKey,
-                                                    maxResults = webSearchMaxResults,
-                                                    rewriteQueryWithAux = webSearchRewriteQuery,
-                                                    googleCx = webSearchGoogleCx,
-                                                    mcpUrl = remoteMcpUrl,
-                                                    mcpAuthHeader = remoteMcpAuthHeader,
-                                                    mcpToolName = remoteMcpToolName
-                                                )
-                                                scope.launch {
-                                                    val res = onTestWebSearch(cfg, "Kotlin Coroutines")
-                                                    testingSearch = false
-                                                    searchTestResult = res.fold(
-                                                        onSuccess = { list -> "连通成功，返回 ${list.size} 条结果" },
-                                                        onFailure = { err -> "测试失败：${err.message ?: "未知错误"}" }
-                                                    )
-                                                }
-                                            }
-                                        ) {
-                                            Text(if (testingSearch) "测试中…" else "测试检索")
-                                        }
-                                        searchTestResult?.let { msg ->
-                                            Text(
-                                                text = msg,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (msg.startsWith("连通成功")) MaterialTheme.colorScheme.primary
-                                                else MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        item {
+            item(key = "metrics_display_group") {
+                SettingsGroup(title = "消息底栏") {
+                    item {
+                        HighlightableSettingBox("usage_bar", focusKey) {
                             SwitchItem(
-                                leadingIconRes = R.drawable.ic_description,
-                                title = "深度研究时读取网页正文",
-                                subtitle = "纯本地轻量 HTML 提取高相关页面正文（不绕过反爬，失败自动回退摘要）",
-                                checked = researchFetchPages,
-                                onCheckedChange = onResearchFetchPagesChange
+                                leadingIconRes = R.drawable.ic_data_usage,
+                                title = "显示用量栏",
+                                subtitle = "显示输入、缓存与输出 Token",
+                                checked = showUsageBar,
+                                onCheckedChange = onShowUsageBarChange
                             )
                         }
-                        item {
+                    }
+                    item {
+                        HighlightableSettingBox("detailed_metrics", focusKey) {
                             SwitchItem(
-                                leadingIconRes = R.drawable.ic_bolt,
-                                title = "研究规划与补搜优先用辅助模型",
-                                subtitle = "拆解搜索词与评估资料缺口走廉价快速模型，最终报告仍由主模型流式撰写",
-                                checked = researchUseAuxPlanner,
-                                onCheckedChange = onResearchUseAuxPlannerChange
-                            )
-                        }
-                        item {
-                            SwitchItem(
-                                leadingIconRes = R.drawable.ic_auto_awesome,
-                                title = "单次搜索时用辅助模型改写词条",
-                                subtitle = "若已配置辅助快速模型，先结合上下文提炼精准关键词再搜索",
-                                checked = webSearchRewriteQuery,
-                                onCheckedChange = onWebSearchRewriteQueryChange
+                                leadingIconRes = R.drawable.ic_info,
+                                title = "显示扩展指标",
+                                subtitle = "额外显示路由节点与耗时",
+                                checked = showDetailedMetrics,
+                                enabled = showUsageBar,
+                                onCheckedChange = onShowDetailedMetricsChange
                             )
                         }
                     }

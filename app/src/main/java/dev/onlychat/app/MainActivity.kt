@@ -54,6 +54,13 @@ class MainActivity : ComponentActivity() {
             val themeMode by app.uiPrefs.themeMode.collectAsStateWithLifecycle()
             val colorPreset by app.uiPrefs.colorPreset.collectAsStateWithLifecycle()
             val pureBlack by app.uiPrefs.pureBlack.collectAsStateWithLifecycle()
+            val paletteStyle by app.uiPrefs.paletteStyle.collectAsStateWithLifecycle()
+            val contrastLevel by app.uiPrefs.contrastLevel.collectAsStateWithLifecycle()
+            val customSeedArgb by app.uiPrefs.customSeedArgb.collectAsStateWithLifecycle()
+            val defaultAvatarShape by app.uiPrefs.defaultAvatarShape.collectAsStateWithLifecycle()
+            val assistantShapeOverrides by app.uiPrefs.assistantShapeOverrides.collectAsStateWithLifecycle()
+            val uiShapeStyle by app.uiPrefs.uiShapeStyle.collectAsStateWithLifecycle()
+            val expressiveMotion by app.uiPrefs.expressiveMotion.collectAsStateWithLifecycle()
             val hapticsEnabled by app.uiPrefs.haptics.collectAsStateWithLifecycle()
             val fontScale by app.uiPrefs.fontScale.collectAsStateWithLifecycle()
             val uiFontId by app.uiPrefs.uiFontId.collectAsStateWithLifecycle()
@@ -106,6 +113,13 @@ class MainActivity : ComponentActivity() {
                     themeMode = themeMode,
                     colorPreset = colorPreset,
                     pureBlack = pureBlack,
+                    paletteStyle = paletteStyle,
+                    contrastLevel = contrastLevel,
+                    customSeedArgb = customSeedArgb,
+                    defaultAvatarShape = defaultAvatarShape,
+                    assistantShapeOverrides = assistantShapeOverrides,
+                    uiShapeStyle = uiShapeStyle,
+                    expressiveMotion = expressiveMotion,
                     fontFamily = uiFontFamily,
                     codeFontFamily = codeFontFamily,
                     typographyOptions = typographyOptions

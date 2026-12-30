@@ -3,7 +3,6 @@ package dev.onlychat.app.ui.settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -52,14 +51,19 @@ import dev.onlychat.app.data.prefs.AppColorPreset
 import dev.onlychat.app.data.prefs.ChatBackgroundStyle
 import dev.onlychat.app.data.prefs.ThemeMode
 import dev.onlychat.app.data.search.SearchIndexState
+import dev.onlychat.app.data.websearch.WebSearchEngine
 import dev.onlychat.app.ui.common.SettingsGroup
 import dev.onlychat.app.ui.common.rememberHaptics
+import dev.onlychat.app.ui.theme.M3EPaletteStyle
+import dev.onlychat.app.ui.theme.M3EShapePreset
 import dev.onlychat.app.ui.theme.Motion
+import dev.onlychat.app.ui.theme.SettingsCategoryIcon
+import dev.onlychat.app.ui.theme.SettingsIconStyle
 import dev.onlychat.app.ui.theme.withTabularNumerals
 
 /**
- * Categorized Settings Hub (v1.0.0) with instant in-memory search bar
- * routing straight to 7 focused sub-sections and pulse-highlighting the target item.
+ * Reorganized Settings Hub with crDroid-inspired customizable icon styles and
+ * clean 3-group balanced information architecture.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,9 +74,13 @@ fun SettingsScreen(
     assistantCount: Int,
     themeMode: ThemeMode,
     colorPreset: AppColorPreset,
+    paletteStyle: M3EPaletteStyle = M3EPaletteStyle.EXPRESSIVE,
     chatBackgroundStyle: ChatBackgroundStyle,
     uiFontLabel: String,
     panguSpacingEnabled: Boolean,
+    settingsIconStyle: SettingsIconStyle = SettingsIconStyle.UNIFIED_TONAL,
+    settingsUnifiedShape: M3EShapePreset = M3EShapePreset.CIRCLE,
+    webSearchEngine: WebSearchEngine = WebSearchEngine.GOOGLE_GROUNDING,
     contextTurnLimit: Int,
     contextTokenLimit: Int,
     showUsageBar: Boolean,
@@ -200,7 +208,6 @@ fun SettingsScreen(
                             },
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -243,15 +250,19 @@ fun SettingsScreen(
                     }
                 }
             } else {
-                // 7 clean categorized entry cards
+                // Group 1: Core AI & Search
                 item(key = "group_core") {
-                    SettingsGroup(title = "模型与角色") {
+                    SettingsGroup(title = "核心能力") {
                         item {
-                            SettingsNavRow(
+                            SettingsHubRow(
                                 iconRes = R.drawable.ic_dns,
-                                iconTint = MaterialTheme.colorScheme.primary,
+                                variedShape = M3EShapePreset.CLOVER_4,
+                                variedContainer = MaterialTheme.colorScheme.primaryContainer,
+                                variedContent = MaterialTheme.colorScheme.onPrimaryContainer,
+                                iconStyle = settingsIconStyle,
+                                unifiedShape = settingsUnifiedShape,
                                 title = "模型与服务商",
-                                subtitle = "$configuredProviderCount / $providerCount 已配 · $modelCount 模型 · 辅助模型",
+                                subtitle = "$configuredProviderCount / $providerCount 已配 · $modelCount 模型",
                                 onClick = {
                                     haptics.tick()
                                     onNavigateRoute(SettingsRoutes.MODELS, null)
@@ -259,20 +270,41 @@ fun SettingsScreen(
                             )
                         }
                         item {
-                            SettingsNavRow(
+                            SettingsHubRow(
                                 iconRes = R.drawable.ic_person,
-                                iconTint = MaterialTheme.colorScheme.primary,
+                                variedShape = M3EShapePreset.COOKIE_9,
+                                variedContainer = MaterialTheme.colorScheme.tertiaryContainer,
+                                variedContent = MaterialTheme.colorScheme.onTertiaryContainer,
+                                iconStyle = settingsIconStyle,
+                                unifiedShape = settingsUnifiedShape,
                                 title = "角色与提示词",
-                                subtitle = "共 $assistantCount 个角色 · 提示词模块与排版协议",
+                                subtitle = "$assistantCount 个角色 · 提示词模块",
                                 onClick = {
                                     haptics.tick()
                                     onNavigateRoute(SettingsRoutes.ASSISTANTS, null)
                                 }
                             )
                         }
+                        item {
+                            SettingsHubRow(
+                                iconRes = R.drawable.ic_public,
+                                variedShape = M3EShapePreset.SUNNY,
+                                variedContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                variedContent = MaterialTheme.colorScheme.onSecondaryContainer,
+                                iconStyle = settingsIconStyle,
+                                unifiedShape = settingsUnifiedShape,
+                                title = "联网与深度研究",
+                                subtitle = webSearchEngine.label,
+                                onClick = {
+                                    haptics.tick()
+                                    onNavigateRoute(SettingsRoutes.SEARCH_RESEARCH, null)
+                                }
+                            )
+                        }
                     }
                 }
 
+                // Group 2: Look, Style & Chat Experience
                 item(key = "group_experience") {
                     val panguLabel = if (panguSpacingEnabled) "盘古之白开" else "盘古之白关"
                     val contextSummary = when {
@@ -281,18 +313,22 @@ fun SettingsScreen(
                         contextTurnLimit > 0 -> "最近 $contextTurnLimit 轮"
                         else -> "上限 $contextTokenLimit tokens"
                     }
-                    val metricsSummary = when {
+                    val metricsLabel = when {
                         !showUsageBar -> "隐藏用量栏"
-                        showDetailedMetrics -> "精简用量 + 扩展路由/耗时"
-                        else -> "精简用量与缓存栏"
+                        showDetailedMetrics -> "完整指标"
+                        else -> "精简用量"
                     }
-                    SettingsGroup(title = "体验与显示") {
+                    SettingsGroup(title = "外观与体验") {
                         item {
-                            SettingsNavRow(
+                            SettingsHubRow(
                                 iconRes = R.drawable.ic_palette,
-                                iconTint = MaterialTheme.colorScheme.secondary,
-                                title = "外观与排版",
-                                subtitle = "${themeMode.label} · $uiFontLabel · $panguLabel",
+                                variedShape = M3EShapePreset.SOFT_BURST,
+                                variedContainer = MaterialTheme.colorScheme.primaryFixed,
+                                variedContent = MaterialTheme.colorScheme.onPrimaryFixed,
+                                iconStyle = settingsIconStyle,
+                                unifiedShape = settingsUnifiedShape,
+                                title = "主题与色彩",
+                                subtitle = "${themeMode.label} · ${paletteStyle.label} · ${chatBackgroundStyle.label}",
                                 onClick = {
                                     haptics.tick()
                                     onNavigateRoute(SettingsRoutes.APPEARANCE, null)
@@ -300,45 +336,58 @@ fun SettingsScreen(
                             )
                         }
                         item {
-                            SettingsNavRow(
+                            SettingsHubRow(
+                                iconRes = R.drawable.ic_text_fields,
+                                variedShape = M3EShapePreset.SLANTED,
+                                variedContainer = MaterialTheme.colorScheme.tertiaryContainer,
+                                variedContent = MaterialTheme.colorScheme.onTertiaryContainer,
+                                iconStyle = settingsIconStyle,
+                                unifiedShape = settingsUnifiedShape,
+                                title = "形状、图标与排版",
+                                subtitle = "${settingsIconStyle.label} · $uiFontLabel · $panguLabel",
+                                onClick = {
+                                    haptics.tick()
+                                    onNavigateRoute(SettingsRoutes.STYLE_TYPOGRAPHY, null)
+                                }
+                            )
+                        }
+                        item {
+                            SettingsHubRow(
                                 iconRes = R.drawable.ic_forum,
-                                iconTint = MaterialTheme.colorScheme.secondary,
-                                title = "对话与上下文",
-                                subtitle = "发送偏好 · 流式跟随 · $contextSummary · 压缩模板",
+                                variedShape = M3EShapePreset.PILL,
+                                variedContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                variedContent = MaterialTheme.colorScheme.onSecondaryContainer,
+                                iconStyle = settingsIconStyle,
+                                unifiedShape = settingsUnifiedShape,
+                                title = "对话、流式与显示",
+                                subtitle = "$contextSummary · $metricsLabel",
                                 onClick = {
                                     haptics.tick()
                                     onNavigateRoute(SettingsRoutes.CHAT_CONTEXT, null)
                                 }
                             )
                         }
-                        item {
-                            SettingsNavRow(
-                                iconRes = R.drawable.ic_data_usage,
-                                iconTint = MaterialTheme.colorScheme.secondary,
-                                title = "信息与调试显示",
-                                subtitle = metricsSummary,
-                                onClick = {
-                                    haptics.tick()
-                                    onNavigateRoute(SettingsRoutes.DISPLAY_DEBUG, null)
-                                }
-                            )
-                        }
                     }
                 }
 
+                // Group 3: Data, Sync & About
                 item(key = "group_system") {
                     val indexStatus = when {
                         searchIndexState.isIndexing -> "索引构建中（${searchIndexState.indexedCount}/${searchIndexState.totalCount}）"
                         searchIndexState.isReady -> "FTS5 就绪（${searchIndexState.indexedCount} 条）"
                         else -> "等待建索引"
                     }
-                    SettingsGroup(title = "数据与关于") {
+                    SettingsGroup(title = "数据与系统") {
                         item {
-                            SettingsNavRow(
+                            SettingsHubRow(
                                 iconRes = R.drawable.ic_data_usage,
-                                iconTint = MaterialTheme.colorScheme.primary,
+                                variedShape = M3EShapePreset.ARCH,
+                                variedContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                variedContent = MaterialTheme.colorScheme.onSecondaryContainer,
+                                iconStyle = settingsIconStyle,
+                                unifiedShape = settingsUnifiedShape,
                                 title = "使用统计",
-                                subtitle = "对话量 · Token 消耗 · 近 7 日趋势与模型排行",
+                                subtitle = "按时间查看用量与排行",
                                 onClick = {
                                     haptics.tick()
                                     onNavigateRoute(SettingsRoutes.USAGE_STATS, null)
@@ -346,11 +395,15 @@ fun SettingsScreen(
                             )
                         }
                         item {
-                            SettingsNavRow(
+                            SettingsHubRow(
                                 iconRes = R.drawable.ic_swap_horiz,
-                                iconTint = MaterialTheme.colorScheme.primary,
+                                variedShape = M3EShapePreset.GEM,
+                                variedContainer = MaterialTheme.colorScheme.primaryContainer,
+                                variedContent = MaterialTheme.colorScheme.onPrimaryContainer,
+                                iconStyle = settingsIconStyle,
+                                unifiedShape = settingsUnifiedShape,
                                 title = "远端同步",
-                                subtitle = "WebDAV · S3 / Cloudflare R2 · Syncthing（E2EE）",
+                                subtitle = "WebDAV · S3 / R2 · Syncthing",
                                 onClick = {
                                     haptics.tick()
                                     onNavigateRoute(SettingsRoutes.REMOTE_SYNC, null)
@@ -358,11 +411,15 @@ fun SettingsScreen(
                             )
                         }
                         item {
-                            SettingsNavRow(
+                            SettingsHubRow(
                                 iconRes = R.drawable.ic_history,
-                                iconTint = MaterialTheme.colorScheme.tertiary,
-                                title = "数据与搜索索引",
-                                subtitle = "历史导入 · $indexStatus · 缓存管理",
+                                variedShape = M3EShapePreset.COOKIE_6,
+                                variedContainer = MaterialTheme.colorScheme.tertiaryContainer,
+                                variedContent = MaterialTheme.colorScheme.onTertiaryContainer,
+                                iconStyle = settingsIconStyle,
+                                unifiedShape = settingsUnifiedShape,
+                                title = "备份、导入与索引",
+                                subtitle = "备份恢复 · 导入记录 · $indexStatus",
                                 onClick = {
                                     haptics.tick()
                                     onNavigateRoute(SettingsRoutes.DATA_INDEX, null)
@@ -370,11 +427,15 @@ fun SettingsScreen(
                             )
                         }
                         item {
-                            SettingsNavRow(
+                            SettingsHubRow(
                                 iconRes = R.drawable.ic_info,
-                                iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                variedShape = M3EShapePreset.HEART,
+                                variedContainer = MaterialTheme.colorScheme.secondaryFixed,
+                                variedContent = MaterialTheme.colorScheme.onSecondaryFixed,
+                                iconStyle = settingsIconStyle,
+                                unifiedShape = settingsUnifiedShape,
                                 title = "关于与许可",
-                                subtitle = "OnlyChat v${BuildConfig.VERSION_NAME} · GNU AGPL-3.0-or-later",
+                                subtitle = "v${BuildConfig.VERSION_NAME} · GNU AGPL-3.0",
                                 onClick = {
                                     haptics.tick()
                                     onNavigateRoute(SettingsRoutes.ABOUT, null)
@@ -390,6 +451,61 @@ fun SettingsScreen(
             }
         }
     }
+}
+
+@Composable
+private fun SettingsHubRow(
+    iconRes: Int,
+    variedShape: M3EShapePreset,
+    variedContainer: Color,
+    variedContent: Color,
+    iconStyle: SettingsIconStyle,
+    unifiedShape: M3EShapePreset,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    ListItem(
+        leadingContent = {
+            SettingsCategoryIcon(
+                iconRes = iconRes,
+                variedShape = variedShape,
+                unifiedShape = unifiedShape,
+                iconStyle = iconStyle,
+                variedContainerColor = variedContainer,
+                variedContentColor = variedContent,
+                size = 38.dp,
+                iconSize = 19.dp
+            )
+        },
+        headlineContent = {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmallEmphasized
+            )
+        },
+        supportingContent = {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall.withTabularNumerals(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        trailingContent = {
+            Icon(
+                painter = painterResource(R.drawable.ic_chevron_right),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+        },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    )
 }
 
 @Composable
@@ -413,7 +529,7 @@ internal fun SettingsNavRow(
         headlineContent = {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge
+                style = MaterialTheme.typography.titleSmallEmphasized
             )
         },
         supportingContent = {

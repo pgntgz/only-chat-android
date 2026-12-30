@@ -55,9 +55,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -91,8 +95,10 @@ import dev.onlychat.app.data.model.ProviderType
 import dev.onlychat.app.ui.common.BrandBadge
 import dev.onlychat.app.ui.common.RoleAvatar
 import dev.onlychat.app.ui.common.rememberHaptics
+import dev.onlychat.app.ui.theme.M3EShapePreset
 import dev.onlychat.app.ui.theme.Motion
 import dev.onlychat.app.ui.theme.pressScale
+import dev.onlychat.app.ui.theme.rememberAnimatedMorphShape
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -414,6 +420,7 @@ fun UserBubbleView(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun StreamingSkinIndicator(
     skin: StreamingIndicatorSkin,
@@ -439,6 +446,20 @@ fun StreamingSkinIndicator(
         return
     }
     when (skin) {
+        StreamingIndicatorSkin.M3E_MORPH -> {
+            if (showOrbitRing) {
+                ContainedLoadingIndicator(
+                    modifier = modifier.size(size + 8.dp),
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    indicatorColor = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            } else {
+                LoadingIndicator(
+                    modifier = modifier.size((size + 4.dp).coerceAtLeast(22.dp)),
+                    color = ringColor
+                )
+            }
+        }
         StreamingIndicatorSkin.BRAND_SPIN -> {
             val transition = rememberInfiniteTransition(label = "brandSpin")
             val angle by transition.animateFloat(
@@ -1183,6 +1204,15 @@ fun ResearchLogCardView(
                     )
                 }
             }
+            if (isLive) {
+                LinearWavyProgressIndicator(
+                    color = MaterialTheme.colorScheme.tertiary,
+                    trackColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.2f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
+                )
+            }
             AnimatedVisibility(
                 visible = expanded && !isLive && steps.isNotEmpty(),
                 enter = expandVertically(Motion.spatialDefault()) + fadeIn(Motion.effectsDefault()),
@@ -1447,6 +1477,15 @@ fun CompactionCardView(
                     )
                 }
             }
+            if (isStreaming) {
+                LinearWavyProgressIndicator(
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 10.dp)
+                )
+            }
             AnimatedVisibility(
                 visible = expanded,
                 enter = expandVertically(Motion.spatialDefault()) + fadeIn(Motion.effectsDefault()),
@@ -1606,19 +1645,42 @@ fun AssistantFooterView(
                     modifier = Modifier.size(18.dp)
                 )
             }
-            IconButton(
-                onClick = {
-                    haptics.toggle(!item.isBookmarked)
-                    onToggleBookmark()
-                },
-                modifier = Modifier.size(34.dp)
+            @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+            val bookmarkShape = rememberAnimatedMorphShape(
+                start = M3EShapePreset.CIRCLE.toPolygon(),
+                end = M3EShapePreset.SOFT_BURST.toPolygon(),
+                morphed = item.isBookmarked,
+                label = "bookmarkMorph"
+            )
+            val bookmarkScale by animateFloatAsState(
+                targetValue = if (item.isBookmarked) 1.08f else 1f,
+                animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                label = "bookmarkScale"
+            )
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .graphicsLayer {
+                        scaleX = bookmarkScale
+                        scaleY = bookmarkScale
+                    }
+                    .clip(bookmarkShape)
+                    .background(
+                        if (item.isBookmarked) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                        else androidx.compose.ui.graphics.Color.Transparent
+                    )
+                    .clickable {
+                        haptics.toggle(!item.isBookmarked)
+                        onToggleBookmark()
+                    },
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
                     painter = painterResource(
                         if (item.isBookmarked) R.drawable.ic_bookmark_filled else R.drawable.ic_bookmark
                     ),
                     contentDescription = if (item.isBookmarked) "取消收藏" else "收藏",
-                    tint = if (item.isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = if (item.isBookmarked) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp)
                 )
             }

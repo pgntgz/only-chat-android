@@ -6,11 +6,18 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.onlychat.app.ui.common.RoleAvatarStorage
+import dev.onlychat.app.ui.theme.M3EColorEngine
+import dev.onlychat.app.ui.theme.resolveDarkTheme
 import kotlinx.coroutines.launch
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -38,8 +45,10 @@ import dev.onlychat.app.ui.settings.ModelsSettingsScreen
 import dev.onlychat.app.ui.settings.ProviderDetailScreen
 import dev.onlychat.app.ui.settings.ProvidersScreen
 import dev.onlychat.app.ui.settings.RemoteSyncScreen
+import dev.onlychat.app.ui.settings.SearchResearchSettingsScreen
 import dev.onlychat.app.ui.settings.SettingsRoutes
 import dev.onlychat.app.ui.settings.SettingsScreen
+import dev.onlychat.app.ui.settings.StyleTypographySettingsScreen
 import dev.onlychat.app.ui.settings.UsageStatsScreen
 import dev.onlychat.app.ui.theme.Motion
 
@@ -84,15 +93,28 @@ fun OnlyChatApp(
         }
     ) {
         composable(SettingsRoutes.FONT_ONBOARDING) {
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val uiFontId by uiPrefs.uiFontId.collectAsStateWithLifecycle()
             val uiFontLabel by uiPrefs.uiFontLabel.collectAsStateWithLifecycle()
             val codeFontId by uiPrefs.codeFontId.collectAsStateWithLifecycle()
+            val themeMode by uiPrefs.themeMode.collectAsStateWithLifecycle()
+            val colorPreset by uiPrefs.colorPreset.collectAsStateWithLifecycle()
+            val customSeedArgb by uiPrefs.customSeedArgb.collectAsStateWithLifecycle()
             val hasBackStack = navController.previousBackStackEntry != null
             FontOnboardingScreen(
                 uiFontId = uiFontId,
                 uiFontLabel = uiFontLabel,
                 codeFontId = codeFontId,
                 canNavigateBack = hasBackStack,
+                providers = uiState.providers,
+                themeMode = themeMode,
+                colorPreset = colorPreset,
+                customSeedArgb = customSeedArgb,
+                onSaveProvider = viewModel::saveProvider,
+                onOpenImport = { navController.navigate(SettingsRoutes.IMPORT) },
+                onThemeModeChange = uiPrefs::setThemeMode,
+                onColorPresetChange = uiPrefs::setColorPreset,
+                onCustomSeedArgbChange = uiPrefs::setCustomSeedArgb,
                 onApplyUiFont = uiPrefs::setUiFont,
                 onApplyCodeFont = uiPrefs::setCodeFont,
                 onComplete = {
@@ -112,6 +134,9 @@ fun OnlyChatApp(
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val colorPreset by uiPrefs.colorPreset.collectAsStateWithLifecycle()
             val auxModelId by uiPrefs.auxModelId.collectAsStateWithLifecycle()
+            val homeShortcuts by uiPrefs.homeShortcuts.collectAsStateWithLifecycle()
+            val homeShortcutLayout by uiPrefs.homeShortcutLayout.collectAsStateWithLifecycle()
+            val homeShortcutShapeMap by uiPrefs.homeShortcutShapeMap.collectAsStateWithLifecycle()
             val auxModelName = uiState.models.firstOrNull { it.id == auxModelId }?.displayName
             HomeScreen(
                 assistants = uiState.assistants,
@@ -121,6 +146,10 @@ fun OnlyChatApp(
                 recentSummaries = uiState.summaries,
                 colorPreset = colorPreset,
                 auxModelName = auxModelName,
+                enabledShortcuts = homeShortcuts,
+                shortcutLayout = homeShortcutLayout,
+                shortcutShapeMap = homeShortcutShapeMap,
+                onCycleShortcutShape = { id -> uiPrefs.cycleShortcutShape(id) },
                 onStartNewChatWithAssistant = { roleId ->
                     if (!roleId.isNullOrBlank()) {
                         viewModel.selectAssistantFilter(roleId)
@@ -146,7 +175,13 @@ fun OnlyChatApp(
                 onOpenProviders = { navController.navigate(SettingsRoutes.PROVIDERS) },
                 onOpenAssistants = { navController.navigate(SettingsRoutes.ASSISTANTS) },
                 onOpenUsageStats = { navController.navigate(SettingsRoutes.USAGE_STATS) },
-                onOpenSettings = { navController.navigate(SettingsRoutes.HUB) }
+                onOpenSettings = { navController.navigate(SettingsRoutes.HUB) },
+                onOpenRemoteSync = { navController.navigate(SettingsRoutes.REMOTE_SYNC) },
+                onOpenBackupData = { navController.navigate(SettingsRoutes.DATA_INDEX) },
+                onOpenSearchSettings = { navController.navigate(SettingsRoutes.SEARCH_RESEARCH) },
+                onOpenFontSettings = {
+                    navController.navigate(SettingsRoutes.withFocus(SettingsRoutes.STYLE_TYPOGRAPHY, "fonts"))
+                }
             )
         }
         composable("search") {
@@ -193,12 +228,50 @@ fun OnlyChatApp(
             val chatBackgroundBlur by uiPrefs.chatBackgroundBlur.collectAsStateWithLifecycle()
             val webSearchModeRaw by uiPrefs.webSearchMode.collectAsStateWithLifecycle()
             val webSearchEngineRaw by uiPrefs.webSearchEngine.collectAsStateWithLifecycle()
+            val assistantDynamicColor by uiPrefs.assistantDynamicColor.collectAsStateWithLifecycle()
+            val themeMode by uiPrefs.themeMode.collectAsStateWithLifecycle()
+            val paletteStyle by uiPrefs.paletteStyle.collectAsStateWithLifecycle()
+            val contrastLevel by uiPrefs.contrastLevel.collectAsStateWithLifecycle()
+            val pureBlack by uiPrefs.pureBlack.collectAsStateWithLifecycle()
             val appWebSearchMode = remember(webSearchModeRaw) {
                 runCatching { WebSearchMode.valueOf(webSearchModeRaw) }.getOrDefault(WebSearchMode.OFF)
             }
             val appWebSearchEngine = remember(webSearchEngineRaw) {
                 runCatching { WebSearchEngine.valueOf(webSearchEngineRaw) }.getOrDefault(WebSearchEngine.GOOGLE_GROUNDING)
             }
+            val activeAst = uiState.activeAssistant
+            val roleSeedColor by produceState<Color?>(
+                initialValue = null,
+                assistantDynamicColor,
+                activeAst?.id,
+                activeAst?.avatarPath,
+                activeAst?.name
+            ) {
+                value = if (assistantDynamicColor && activeAst != null) {
+                    RoleAvatarStorage.extractOrGetSeedColor(activeAst.avatarPath, activeAst.name.ifBlank { activeAst.id })
+                } else {
+                    null
+                }
+            }
+            val isDarkChat = resolveDarkTheme(themeMode)
+            val baseChatScheme = MaterialTheme.colorScheme
+            val roleColorScheme = remember(roleSeedColor, isDarkChat, paletteStyle, contrastLevel, pureBlack, baseChatScheme) {
+                roleSeedColor?.let { seed ->
+                    M3EColorEngine.buildColorScheme(
+                        seedColor = seed,
+                        isDark = isDarkChat,
+                        style = paletteStyle,
+                        contrast = contrastLevel,
+                        pureBlack = pureBlack
+                    )
+                } ?: baseChatScheme
+            }
+            MaterialExpressiveTheme(
+                colorScheme = roleColorScheme,
+                motionScheme = MaterialTheme.motionScheme,
+                typography = MaterialTheme.typography,
+                shapes = MaterialTheme.shapes
+            ) {
             ChatScreen(
                 state = uiState,
                 enterToSend = enterToSend,
@@ -217,7 +290,7 @@ fun OnlyChatApp(
                 appWebSearchEngineLabel = appWebSearchEngine.label,
                 onSelectAppWebSearchMode = { m -> uiPrefs.setWebSearchMode(m.name) },
                 onOpenWebSearchSettings = {
-                    navController.navigate(SettingsRoutes.withFocus(SettingsRoutes.CHAT_CONTEXT, "web_search_config"))
+                    navController.navigate(SettingsRoutes.withFocus(SettingsRoutes.SEARCH_RESEARCH, "web_search_config"))
                 },
                 onSelectConversation = { id -> viewModel.selectConversation(id, targetNodeId = null) },
                 onConsumePendingJumpNode = viewModel::consumePendingJumpNode,
@@ -260,6 +333,7 @@ fun OnlyChatApp(
                 },
                 onOpenSettings = { navController.navigate(SettingsRoutes.HUB) }
             )
+            }
         }
         composable(SettingsRoutes.ASSISTANTS) {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -287,6 +361,8 @@ fun OnlyChatApp(
                 currentModel = uiState.activeModel,
                 currentSessionPolicy = uiState.sessionPolicyOverride,
                 sortOrderForNew = uiState.assistants.size,
+                avatarShapeOverride = null,
+                onAvatarShapeChange = uiPrefs::setAssistantShapeOverride,
                 onToggleModelFavorite = viewModel::toggleModelFavorite,
                 onGenerateDescription = viewModel::generateAssistantDescription,
                 onSaveAssistant = viewModel::saveAssistant,
@@ -300,6 +376,7 @@ fun OnlyChatApp(
             arguments = listOf(navArgument("assistantId") { type = NavType.StringType })
         ) { backStackEntry ->
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val shapeOverrides by uiPrefs.assistantShapeOverrides.collectAsStateWithLifecycle()
             val assistantId = backStackEntry.arguments?.getString("assistantId")
             val assistant = uiState.assistants.find { it.id == assistantId }
             AssistantDetailScreen(
@@ -311,6 +388,8 @@ fun OnlyChatApp(
                 currentModel = uiState.activeModel,
                 currentSessionPolicy = uiState.sessionPolicyOverride,
                 sortOrderForNew = uiState.assistants.size,
+                avatarShapeOverride = assistantId?.let { shapeOverrides[it] },
+                onAvatarShapeChange = uiPrefs::setAssistantShapeOverride,
                 onToggleModelFavorite = viewModel::toggleModelFavorite,
                 onGenerateDescription = viewModel::generateAssistantDescription,
                 onSaveAssistant = viewModel::saveAssistant,
@@ -320,14 +399,21 @@ fun OnlyChatApp(
             )
         }
 
-        // ---- Settings Hub (v1.0.0) ----
+        // ---- Settings Hub ----
         composable(SettingsRoutes.HUB) {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val themeMode by uiPrefs.themeMode.collectAsStateWithLifecycle()
             val colorPreset by uiPrefs.colorPreset.collectAsStateWithLifecycle()
+            val paletteStyle by uiPrefs.paletteStyle.collectAsStateWithLifecycle()
             val chatBackgroundStyle by uiPrefs.chatBackgroundStyle.collectAsStateWithLifecycle()
             val uiFontLabel by uiPrefs.uiFontLabel.collectAsStateWithLifecycle()
             val panguSpacingEnabled by uiPrefs.panguSpacingEnabled.collectAsStateWithLifecycle()
+            val settingsIconStyle by uiPrefs.settingsIconStyle.collectAsStateWithLifecycle()
+            val settingsUnifiedShape by uiPrefs.settingsUnifiedShape.collectAsStateWithLifecycle()
+            val webSearchEngineRaw by uiPrefs.webSearchEngine.collectAsStateWithLifecycle()
+            val webSearchEngine = remember(webSearchEngineRaw) {
+                runCatching { WebSearchEngine.valueOf(webSearchEngineRaw) }.getOrDefault(WebSearchEngine.GOOGLE_GROUNDING)
+            }
             val contextTurnLimit by uiPrefs.contextTurnLimit.collectAsStateWithLifecycle()
             val contextTokenLimit by uiPrefs.contextTokenLimit.collectAsStateWithLifecycle()
             val showUsageBar by uiPrefs.showUsageBar.collectAsStateWithLifecycle()
@@ -343,9 +429,13 @@ fun OnlyChatApp(
                 assistantCount = uiState.assistants.size,
                 themeMode = themeMode,
                 colorPreset = colorPreset,
+                paletteStyle = paletteStyle,
                 chatBackgroundStyle = chatBackgroundStyle,
                 uiFontLabel = uiFontLabel,
                 panguSpacingEnabled = panguSpacingEnabled,
+                settingsIconStyle = settingsIconStyle,
+                settingsUnifiedShape = settingsUnifiedShape,
+                webSearchEngine = webSearchEngine,
                 contextTurnLimit = contextTurnLimit,
                 contextTokenLimit = contextTokenLimit,
                 showUsageBar = showUsageBar,
@@ -380,80 +470,12 @@ fun OnlyChatApp(
             )
         }
 
-        // ---- 3. 外观与排版 ----
+        // ---- 2. 联网与深度研究 ----
         composable(
-            route = "${SettingsRoutes.APPEARANCE}?focus={focus}",
-            arguments = listOf(navArgument("focus") { type = NavType.StringType; nullable = true; defaultValue = null })
-        ) { entry ->
-            val themeMode by uiPrefs.themeMode.collectAsStateWithLifecycle()
-            val colorPreset by uiPrefs.colorPreset.collectAsStateWithLifecycle()
-            val pureBlack by uiPrefs.pureBlack.collectAsStateWithLifecycle()
-            val chatBackgroundStyle by uiPrefs.chatBackgroundStyle.collectAsStateWithLifecycle()
-            val chatBackgroundImagePath by uiPrefs.chatBackgroundImagePath.collectAsStateWithLifecycle()
-            val chatBackgroundDim by uiPrefs.chatBackgroundDim.collectAsStateWithLifecycle()
-            val chatBackgroundBlur by uiPrefs.chatBackgroundBlur.collectAsStateWithLifecycle()
-            val uiFontId by uiPrefs.uiFontId.collectAsStateWithLifecycle()
-            val uiFontLabel by uiPrefs.uiFontLabel.collectAsStateWithLifecycle()
-            val codeFontId by uiPrefs.codeFontId.collectAsStateWithLifecycle()
-            val codeFontLabel by uiPrefs.codeFontLabel.collectAsStateWithLifecycle()
-            val fontScale by uiPrefs.fontScale.collectAsStateWithLifecycle()
-            val panguSpacingEnabled by uiPrefs.panguSpacingEnabled.collectAsStateWithLifecycle()
-            val punctCompressionEnabled by uiPrefs.punctuationCompressionEnabled.collectAsStateWithLifecycle()
-            val codeLigaturesEnabled by uiPrefs.codeLigaturesEnabled.collectAsStateWithLifecycle()
-            val hapticsEnabled by uiPrefs.haptics.collectAsStateWithLifecycle()
-            AppearanceSettingsScreen(
-                themeMode = themeMode,
-                colorPreset = colorPreset,
-                pureBlack = pureBlack,
-                chatBackgroundStyle = chatBackgroundStyle,
-                chatBackgroundImagePath = chatBackgroundImagePath,
-                chatBackgroundDim = chatBackgroundDim,
-                chatBackgroundBlur = chatBackgroundBlur,
-                uiFontId = uiFontId,
-                uiFontLabel = uiFontLabel,
-                codeFontId = codeFontId,
-                codeFontLabel = codeFontLabel,
-                fontScale = fontScale,
-                panguSpacingEnabled = panguSpacingEnabled,
-                punctuationCompressionEnabled = punctCompressionEnabled,
-                codeLigaturesEnabled = codeLigaturesEnabled,
-                hapticsEnabled = hapticsEnabled,
-                focusKey = entry.arguments?.getString("focus"),
-                onThemeModeChange = uiPrefs::setThemeMode,
-                onColorPresetChange = uiPrefs::setColorPreset,
-                onPureBlackChange = uiPrefs::setPureBlack,
-                onChatBackgroundStyleChange = uiPrefs::setChatBackgroundStyle,
-                onChatBackgroundImageChange = uiPrefs::setChatBackgroundImagePath,
-                onChatBackgroundDimChange = uiPrefs::setChatBackgroundDim,
-                onChatBackgroundBlurChange = uiPrefs::setChatBackgroundBlur,
-                onUiFontChange = uiPrefs::setUiFont,
-                onCodeFontChange = uiPrefs::setCodeFont,
-                onFontScaleChange = uiPrefs::setFontScale,
-                onPanguSpacingChange = uiPrefs::setPanguSpacingEnabled,
-                onPunctuationCompressionChange = uiPrefs::setPunctuationCompressionEnabled,
-                onCodeLigaturesChange = uiPrefs::setCodeLigaturesEnabled,
-                onHapticsChange = uiPrefs::setHaptics,
-                onOpenFontOnboarding = { navController.navigate(SettingsRoutes.FONT_ONBOARDING) },
-                onBack = { navController.popBackStack() }
-            )
-        }
-
-        // ---- 4. 对话与上下文 ----
-        composable(
-            route = "${SettingsRoutes.CHAT_CONTEXT}?focus={focus}",
+            route = "${SettingsRoutes.SEARCH_RESEARCH}?focus={focus}",
             arguments = listOf(navArgument("focus") { type = NavType.StringType; nullable = true; defaultValue = null })
         ) { entry ->
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-            val enterToSend by uiPrefs.enterToSend.collectAsStateWithLifecycle()
-            val autoScrollStreaming by uiPrefs.autoScrollStreaming.collectAsStateWithLifecycle()
-            val streamingAnimStyle by uiPrefs.streamingAnimStyle.collectAsStateWithLifecycle()
-            val streamingIndicatorSkin by uiPrefs.streamingIndicatorSkin.collectAsStateWithLifecycle()
-            val postStreamScrollMode by uiPrefs.postStreamScrollMode.collectAsStateWithLifecycle()
-            val autoTitleEnabled by uiPrefs.autoTitleEnabled.collectAsStateWithLifecycle()
-            val contextTurnLimit by uiPrefs.contextTurnLimit.collectAsStateWithLifecycle()
-            val contextTokenLimit by uiPrefs.contextTokenLimit.collectAsStateWithLifecycle()
-            val cacheFriendlyTrimming by uiPrefs.cacheFriendlyTrimming.collectAsStateWithLifecycle()
-            val compactPrompt by uiPrefs.compactPrompt.collectAsStateWithLifecycle()
             val webSearchEngineRaw by uiPrefs.webSearchEngine.collectAsStateWithLifecycle()
             val webSearchBaseUrl by uiPrefs.webSearchBaseUrl.collectAsStateWithLifecycle()
             val webSearchApiKey by uiPrefs.webSearchApiKey.collectAsStateWithLifecycle()
@@ -474,17 +496,7 @@ fun OnlyChatApp(
                     it.type == dev.onlychat.app.data.model.ProviderType.GOOGLE_AI_STUDIO.name && it.apiKey.isNotBlank()
                 }
             }
-            ChatContextSettingsScreen(
-                enterToSend = enterToSend,
-                autoScrollStreaming = autoScrollStreaming,
-                streamingAnimStyle = streamingAnimStyle,
-                streamingIndicatorSkin = streamingIndicatorSkin,
-                postStreamScrollMode = postStreamScrollMode,
-                autoTitleEnabled = autoTitleEnabled,
-                contextTurnLimit = contextTurnLimit,
-                contextTokenLimit = contextTokenLimit,
-                cacheFriendlyTrimming = cacheFriendlyTrimming,
-                compactPrompt = compactPrompt,
+            SearchResearchSettingsScreen(
                 webSearchEngine = webSearchEngine,
                 webSearchBaseUrl = webSearchBaseUrl,
                 webSearchApiKey = webSearchApiKey,
@@ -499,16 +511,6 @@ fun OnlyChatApp(
                 remoteMcpAuthHeader = remoteMcpAuthHeader,
                 remoteMcpToolName = remoteMcpToolName,
                 focusKey = entry.arguments?.getString("focus"),
-                onEnterToSendChange = uiPrefs::setEnterToSend,
-                onAutoScrollChange = uiPrefs::setAutoScrollStreaming,
-                onStreamingAnimStyleChange = uiPrefs::setStreamingAnimStyle,
-                onStreamingIndicatorSkinChange = uiPrefs::setStreamingIndicatorSkin,
-                onPostStreamScrollModeChange = uiPrefs::setPostStreamScrollMode,
-                onAutoTitleEnabledChange = uiPrefs::setAutoTitleEnabled,
-                onContextTurnLimitChange = uiPrefs::setContextTurnLimit,
-                onContextTokenLimitChange = uiPrefs::setContextTokenLimit,
-                onCacheFriendlyTrimmingChange = uiPrefs::setCacheFriendlyTrimming,
-                onCompactPromptChange = uiPrefs::setCompactPrompt,
                 onWebSearchEngineChange = { eng -> uiPrefs.setWebSearchEngine(eng.name) },
                 onWebSearchBaseUrlChange = uiPrefs::setWebSearchBaseUrl,
                 onWebSearchApiKeyChange = uiPrefs::setWebSearchApiKey,
@@ -523,6 +525,160 @@ fun OnlyChatApp(
                 onRemoteMcpToolNameChange = uiPrefs::setRemoteMcpToolName,
                 onTestWebSearch = viewModel::testWebSearch,
                 onTestRemoteMcp = viewModel::testRemoteMcp,
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        // ---- 3. 主题与色彩 ----
+        composable(
+            route = "${SettingsRoutes.APPEARANCE}?focus={focus}",
+            arguments = listOf(navArgument("focus") { type = NavType.StringType; nullable = true; defaultValue = null })
+        ) { entry ->
+            val themeMode by uiPrefs.themeMode.collectAsStateWithLifecycle()
+            val colorPreset by uiPrefs.colorPreset.collectAsStateWithLifecycle()
+            val pureBlack by uiPrefs.pureBlack.collectAsStateWithLifecycle()
+            val paletteStyle by uiPrefs.paletteStyle.collectAsStateWithLifecycle()
+            val contrastLevel by uiPrefs.contrastLevel.collectAsStateWithLifecycle()
+            val customSeedArgb by uiPrefs.customSeedArgb.collectAsStateWithLifecycle()
+            val defaultAvatarShape by uiPrefs.defaultAvatarShape.collectAsStateWithLifecycle()
+            val assistantDynamicColor by uiPrefs.assistantDynamicColor.collectAsStateWithLifecycle()
+            val chatBackgroundStyle by uiPrefs.chatBackgroundStyle.collectAsStateWithLifecycle()
+            val chatBackgroundImagePath by uiPrefs.chatBackgroundImagePath.collectAsStateWithLifecycle()
+            val chatBackgroundDim by uiPrefs.chatBackgroundDim.collectAsStateWithLifecycle()
+            val chatBackgroundBlur by uiPrefs.chatBackgroundBlur.collectAsStateWithLifecycle()
+            AppearanceSettingsScreen(
+                themeMode = themeMode,
+                colorPreset = colorPreset,
+                pureBlack = pureBlack,
+                paletteStyle = paletteStyle,
+                contrastLevel = contrastLevel,
+                customSeedArgb = customSeedArgb,
+                defaultAvatarShape = defaultAvatarShape,
+                assistantDynamicColor = assistantDynamicColor,
+                chatBackgroundStyle = chatBackgroundStyle,
+                chatBackgroundImagePath = chatBackgroundImagePath,
+                chatBackgroundDim = chatBackgroundDim,
+                chatBackgroundBlur = chatBackgroundBlur,
+                focusKey = entry.arguments?.getString("focus"),
+                onThemeModeChange = uiPrefs::setThemeMode,
+                onColorPresetChange = uiPrefs::setColorPreset,
+                onPureBlackChange = uiPrefs::setPureBlack,
+                onPaletteStyleChange = uiPrefs::setPaletteStyle,
+                onContrastLevelChange = uiPrefs::setContrastLevel,
+                onCustomSeedArgbChange = uiPrefs::setCustomSeedArgb,
+                onAssistantDynamicColorChange = uiPrefs::setAssistantDynamicColor,
+                onChatBackgroundStyleChange = uiPrefs::setChatBackgroundStyle,
+                onChatBackgroundImageChange = uiPrefs::setChatBackgroundImagePath,
+                onChatBackgroundDimChange = uiPrefs::setChatBackgroundDim,
+                onChatBackgroundBlurChange = uiPrefs::setChatBackgroundBlur,
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        // ---- 3b. 形状、图标与排版 ----
+        composable(
+            route = "${SettingsRoutes.STYLE_TYPOGRAPHY}?focus={focus}",
+            arguments = listOf(navArgument("focus") { type = NavType.StringType; nullable = true; defaultValue = null })
+        ) { entry ->
+            val settingsIconStyle by uiPrefs.settingsIconStyle.collectAsStateWithLifecycle()
+            val settingsUnifiedShape by uiPrefs.settingsUnifiedShape.collectAsStateWithLifecycle()
+            val homeShortcuts by uiPrefs.homeShortcuts.collectAsStateWithLifecycle()
+            val homeShortcutLayout by uiPrefs.homeShortcutLayout.collectAsStateWithLifecycle()
+            val homeShortcutShapeMap by uiPrefs.homeShortcutShapeMap.collectAsStateWithLifecycle()
+            val defaultAvatarShape by uiPrefs.defaultAvatarShape.collectAsStateWithLifecycle()
+            val uiShapeStyle by uiPrefs.uiShapeStyle.collectAsStateWithLifecycle()
+            val expressiveMotion by uiPrefs.expressiveMotion.collectAsStateWithLifecycle()
+            val hapticsEnabled by uiPrefs.haptics.collectAsStateWithLifecycle()
+            val uiFontId by uiPrefs.uiFontId.collectAsStateWithLifecycle()
+            val uiFontLabel by uiPrefs.uiFontLabel.collectAsStateWithLifecycle()
+            val codeFontId by uiPrefs.codeFontId.collectAsStateWithLifecycle()
+            val codeFontLabel by uiPrefs.codeFontLabel.collectAsStateWithLifecycle()
+            val fontScale by uiPrefs.fontScale.collectAsStateWithLifecycle()
+            val panguSpacingEnabled by uiPrefs.panguSpacingEnabled.collectAsStateWithLifecycle()
+            val punctCompressionEnabled by uiPrefs.punctuationCompressionEnabled.collectAsStateWithLifecycle()
+            val codeLigaturesEnabled by uiPrefs.codeLigaturesEnabled.collectAsStateWithLifecycle()
+            StyleTypographySettingsScreen(
+                settingsIconStyle = settingsIconStyle,
+                settingsUnifiedShape = settingsUnifiedShape,
+                homeShortcuts = homeShortcuts,
+                homeShortcutLayout = homeShortcutLayout,
+                homeShortcutShapeMap = homeShortcutShapeMap,
+                defaultAvatarShape = defaultAvatarShape,
+                uiShapeStyle = uiShapeStyle,
+                expressiveMotion = expressiveMotion,
+                hapticsEnabled = hapticsEnabled,
+                uiFontId = uiFontId,
+                uiFontLabel = uiFontLabel,
+                codeFontId = codeFontId,
+                codeFontLabel = codeFontLabel,
+                fontScale = fontScale,
+                panguSpacingEnabled = panguSpacingEnabled,
+                punctuationCompressionEnabled = punctCompressionEnabled,
+                codeLigaturesEnabled = codeLigaturesEnabled,
+                focusKey = entry.arguments?.getString("focus"),
+                onSettingsIconStyleChange = uiPrefs::setSettingsIconStyle,
+                onSettingsUnifiedShapeChange = uiPrefs::setSettingsUnifiedShape,
+                onHomeShortcutsChange = uiPrefs::setHomeShortcuts,
+                onHomeShortcutLayoutChange = uiPrefs::setHomeShortcutLayout,
+                onHomeShortcutShapeChange = uiPrefs::setShortcutShape,
+                onDefaultAvatarShapeChange = uiPrefs::setDefaultAvatarShape,
+                onUiShapeStyleChange = uiPrefs::setUiShapeStyle,
+                onExpressiveMotionChange = uiPrefs::setExpressiveMotion,
+                onHapticsChange = uiPrefs::setHaptics,
+                onUiFontChange = uiPrefs::setUiFont,
+                onCodeFontChange = uiPrefs::setCodeFont,
+                onFontScaleChange = uiPrefs::setFontScale,
+                onPanguSpacingChange = uiPrefs::setPanguSpacingEnabled,
+                onPunctuationCompressionChange = uiPrefs::setPunctuationCompressionEnabled,
+                onCodeLigaturesChange = uiPrefs::setCodeLigaturesEnabled,
+                onOpenFontOnboarding = { navController.navigate(SettingsRoutes.FONT_ONBOARDING) },
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        // ---- 4. 对话、流式与显示 ----
+        composable(
+            route = "${SettingsRoutes.CHAT_CONTEXT}?focus={focus}",
+            arguments = listOf(navArgument("focus") { type = NavType.StringType; nullable = true; defaultValue = null })
+        ) { entry ->
+            val enterToSend by uiPrefs.enterToSend.collectAsStateWithLifecycle()
+            val autoScrollStreaming by uiPrefs.autoScrollStreaming.collectAsStateWithLifecycle()
+            val streamingAnimStyle by uiPrefs.streamingAnimStyle.collectAsStateWithLifecycle()
+            val streamingIndicatorSkin by uiPrefs.streamingIndicatorSkin.collectAsStateWithLifecycle()
+            val postStreamScrollMode by uiPrefs.postStreamScrollMode.collectAsStateWithLifecycle()
+            val autoTitleEnabled by uiPrefs.autoTitleEnabled.collectAsStateWithLifecycle()
+            val contextTurnLimit by uiPrefs.contextTurnLimit.collectAsStateWithLifecycle()
+            val contextTokenLimit by uiPrefs.contextTokenLimit.collectAsStateWithLifecycle()
+            val cacheFriendlyTrimming by uiPrefs.cacheFriendlyTrimming.collectAsStateWithLifecycle()
+            val compactPrompt by uiPrefs.compactPrompt.collectAsStateWithLifecycle()
+            val showUsageBar by uiPrefs.showUsageBar.collectAsStateWithLifecycle()
+            val showDetailedMetrics by uiPrefs.showDetailedMetrics.collectAsStateWithLifecycle()
+            ChatContextSettingsScreen(
+                enterToSend = enterToSend,
+                autoScrollStreaming = autoScrollStreaming,
+                streamingAnimStyle = streamingAnimStyle,
+                streamingIndicatorSkin = streamingIndicatorSkin,
+                postStreamScrollMode = postStreamScrollMode,
+                autoTitleEnabled = autoTitleEnabled,
+                contextTurnLimit = contextTurnLimit,
+                contextTokenLimit = contextTokenLimit,
+                cacheFriendlyTrimming = cacheFriendlyTrimming,
+                compactPrompt = compactPrompt,
+                showUsageBar = showUsageBar,
+                showDetailedMetrics = showDetailedMetrics,
+                focusKey = entry.arguments?.getString("focus"),
+                onEnterToSendChange = uiPrefs::setEnterToSend,
+                onAutoScrollChange = uiPrefs::setAutoScrollStreaming,
+                onStreamingAnimStyleChange = uiPrefs::setStreamingAnimStyle,
+                onStreamingIndicatorSkinChange = uiPrefs::setStreamingIndicatorSkin,
+                onPostStreamScrollModeChange = uiPrefs::setPostStreamScrollMode,
+                onAutoTitleEnabledChange = uiPrefs::setAutoTitleEnabled,
+                onContextTurnLimitChange = uiPrefs::setContextTurnLimit,
+                onContextTokenLimitChange = uiPrefs::setContextTokenLimit,
+                onCacheFriendlyTrimmingChange = uiPrefs::setCacheFriendlyTrimming,
+                onCompactPromptChange = uiPrefs::setCompactPrompt,
+                onShowUsageBarChange = uiPrefs::setShowUsageBar,
+                onShowDetailedMetricsChange = uiPrefs::setShowDetailedMetrics,
                 onBack = { navController.popBackStack() }
             )
         }

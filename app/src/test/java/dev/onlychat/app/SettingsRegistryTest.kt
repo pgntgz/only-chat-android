@@ -25,7 +25,9 @@ class SettingsRegistryTest {
     fun allEntriesHaveValidUniqueIdsAndRoutes() {
         val validRoutes = setOf(
             SettingsRoutes.MODELS,
+            SettingsRoutes.SEARCH_RESEARCH,
             SettingsRoutes.APPEARANCE,
+            SettingsRoutes.STYLE_TYPOGRAPHY,
             SettingsRoutes.CHAT_CONTEXT,
             SettingsRoutes.DISPLAY_DEBUG,
             SettingsRoutes.DATA_INDEX,

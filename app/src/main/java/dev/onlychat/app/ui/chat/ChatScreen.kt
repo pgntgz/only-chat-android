@@ -117,6 +117,8 @@ import dev.onlychat.app.data.prefs.StreamingAnimationStyle
 import dev.onlychat.app.data.prefs.StreamingIndicatorSkin
 import dev.onlychat.app.data.websearch.WebSearchMode
 import dev.onlychat.app.ui.common.BrandBadge
+import dev.onlychat.app.ui.common.OnlyChatDropdownMenu
+import dev.onlychat.app.ui.common.OnlyChatMenuItem
 import dev.onlychat.app.ui.common.rememberHaptics
 import dev.onlychat.app.ui.inspector.WireInspectorSheet
 import dev.onlychat.app.ui.markdown.MarkdownBlockView
@@ -249,88 +251,71 @@ fun ChatScreen(
         }
     }
 
-    // Airtight generation-guarded visual-anchor scroll state machine:
-    // - PointerEventPass.Initial pauses bottom-pinning the instant a finger touches the list.
-    // - Any upward user drag, DragInteraction.Start, or timeline/top jump increments `userInterruptGen`
-    //   and sets `stickToBottom = false` + `userInterruptedCurrentStream = true` so no in-flight
-    //   coroutine or transient `!canScrollForward` frame can EVER yank the user back to the bottom.
-    // - Re-attaching `stickToBottom = true` ONLY happens on explicit downward user drag reaching
-    //   the bottom edge, tapping the scroll-to-bottom FAB, or starting a new turn/conversation.
+    // Single-source-of-truth scroll anchor controller (unit-tested in V150ScrollAndM3ETest).
     val isAtBottom by remember {
         derivedStateOf {
             !listState.canScrollForward
         }
     }
-    var stickToBottom by remember(state.activeConversation?.id) { mutableStateOf(true) }
-    var userInterruptGen by remember(state.activeConversation?.id) { mutableIntStateOf(0) }
-    var userInterruptedCurrentStream by remember(state.activeConversation?.id) { mutableStateOf(false) }
-    var isUserPointerDown by remember { mutableStateOf(false) }
-    var userDraggedDownRecently by remember { mutableStateOf(false) }
-
-    val interruptAutoScroll: () -> Unit = {
-        stickToBottom = false
-        userInterruptedCurrentStream = true
-        userDraggedDownRecently = false
-        userInterruptGen++
+    val scrollController = remember { ChatScrollAnchorController(autoScrollStreaming) }
+    val currentAutoScrollEnabled by rememberUpdatedState(autoScrollStreaming)
+    LaunchedEffect(autoScrollStreaming) {
+        scrollController.setAutoScrollEnabled(autoScrollStreaming)
     }
 
-    val userScrollMonitor = remember {
+    val interruptAutoScroll: () -> Unit = {
+        scrollController.onUserInterrupt()
+    }
+
+    val userScrollMonitor = remember(scrollController) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (source == NestedScrollSource.UserInput) {
-                    if (available.y > 0.5f) {
-                        // User scrolling upward (reading earlier messages)
-                        interruptAutoScroll()
-                    } else if (available.y < -3f) {
-                        // User explicitly scrolling downward toward newer messages
-                        userDraggedDownRecently = true
-                    }
+                    scrollController.onUserDrag(available.y)
                 }
                 return Offset.Zero
             }
         }
     }
 
-    LaunchedEffect(listState.interactionSource) {
+    LaunchedEffect(listState.interactionSource, scrollController) {
         listState.interactionSource.interactions.collect { interaction ->
             if (interaction is DragInteraction.Start) {
-                stickToBottom = false
-                userDraggedDownRecently = false
-                userInterruptGen++
+                scrollController.onUserDragStarted()
             }
         }
     }
 
-    LaunchedEffect(listState) {
-        snapshotFlow { Triple(listState.isScrollInProgress, listState.canScrollForward, isUserPointerDown) }
+    LaunchedEffect(listState, scrollController) {
+        snapshotFlow { Triple(listState.isScrollInProgress, listState.canScrollForward, scrollController.isPointerDown) }
             .collect { (scrolling, canGoForward, pointerDown) ->
+                scrollController.onScrollInProgressChanged(scrolling)
                 if (!scrolling && !pointerDown) {
-                    if (userDraggedDownRecently && !canGoForward) {
-                        stickToBottom = true
-                    }
-                    userDraggedDownRecently = false
+                    scrollController.onScrollSettled(atBottom = !canGoForward)
                 }
             }
     }
 
-    val scrollToBottomExact: suspend (Int) -> Unit = { expectedGen ->
+    val scrollToBottomExact: suspend (Int, Boolean) -> Unit = { expectedGen, oneShot ->
+        val canRun: () -> Boolean = {
+            if (oneShot) scrollController.canExecuteOneShotScroll(expectedGen)
+            else scrollController.canExecuteFollowScroll(expectedGen)
+        }
         val info = listState.layoutInfo
         val total = info.totalItemsCount
-        if (total > 0 && stickToBottom && !isUserPointerDown && userInterruptGen == expectedGen) {
+        if (total > 0 && canRun()) {
             val lastIdx = total - 1
             val lastVisible = info.visibleItemsInfo.lastOrNull()
             if (lastVisible != null && lastVisible.index == lastIdx) {
                 val delta = (lastVisible.offset + lastVisible.size + info.afterContentPadding) - info.viewportEndOffset
-                if (delta > 0 && stickToBottom && !isUserPointerDown && userInterruptGen == expectedGen) {
+                if (delta > 0 && canRun()) {
                     listState.scrollBy(delta.toFloat())
                 }
-            } else if (stickToBottom && !isUserPointerDown && userInterruptGen == expectedGen) {
+            } else if (canRun()) {
                 listState.scrollToItem(index = lastIdx)
                 val updatedInfo = listState.layoutInfo
                 val updatedLast = updatedInfo.visibleItemsInfo.lastOrNull()
-                if (updatedLast != null && updatedLast.index == lastIdx &&
-                    stickToBottom && !isUserPointerDown && userInterruptGen == expectedGen
-                ) {
+                if (updatedLast != null && updatedLast.index == lastIdx && canRun()) {
                     val delta = (updatedLast.offset + updatedLast.size + updatedInfo.afterContentPadding) - updatedInfo.viewportEndOffset
                     if (delta > 0) {
                         listState.scrollBy(delta.toFloat())
@@ -341,6 +326,7 @@ fun ChatScreen(
     }
 
     val currentItemsRef by rememberUpdatedState(state.items)
+    val currentPostStreamScrollMode by rememberUpdatedState(postStreamScrollMode)
     // Track streaming completion/error transitions for haptics & configurable post-stream scroll mode
     var wasStreaming by remember { mutableStateOf(false) }
     var hadErrorCount by remember { mutableStateOf(0) }
@@ -350,42 +336,32 @@ fun ChatScreen(
 
     LaunchedEffect(state.isStreaming) {
         if (state.isStreaming && !wasStreaming) {
-            userInterruptedCurrentStream = false
-            if (stickToBottom && autoScrollStreaming && !isUserPointerDown) {
-                val gen = userInterruptGen
-                withFrameNanos {}
-                if (stickToBottom && !isUserPointerDown && userInterruptGen == gen) {
-                    scrollToBottomExact(gen)
+            when (val action = scrollController.onStreamStarted()) {
+                is ScrollAction.ScrollToBottom -> {
+                    withFrameNanos {}
+                    scrollToBottomExact(action.generation, false)
                 }
+                else -> Unit
             }
         }
         if (wasStreaming && !state.isStreaming) {
             if (errorCount > hadErrorCount) haptics.reject() else haptics.tick()
-            if (!userInterruptedCurrentStream && !isUserPointerDown) {
-                when (postStreamScrollMode) {
-                    PostStreamScrollMode.STAY_BOTTOM -> {
-                        if (stickToBottom && autoScrollStreaming) {
-                            val gen = userInterruptGen
-                            withFrameNanos {}
-                            if (stickToBottom && !isUserPointerDown && userInterruptGen == gen) {
-                                scrollToBottomExact(gen)
-                            }
-                        }
-                    }
-                    PostStreamScrollMode.SCROLL_TO_REPLY_TOP -> {
-                        val headerIdxInItems = currentItemsRef.indexOfLast { it is ChatListItem.AssistantHeader }
-                        if (headerIdxInItems >= 0) {
-                            val headerListIndex = headerIdxInItems + if (hasSysHeaderForScroll) 1 else 0
-                            stickToBottom = false
-                            userInterruptGen++
-                            withFrameNanos {}
-                            if (!isUserPointerDown) {
-                                listState.animateScrollToItem(headerListIndex)
-                            }
-                        }
-                    }
-                    PostStreamScrollMode.NO_EXTRA_SCROLL -> Unit
+            when (val action = scrollController.onStreamFinished(currentPostStreamScrollMode)) {
+                is ScrollAction.ScrollToBottom -> {
+                    withFrameNanos {}
+                    scrollToBottomExact(action.generation, false)
                 }
+                is ScrollAction.ScrollToReplyTop -> {
+                    val headerIdxInItems = currentItemsRef.indexOfLast { it is ChatListItem.AssistantHeader }
+                    if (headerIdxInItems >= 0) {
+                        val headerListIndex = headerIdxInItems + if (hasSysHeaderForScroll) 1 else 0
+                        withFrameNanos {}
+                        if (scrollController.canExecuteOneShotScroll(action.generation)) {
+                            listState.animateScrollToItem(headerListIndex)
+                        }
+                    }
+                }
+                else -> Unit
             }
         }
         wasStreaming = state.isStreaming
@@ -399,7 +375,7 @@ fun ChatScreen(
         }
     }
 
-    // Single bottom-pinning collector during streaming: yields immediately on touch or upward drag
+    // Single bottom-pinning collector during streaming: strictly obeys controller invariants
     LaunchedEffect(autoScrollStreaming, state.isStreaming) {
         if (!autoScrollStreaming || !state.isStreaming) return@LaunchedEffect
         snapshotFlow {
@@ -408,24 +384,28 @@ fun ChatScreen(
             val lastBottom = if (last != null) last.offset + last.size else 0
             Triple(info.totalItemsCount, last?.index ?: -1, lastBottom)
         }.collect { (total, _, _) ->
-            if (stickToBottom && !isUserPointerDown && !listState.isScrollInProgress && total > 0) {
-                val gen = userInterruptGen
+            if (total > 0 && scrollController.shouldFollowStreamUpdate()) {
+                val gen = scrollController.interruptGen
                 withFrameNanos {}
-                if (stickToBottom && !isUserPointerDown && !listState.isScrollInProgress && userInterruptGen == gen) {
-                    scrollToBottomExact(gen)
-                }
+                scrollToBottomExact(gen, false)
             }
         }
     }
 
-    // When switching conversations, jump cleanly to the bottom unless a search target node jump is pending
+    // When switching conversations, let controller decide (ignores brand-new conv ID persisted on first send)
     LaunchedEffect(state.activeConversation?.id) {
-        if (state.pendingJumpNodeId == null) {
-            stickToBottom = true
-            userInterruptedCurrentStream = false
-            val gen = userInterruptGen
-            withFrameNanos {}
-            scrollToBottomExact(gen)
+        when (
+            val action = scrollController.onConversationChanged(
+                newConversationId = state.activeConversation?.id,
+                isStreaming = state.isStreaming,
+                hasPendingJump = state.pendingJumpNodeId != null
+            )
+        ) {
+            is ScrollAction.ScrollToBottom -> {
+                withFrameNanos {}
+                scrollToBottomExact(action.generation, true)
+            }
+            else -> Unit
         }
     }
 
@@ -437,7 +417,7 @@ fun ChatScreen(
             val hasHeader = state.activeConversation?.systemPrompt.orEmpty().isNotBlank() ||
                 state.activePromptOverride.isCustomized
             val listIndex = idxInItems + if (hasHeader) 1 else 0
-            interruptAutoScroll()
+            scrollController.onJumpToNode()
             highlightedNodeId = targetNodeId
             withFrameNanos {}
             listState.scrollToItem(listIndex)
@@ -677,20 +657,14 @@ fun ChatScreen(
                                     modifier = Modifier.size(24.dp)
                                 )
                             }
-                            DropdownMenu(
+                            OnlyChatDropdownMenu(
                                 expanded = showOverflowMenu,
                                 onDismissRequest = { showOverflowMenu = false }
                             ) {
                                 if (state.timelineEntries.isNotEmpty()) {
-                                    DropdownMenuItem(
-                                        leadingIcon = {
-                                            Icon(
-                                                painter = painterResource(R.drawable.ic_toc),
-                                                contentDescription = null,
-                                                modifier = Modifier.size(22.dp)
-                                            )
-                                        },
-                                        text = { Text("对话时间轴") },
+                                    OnlyChatMenuItem(
+                                        leadingIconRes = R.drawable.ic_toc,
+                                        text = "对话时间轴",
                                         onClick = {
                                             showOverflowMenu = false
                                             haptics.tick()
@@ -698,31 +672,19 @@ fun ChatScreen(
                                         }
                                     )
                                 }
-                                DropdownMenuItem(
-                                    leadingIcon = {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_compress),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    },
+                                OnlyChatMenuItem(
+                                    leadingIconRes = R.drawable.ic_compress,
                                     enabled = state.activeContextTurnCount > 0 && !state.isStreaming,
-                                    text = { Text("压缩上下文") },
+                                    text = "压缩上下文",
                                     onClick = {
                                         showOverflowMenu = false
                                         haptics.tick()
                                         showCompactionSheet = true
                                     }
                                 )
-                                DropdownMenuItem(
-                                    leadingIcon = {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_edit),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    },
-                                    text = { Text("本对话提示词与模块") },
+                                OnlyChatMenuItem(
+                                    leadingIconRes = R.drawable.ic_edit,
+                                    text = "本对话提示词与模块",
                                     onClick = {
                                         showOverflowMenu = false
                                         haptics.tick()
@@ -730,15 +692,9 @@ fun ChatScreen(
                                     }
                                 )
                                 if (state.activeConversation != null) {
-                                    DropdownMenuItem(
-                                        leadingIcon = {
-                                            Icon(
-                                                painter = painterResource(R.drawable.ic_folder_open),
-                                                contentDescription = null,
-                                                modifier = Modifier.size(22.dp)
-                                            )
-                                        },
-                                        text = { Text("转移 / 复制到角色") },
+                                    OnlyChatMenuItem(
+                                        leadingIconRes = R.drawable.ic_folder_open,
+                                        text = "转移 / 复制到角色",
                                         onClick = {
                                             showOverflowMenu = false
                                             haptics.tick()
@@ -746,69 +702,41 @@ fun ChatScreen(
                                         }
                                     )
                                 }
-                                DropdownMenuItem(
-                                    leadingIcon = {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_public),
-                                            contentDescription = null,
-                                            tint = if (isResearchConversation) MaterialTheme.colorScheme.tertiary
-                                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    },
-                                    text = {
-                                        Text(
-                                            if (isResearchConversation) "退出深度研究模式" else "切换为深度研究模式",
-                                            color = if (isResearchConversation) MaterialTheme.colorScheme.tertiary
-                                            else MaterialTheme.colorScheme.onSurface
-                                        )
-                                    },
+                                OnlyChatMenuItem(
+                                    leadingIconRes = R.drawable.ic_public,
+                                    iconTint = if (isResearchConversation) MaterialTheme.colorScheme.tertiary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textColor = if (isResearchConversation) MaterialTheme.colorScheme.tertiary
+                                    else MaterialTheme.colorScheme.onSurface,
+                                    text = if (isResearchConversation) "退出深度研究模式" else "切换为深度研究模式",
                                     onClick = {
                                         showOverflowMenu = false
                                         haptics.tick()
                                         onToggleResearchMode()
                                     }
                                 )
-                                DropdownMenuItem(
-                                    leadingIcon = {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_info),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    },
+                                OnlyChatMenuItem(
+                                    leadingIconRes = R.drawable.ic_info,
                                     enabled = latestWireTraceJson != null,
-                                    text = { Text("查看最近请求") },
+                                    text = "查看最近请求",
                                     onClick = {
                                         showOverflowMenu = false
                                         haptics.tick()
                                         onInspectWire(latestWireTraceJson)
                                     }
                                 )
-                                DropdownMenuItem(
-                                    leadingIcon = {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_edit_square),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    },
-                                    text = { Text("新对话") },
+                                OnlyChatMenuItem(
+                                    leadingIconRes = R.drawable.ic_edit_square,
+                                    text = "新对话",
                                     onClick = {
                                         showOverflowMenu = false
                                         haptics.confirm()
                                         onNewConversation()
                                     }
                                 )
-                                DropdownMenuItem(
-                                    leadingIcon = {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_home),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    },
-                                    text = { Text("返回主页") },
+                                OnlyChatMenuItem(
+                                    leadingIconRes = R.drawable.ic_home,
+                                    text = "返回主页",
                                     onClick = {
                                         showOverflowMenu = false
                                         haptics.tick()
@@ -835,13 +763,18 @@ fun ChatScreen(
                     onOpenPolicy = { showPolicySheet = true },
                     onOpenCompact = { showCompactionSheet = true },
                     onSendMessage = { text, attachments ->
-                        stickToBottom = true
-                        userInterruptedCurrentStream = false
-                        val gen = userInterruptGen
+                        val action = scrollController.onSendMessage()
                         onSendMessage(text, attachments)
-                        scope.launch {
-                            withFrameNanos {}
-                            scrollToBottomExact(gen)
+                        when (action) {
+                            is ScrollAction.ScrollToBottom -> scope.launch {
+                                withFrameNanos {}
+                                scrollToBottomExact(action.generation, false)
+                            }
+                            is ScrollAction.RevealOnceWithoutFollow -> scope.launch {
+                                withFrameNanos {}
+                                scrollToBottomExact(action.generation, true)
+                            }
+                            else -> Unit
                         }
                     },
                     onStop = onStopStreaming
@@ -1024,7 +957,7 @@ fun ChatScreen(
                                 awaitPointerEventScope {
                                     while (true) {
                                         val event = awaitPointerEvent(PointerEventPass.Initial)
-                                        isUserPointerDown = event.changes.any { it.pressed }
+                                        scrollController.onUserPointerDownChanged(event.changes.any { it.pressed })
                                     }
                                 }
                             }
@@ -1239,11 +1172,11 @@ fun ChatScreen(
                         SmallFloatingActionButton(
                             onClick = {
                                 haptics.tick()
-                                stickToBottom = true
-                                userInterruptedCurrentStream = false
-                                val gen = userInterruptGen
-                                scope.launch {
-                                    scrollToBottomExact(gen)
+                                val action = scrollController.onClickScrollToBottomFab()
+                                if (action is ScrollAction.ScrollToBottom) {
+                                    scope.launch {
+                                        scrollToBottomExact(action.generation, true)
+                                    }
                                 }
                             },
                             shape = CircleShape,
@@ -1332,11 +1265,11 @@ fun ChatScreen(
             scope.launch { listState.animateScrollToItem(0) }
         },
         onJumpBottom = {
-            stickToBottom = true
-            userInterruptedCurrentStream = false
-            val gen = userInterruptGen
-            scope.launch {
-                scrollToBottomExact(gen)
+            val action = scrollController.onClickScrollToBottomFab()
+            if (action is ScrollAction.ScrollToBottom) {
+                scope.launch {
+                    scrollToBottomExact(action.generation, true)
+                }
             }
         },
         onDismiss = { showTimelinePanel = false }

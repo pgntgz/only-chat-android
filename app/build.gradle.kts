@@ -3,7 +3,6 @@ import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
@@ -45,14 +44,14 @@ if (System.getenv("ONLYCHAT_REQUIRE_RELEASE_SIGNING") == "true" && !hasReleaseSi
 
 android {
     namespace = "dev.onlychat.app"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "dev.onlychat.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 140
-        versionName = "1.4.0"
+        versionCode = 160
+        versionName = "1.6.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -91,10 +90,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
     }
 
     buildFeatures {
@@ -158,6 +153,8 @@ dependencies {
     implementation(libs.bcprov)
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.jlatexmath.android)
+    implementation(libs.material.color.utilities)
+    implementation(libs.androidx.palette.ktx)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

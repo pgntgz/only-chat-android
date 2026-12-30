@@ -873,6 +873,24 @@ class ChatViewModel(
         return lastSafe
     }
 
+    private fun finalizeStreamingMarkdownIntoCache(variantId: String, bodyText: String) {
+        if (bodyText.isEmpty()) return
+        val key = "$variantId:${bodyText.length}:${bodyText.hashCode()}"
+        if (markdownCache.get(key) != null) return
+        val blocks = if (streamingCacheVariantId == variantId && bodyText.length >= streamingFrozenCharLen) {
+            val tail = bodyText.substring(streamingFrozenCharLen)
+            val tailBlocks = if (tail.isNotEmpty()) {
+                MarkdownParser.parse(tail, isStreaming = false)
+            } else {
+                emptyList()
+            }
+            if (streamingFrozenBlocks.isEmpty()) tailBlocks else streamingFrozenBlocks + tailBlocks
+        } else {
+            MarkdownParser.parse(bodyText, isStreaming = false)
+        }
+        markdownCache.put(key, blocks)
+    }
+
     private fun clearStreamingMarkdownCache() {
         streamingCacheVariantId = null
         streamingFrozenCharLen = 0
@@ -2024,6 +2042,7 @@ class ChatViewModel(
                         repository.updateVariant(updated, updatePreview = true)
                     }
                 } finally {
+                    finalizeStreamingMarkdownIntoCache(placeholder.id, updated.plainText)
                     if (streamingOverlay.value?.variantId == placeholder.id) {
                         streamingOverlay.value = null
                     }
@@ -2363,6 +2382,7 @@ class ChatViewModel(
                         }
                     }
                 } finally {
+                    finalizeStreamingMarkdownIntoCache(placeholder.id, finalText)
                     if (streamingOverlay.value?.variantId == placeholder.id) {
                         streamingOverlay.value = null
                     }

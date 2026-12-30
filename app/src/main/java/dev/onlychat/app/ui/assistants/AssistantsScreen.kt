@@ -25,7 +25,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FloatingActionButtonMenu
+import androidx.compose.material3.FloatingActionButtonMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
@@ -41,7 +43,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ToggleFloatingActionButton
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.draw.rotate
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -154,6 +159,7 @@ fun AssistantsScreen(
 
     var editingModule by remember { mutableStateOf<PromptModuleEntity?>(null) }
     var creatingModule by remember { mutableStateOf(false) }
+    var fabMenuExpanded by remember { mutableStateOf(false) }
 
     val convCountByAssistant = remember(summaries) {
         summaries.groupingBy { it.assistantId }.eachCount()
@@ -209,20 +215,76 @@ fun AssistantsScreen(
             )
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    haptics.tick()
-                    if (pagerState.currentPage == 0) {
-                        onAddAssistant()
-                    } else {
-                        creatingModule = true
+            @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+            FloatingActionButtonMenu(
+                expanded = fabMenuExpanded,
+                button = {
+                    val iconRotation by animateFloatAsState(
+                        targetValue = if (fabMenuExpanded) 45f else 0f,
+                        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                        label = "fabMenuRot"
+                    )
+                    ToggleFloatingActionButton(
+                        checked = fabMenuExpanded,
+                        onCheckedChange = {
+                            haptics.tick()
+                            fabMenuExpanded = it
+                        }
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_add),
+                            contentDescription = if (fabMenuExpanded) "收起新建菜单" else "展开新建菜单",
+                            modifier = Modifier
+                                .size(24.dp)
+                                .rotate(iconRotation)
+                        )
                     }
                 }
             ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_add),
-                    contentDescription = if (pagerState.currentPage == 0) "新建角色" else "新建模块",
-                    modifier = Modifier.size(24.dp)
+                FloatingActionButtonMenuItem(
+                    onClick = {
+                        haptics.tick()
+                        fabMenuExpanded = false
+                        onAddAssistant()
+                    },
+                    icon = {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_person),
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    text = { Text("新建空白角色") }
+                )
+                FloatingActionButtonMenuItem(
+                    onClick = {
+                        haptics.tick()
+                        fabMenuExpanded = false
+                        tavernCardLauncher.launch(arrayOf("image/png", "application/json", "*/*"))
+                    },
+                    icon = {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_upload_file),
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    text = { Text("导入酒馆角色卡") }
+                )
+                FloatingActionButtonMenuItem(
+                    onClick = {
+                        haptics.tick()
+                        fabMenuExpanded = false
+                        creatingModule = true
+                    },
+                    icon = {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_auto_awesome),
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    text = { Text("新建提示词模块") }
                 )
             }
         }

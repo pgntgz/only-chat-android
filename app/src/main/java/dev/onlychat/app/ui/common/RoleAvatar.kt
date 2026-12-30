@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.produceState
@@ -19,12 +20,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.onlychat.app.ui.theme.LocalAssistantShapeOverrides
+import dev.onlychat.app.ui.theme.LocalDefaultAvatarShape
+import dev.onlychat.app.ui.theme.M3EColorEngine
+import dev.onlychat.app.ui.theme.M3EShapePreset
+import dev.onlychat.app.ui.theme.rememberAnimatedMorphShape
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -49,6 +56,7 @@ private val ROLE_AVATAR_PALETTES = listOf(
 
 object RoleAvatarStorage {
     private val bitmapCache = LruCache<String, ImageBitmap>(32)
+    private val seedColorCache = LruCache<String, Color>(32)
 
     private fun dir(context: Context): File {
         return File(context.filesDir, "avatars").apply { if (!exists()) mkdirs() }
@@ -61,6 +69,31 @@ object RoleAvatarStorage {
 
     fun putCached(path: String, bitmap: ImageBitmap) {
         bitmapCache.put(path, bitmap)
+    }
+
+    suspend fun extractOrGetSeedColor(path: String?, fallbackKey: String): Color {
+        if (!path.isNullOrBlank()) {
+            seedColorCache.get(path)?.let { return it }
+            val extracted = withContext(Dispatchers.IO) {
+                runCatching {
+                    val f = File(path)
+                    if (f.exists()) {
+                        BitmapFactory.decodeFile(f.absolutePath)?.let { bmp ->
+                            try {
+                                M3EColorEngine.extractSeedFromBitmap(bmp)
+                            } finally {
+                                bmp.recycle()
+                            }
+                        }
+                    } else null
+                }.getOrNull()
+            }
+            if (extracted != null) {
+                seedColorCache.put(path, extracted)
+                return extracted
+            }
+        }
+        return M3EColorEngine.deterministicSeedForKey(fallbackKey)
     }
 
     suspend fun importAvatar(context: Context, uri: Uri, assistantId: String): Result<String> =
@@ -110,15 +143,37 @@ object RoleAvatarStorage {
 
 /**
  * Displays a custom avatar image if [avatarPath] points to a valid local file;
- * otherwise renders a YouTube / Google Contacts–style circular initial avatar.
+ * otherwise renders an initial avatar clipped to the active M3E [M3EShapePreset]
+ * (optionally morphing smoothly when [morphed] is true).
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun RoleAvatar(
     name: String,
     size: Dp = 32.dp,
     avatarPath: String? = null,
+    assistantId: String? = null,
+    shapeOverride: M3EShapePreset? = null,
+    morphed: Boolean = false,
+    morphTarget: M3EShapePreset? = null,
     modifier: Modifier = Modifier
 ) {
+    val defaultShape = LocalDefaultAvatarShape.current
+    val overrides = LocalAssistantShapeOverrides.current
+    val resolvedPreset = shapeOverride
+        ?: assistantId?.let { overrides[it] }
+        ?: defaultShape
+    val effectiveShape: Shape = if (morphTarget != null && morphTarget != resolvedPreset) {
+        rememberAnimatedMorphShape(
+            start = resolvedPreset.toPolygon(),
+            end = morphTarget.toPolygon(),
+            morphed = morphed,
+            label = "roleAvatarMorph"
+        )
+    } else {
+        resolvedPreset.toComposeShape()
+    }
+
     val cached = remember(avatarPath) { RoleAvatarStorage.getCached(avatarPath) }
     val imageBitmap = cached ?: produceState<ImageBitmap?>(initialValue = null, avatarPath) {
         value = if (avatarPath.isNullOrBlank()) {
@@ -144,7 +199,7 @@ fun RoleAvatar(
             contentScale = ContentScale.Crop,
             modifier = modifier
                 .size(size)
-                .clip(CircleShape)
+                .clip(effectiveShape)
         )
         return
     }
@@ -169,7 +224,7 @@ fun RoleAvatar(
     Box(
         modifier = modifier
             .size(size)
-            .clip(CircleShape)
+            .clip(effectiveShape)
             .background(palette.bg),
         contentAlignment = Alignment.Center
     ) {
@@ -177,7 +232,7 @@ fun RoleAvatar(
             text = initial,
             color = palette.fg,
             fontSize = fontSize,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1
         )
     }

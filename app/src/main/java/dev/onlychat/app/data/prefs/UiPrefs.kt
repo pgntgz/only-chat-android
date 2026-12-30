@@ -1,9 +1,16 @@
 package dev.onlychat.app.data.prefs
 
 import android.content.Context
+import dev.onlychat.app.ui.theme.M3EPaletteStyle
+import dev.onlychat.app.ui.theme.M3EShapePreset
+import dev.onlychat.app.ui.theme.SettingsIconStyle
+import dev.onlychat.app.ui.theme.UiContrastLevel
+import dev.onlychat.app.ui.theme.UiShapeStyle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 enum class ThemeMode(val label: String) {
     SYSTEM("跟随系统"),
@@ -19,9 +26,9 @@ enum class AuxThinkingMode(val label: String) {
 }
 
 enum class StreamingAnimationStyle(val label: String, val description: String) {
-    TYPEWRITER("平滑打字机", "60fps 帧平滑缓冲吐字，消除分块卡顿"),
-    SOFT_FADE("柔光渐显", "新输出段落柔和淡入，过渡自然"),
-    INSTANT("即时直出", "零延迟原速上屏，最快响应");
+    TYPEWRITER("平滑打字机", "按帧平滑输出文字"),
+    SOFT_FADE("柔光渐显", "新段落柔和淡入"),
+    INSTANT("即时直出", "收到即刻上屏");
 
     companion object {
         fun fromStored(raw: String?): StreamingAnimationStyle = when (raw) {
@@ -34,18 +41,19 @@ enum class StreamingAnimationStyle(val label: String, val description: String) {
 }
 
 enum class StreamingIndicatorSkin(val label: String, val description: String) {
-    BRAND_SPIN("模型图标旋转", "思考与流式前沿旋转当前模型 / 服务商图标"),
-    BRAND_PULSE("品牌星芒呼吸", "当前模型 / 服务商图标柔和脉冲与光环"),
-    ORBIT_RING("极简轨道光环", "主题色双弧流畅旋转，轻盈低干扰"),
-    MINIMAL_DOTS("三点律动波浪", "经典三点依次起伏，清爽克制"),
-    TERMINAL_CURSOR("终端极客光标", "等宽方块光标 ▍ 匀速闪烁，代码风"),
-    NONE("关闭指示动效", "纯静态显示，零额外动画")
+    M3E_MORPH("几何形变", "多边形连续形变动效"),
+    BRAND_SPIN("图标旋转", "旋转当前模型或服务商图标"),
+    BRAND_PULSE("图标呼吸", "当前模型图标柔和脉冲"),
+    ORBIT_RING("轨道光环", "主题色双弧旋转"),
+    MINIMAL_DOTS("三点律动", "三点依次起伏"),
+    TERMINAL_CURSOR("终端光标", "等宽方块光标 ▍ 闪烁"),
+    NONE("关闭", "静态显示")
 }
 
 enum class PostStreamScrollMode(val label: String, val description: String) {
-    STAY_BOTTOM("停留在底部", "输出完成后保持在最新回复末尾"),
-    SCROLL_TO_REPLY_TOP("自动回到回复顶端", "输出完成后平滑滚回本条 AI 回复的开头（手动打断时不打扰）"),
-    NO_EXTRA_SCROLL("不做额外滚动", "输出完成瞬间原地停留，不触发额外滚动")
+    STAY_BOTTOM("停在底部", "结束后停留在回复末尾"),
+    SCROLL_TO_REPLY_TOP("回到回复顶端", "结束后滚回本条回复开头"),
+    NO_EXTRA_SCROLL("原地停留", "结束后不做额外滚动")
 }
 
 enum class ChatBackgroundStyle(
@@ -55,12 +63,12 @@ enum class ChatBackgroundStyle(
     val previewFg: Long,
     val previewBubble: Long
 ) {
-    FOLLOW_THEME("跟随主题", "使用当前配色方案底色", 0xFF1A1C22, 0xFFE6E6EC, 0xFF2B2E38),
-    PURE_BLACK("纯粹纯黑", "OLED 纯黑底色，高对比文字", 0xFF000000, 0xFFF2F2F5, 0xFF1C1C22),
-    HIGH_CONTRAST_DARK("暗夜高对比", "深炭灰底色 + 柔白文字", 0xFF101114, 0xFFF4F5F7, 0xFF1E2026),
-    HIGH_CONTRAST_LIGHT("纸墨高对比", "暖米纸底色 + 深墨黑文字", 0xFFFAF7F0, 0xFF141414, 0xFFECE7DC),
-    SLATE_READER("护眼墨灰", "低蓝光深岩灰，久看不累", 0xFF171B20, 0xFFEAEFF2, 0xFF232930),
-    CUSTOM_IMAGE("自定义图片", "从相册选择图片，支持遮罩与模糊", 0xFF263238, 0xFFF4F5F7, 0xCC1F222A)
+    FOLLOW_THEME("跟随主题", "使用当前主题底色", 0xFF1A1C22, 0xFFE6E6EC, 0xFF2B2E38),
+    PURE_BLACK("纯黑", "OLED 纯黑底色", 0xFF000000, 0xFFF2F2F5, 0xFF1C1C22),
+    HIGH_CONTRAST_DARK("暗夜高对比", "深炭灰底配柔白字", 0xFF101114, 0xFFF4F5F7, 0xFF1E2026),
+    HIGH_CONTRAST_LIGHT("纸墨高对比", "暖米纸底配深墨字", 0xFFFAF7F0, 0xFF141414, 0xFFECE7DC),
+    SLATE_READER("护眼墨灰", "深岩灰低对比阅读底", 0xFF171B20, 0xFFEAEFF2, 0xFF232930),
+    CUSTOM_IMAGE("自定义图片", "从相册选图并调节遮罩", 0xFF263238, 0xFFF4F5F7, 0xCC1F222A)
 }
 
 enum class AppColorPreset(
@@ -71,11 +79,30 @@ enum class AppColorPreset(
     val swatchSurfaceLight: Long
 ) {
     DYNAMIC("动态取色", "跟随系统壁纸", 0xFF5250C4, 0xFF141418, 0xFFF7F7FA),
-    INDIGO("静谧靛蓝", "柔和低饱和日常色", 0xFF6B6CE6, 0xFF13131A, 0xFFF6F6FB),
-    WARM_PAPER("暖纸阅读", "舒适米纸 / 暖灰夜读", 0xFFB87948, 0xFF1A1612, 0xFFF8F3EC),
-    SLATE_INK("深邃墨蓝", "克制编辑感，适合代码", 0xFF5B87B0, 0xFF11161C, 0xFFF2F5F8),
-    SAGE("苔绿护眼", "低对比柔和青灰绿", 0xFF5C8D73, 0xFF121815, 0xFFF2F6F3),
-    DUSK_ROSE("暮光雾紫", "沉静灰粉与晚霞紫", 0xFF9E6B8A, 0xFF191317, 0xFFF8F2F5)
+    INDIGO("静谧靛蓝", "低饱和靛蓝", 0xFF6B6CE6, 0xFF13131A, 0xFFF6F6FB),
+    WARM_PAPER("暖纸阅读", "米纸 / 暖灰", 0xFFB87948, 0xFF1A1612, 0xFFF8F3EC),
+    SLATE_INK("深邃墨蓝", "偏冷灰蓝", 0xFF5B87B0, 0xFF11161C, 0xFFF2F5F8),
+    SAGE("苔绿护眼", "柔和青灰绿", 0xFF5C8D73, 0xFF121815, 0xFFF2F6F3),
+    DUSK_ROSE("暮光雾紫", "灰粉与晚霞紫", 0xFF9E6B8A, 0xFF191317, 0xFFF8F2F5)
+}
+
+enum class HomeShortcutId(val label: String, val defaultShape: M3EShapePreset) {
+    PROVIDERS("服务商", M3EShapePreset.CLOVER_4),
+    ASSISTANTS("角色", M3EShapePreset.COOKIE_9),
+    STATS("统计", M3EShapePreset.ARCH),
+    SETTINGS("设置", M3EShapePreset.SOFT_BURST),
+    SEARCH("搜索", M3EShapePreset.GEM),
+    RESEARCH("研究", M3EShapePreset.SUNNY),
+    SYNC("同步", M3EShapePreset.PILL),
+    BACKUP("备份", M3EShapePreset.COOKIE_6),
+    SEARCH_SETTINGS("联网", M3EShapePreset.SLANTED),
+    FONTS("字体", M3EShapePreset.SQUARE)
+}
+
+enum class HomeShortcutLayout(val label: String, val columns: Int) {
+    ROW_4("每行 4 列", 4),
+    GRID_2("每行 2 列", 2),
+    GRID_3("每行 3 列", 3)
 }
 
 data class CompactPromptPreset(
@@ -200,6 +227,94 @@ class UiPrefs(context: Context) {
 
     private val _pureBlack = MutableStateFlow(prefs.getBoolean(KEY_PURE_BLACK, false))
     val pureBlack: StateFlow<Boolean> = _pureBlack.asStateFlow()
+
+    private val _paletteStyle = MutableStateFlow(
+        runCatching {
+            M3EPaletteStyle.valueOf(prefs.getString(KEY_PALETTE_STYLE, M3EPaletteStyle.EXPRESSIVE.name) ?: M3EPaletteStyle.EXPRESSIVE.name)
+        }.getOrDefault(M3EPaletteStyle.EXPRESSIVE)
+    )
+    val paletteStyle: StateFlow<M3EPaletteStyle> = _paletteStyle.asStateFlow()
+
+    private val _contrastLevel = MutableStateFlow(
+        runCatching {
+            UiContrastLevel.valueOf(prefs.getString(KEY_CONTRAST_LEVEL, UiContrastLevel.STANDARD.name) ?: UiContrastLevel.STANDARD.name)
+        }.getOrDefault(UiContrastLevel.STANDARD)
+    )
+    val contrastLevel: StateFlow<UiContrastLevel> = _contrastLevel.asStateFlow()
+
+    /** 0L means use colorPreset / dynamic wallpaper; non-zero ARGB overrides the seed color directly. */
+    private val _customSeedArgb = MutableStateFlow(prefs.getLong(KEY_CUSTOM_SEED_ARGB, 0L))
+    val customSeedArgb: StateFlow<Long> = _customSeedArgb.asStateFlow()
+
+    private val _defaultAvatarShape = MutableStateFlow(
+        runCatching {
+            M3EShapePreset.valueOf(prefs.getString(KEY_DEFAULT_AVATAR_SHAPE, M3EShapePreset.COOKIE_9.name) ?: M3EShapePreset.COOKIE_9.name)
+        }.getOrDefault(M3EShapePreset.COOKIE_9)
+    )
+    val defaultAvatarShape: StateFlow<M3EShapePreset> = _defaultAvatarShape.asStateFlow()
+
+    private val _uiShapeStyle = MutableStateFlow(
+        runCatching {
+            UiShapeStyle.valueOf(prefs.getString(KEY_UI_SHAPE_STYLE, UiShapeStyle.EXPRESSIVE.name) ?: UiShapeStyle.EXPRESSIVE.name)
+        }.getOrDefault(UiShapeStyle.EXPRESSIVE)
+    )
+    val uiShapeStyle: StateFlow<UiShapeStyle> = _uiShapeStyle.asStateFlow()
+
+    private val _expressiveMotion = MutableStateFlow(prefs.getBoolean(KEY_EXPRESSIVE_MOTION, true))
+    val expressiveMotion: StateFlow<Boolean> = _expressiveMotion.asStateFlow()
+
+    private val _assistantDynamicColor = MutableStateFlow(prefs.getBoolean(KEY_ASSISTANT_DYNAMIC_COLOR, false))
+    val assistantDynamicColor: StateFlow<Boolean> = _assistantDynamicColor.asStateFlow()
+
+    private val _assistantShapeOverrides = MutableStateFlow(
+        decodeShapeOverrides(prefs.getString(KEY_ASSISTANT_SHAPE_OVERRIDES, "").orEmpty())
+    )
+    val assistantShapeOverrides: StateFlow<Map<String, M3EShapePreset>> = _assistantShapeOverrides.asStateFlow()
+
+    private val _settingsIconStyle = MutableStateFlow(
+        runCatching {
+            SettingsIconStyle.valueOf(
+                prefs.getString(KEY_SETTINGS_ICON_STYLE, SettingsIconStyle.UNIFIED_TONAL.name)
+                    ?: SettingsIconStyle.UNIFIED_TONAL.name
+            )
+        }.getOrDefault(SettingsIconStyle.UNIFIED_TONAL)
+    )
+    val settingsIconStyle: StateFlow<SettingsIconStyle> = _settingsIconStyle.asStateFlow()
+
+    private val _settingsUnifiedShape = MutableStateFlow(
+        runCatching {
+            M3EShapePreset.valueOf(
+                prefs.getString(KEY_SETTINGS_UNIFIED_SHAPE, M3EShapePreset.CIRCLE.name)
+                    ?: M3EShapePreset.CIRCLE.name
+            )
+        }.getOrDefault(M3EShapePreset.CIRCLE)
+    )
+    val settingsUnifiedShape: StateFlow<M3EShapePreset> = _settingsUnifiedShape.asStateFlow()
+
+    private val _homeShortcutShapes = MutableStateFlow(
+        decodeHomeShortcutShapes(prefs.getString(KEY_HOME_SHORTCUT_SHAPES, "").orEmpty())
+    )
+    val homeShortcutShapes: StateFlow<List<M3EShapePreset>> = _homeShortcutShapes.asStateFlow()
+
+    private val _homeShortcuts = MutableStateFlow(
+        decodeHomeShortcuts(prefs.getString(KEY_HOME_SHORTCUT_IDS, "").orEmpty())
+    )
+    val homeShortcuts: StateFlow<List<HomeShortcutId>> = _homeShortcuts.asStateFlow()
+
+    private val _homeShortcutLayout = MutableStateFlow(
+        runCatching {
+            HomeShortcutLayout.valueOf(
+                prefs.getString(KEY_HOME_SHORTCUT_LAYOUT, HomeShortcutLayout.ROW_4.name)
+                    ?: HomeShortcutLayout.ROW_4.name
+            )
+        }.getOrDefault(HomeShortcutLayout.ROW_4)
+    )
+    val homeShortcutLayout: StateFlow<HomeShortcutLayout> = _homeShortcutLayout.asStateFlow()
+
+    private val _homeShortcutShapeMap = MutableStateFlow(
+        decodeShortcutShapeMap(prefs.getString(KEY_HOME_SHORTCUT_SHAPE_MAP, "").orEmpty())
+    )
+    val homeShortcutShapeMap: StateFlow<Map<HomeShortcutId, M3EShapePreset>> = _homeShortcutShapeMap.asStateFlow()
 
     private val _haptics = MutableStateFlow(prefs.getBoolean(KEY_HAPTICS, true))
     val haptics: StateFlow<Boolean> = _haptics.asStateFlow()
@@ -685,6 +800,145 @@ class UiPrefs(context: Context) {
         prefs.edit().putString(KEY_REMOTE_MCP_TOOL, clean).apply()
     }
 
+    fun setPaletteStyle(style: M3EPaletteStyle) {
+        _paletteStyle.value = style
+        prefs.edit().putString(KEY_PALETTE_STYLE, style.name).apply()
+    }
+
+    fun setContrastLevel(level: UiContrastLevel) {
+        _contrastLevel.value = level
+        prefs.edit().putString(KEY_CONTRAST_LEVEL, level.name).apply()
+    }
+
+    fun setCustomSeedArgb(argb: Long) {
+        _customSeedArgb.value = argb
+        prefs.edit().putLong(KEY_CUSTOM_SEED_ARGB, argb).apply()
+    }
+
+    fun setDefaultAvatarShape(preset: M3EShapePreset) {
+        _defaultAvatarShape.value = preset
+        prefs.edit().putString(KEY_DEFAULT_AVATAR_SHAPE, preset.name).apply()
+    }
+
+    fun setUiShapeStyle(style: UiShapeStyle) {
+        _uiShapeStyle.value = style
+        prefs.edit().putString(KEY_UI_SHAPE_STYLE, style.name).apply()
+    }
+
+    fun setExpressiveMotion(enabled: Boolean) {
+        _expressiveMotion.value = enabled
+        prefs.edit().putBoolean(KEY_EXPRESSIVE_MOTION, enabled).apply()
+    }
+
+    fun setAssistantDynamicColor(enabled: Boolean) {
+        _assistantDynamicColor.value = enabled
+        prefs.edit().putBoolean(KEY_ASSISTANT_DYNAMIC_COLOR, enabled).apply()
+    }
+
+    fun setAssistantShapeOverride(assistantId: String, preset: M3EShapePreset?) {
+        val updated = _assistantShapeOverrides.value.toMutableMap()
+        if (preset == null) updated.remove(assistantId) else updated[assistantId] = preset
+        _assistantShapeOverrides.value = updated
+        val encoded = runCatching {
+            Json.encodeToString(updated.mapValues { it.value.name })
+        }.getOrDefault("")
+        prefs.edit().putString(KEY_ASSISTANT_SHAPE_OVERRIDES, encoded).apply()
+    }
+
+    fun setSettingsIconStyle(style: SettingsIconStyle) {
+        _settingsIconStyle.value = style
+        prefs.edit().putString(KEY_SETTINGS_ICON_STYLE, style.name).apply()
+    }
+
+    fun setSettingsUnifiedShape(preset: M3EShapePreset) {
+        _settingsUnifiedShape.value = preset
+        prefs.edit().putString(KEY_SETTINGS_UNIFIED_SHAPE, preset.name).apply()
+    }
+
+    fun setHomeShortcutShape(index: Int, preset: M3EShapePreset) {
+        if (index !in 0..3) return
+        val updated = _homeShortcutShapes.value.toMutableList()
+        while (updated.size < 4) updated.add(DEFAULT_HOME_SHORTCUT_SHAPES[updated.size])
+        updated[index] = preset
+        _homeShortcutShapes.value = updated.toList()
+        val encoded = updated.joinToString(",") { it.name }
+        prefs.edit().putString(KEY_HOME_SHORTCUT_SHAPES, encoded).apply()
+    }
+
+    private fun decodeHomeShortcutShapes(raw: String): List<M3EShapePreset> {
+        if (raw.isBlank()) return DEFAULT_HOME_SHORTCUT_SHAPES
+        val parts = raw.split(",").mapNotNull { name ->
+            runCatching { M3EShapePreset.valueOf(name.trim()) }.getOrNull()
+        }
+        return if (parts.size == 4) parts else DEFAULT_HOME_SHORTCUT_SHAPES
+    }
+
+    fun setHomeShortcuts(items: List<HomeShortcutId>) {
+        val cleaned = items.distinct().take(8).ifEmpty { DEFAULT_HOME_SHORTCUT_IDS }
+        _homeShortcuts.value = cleaned
+        prefs.edit().putString(KEY_HOME_SHORTCUT_IDS, cleaned.joinToString(",") { it.name }).apply()
+    }
+
+    fun setHomeShortcutLayout(layout: HomeShortcutLayout) {
+        _homeShortcutLayout.value = layout
+        prefs.edit().putString(KEY_HOME_SHORTCUT_LAYOUT, layout.name).apply()
+    }
+
+    fun setShortcutShape(id: HomeShortcutId, preset: M3EShapePreset) {
+        val updated = _homeShortcutShapeMap.value.toMutableMap()
+        updated[id] = preset
+        _homeShortcutShapeMap.value = updated
+        val encoded = runCatching {
+            Json.encodeToString(updated.mapKeys { it.key.name }.mapValues { it.value.name })
+        }.getOrDefault("")
+        prefs.edit().putString(KEY_HOME_SHORTCUT_SHAPE_MAP, encoded).apply()
+    }
+
+    fun cycleShortcutShape(id: HomeShortcutId): M3EShapePreset {
+        val current = _homeShortcutShapeMap.value[id] ?: id.defaultShape
+        val all = M3EShapePreset.entries
+        val next = all[(all.indexOf(current) + 1) % all.size]
+        setShortcutShape(id, next)
+        return next
+    }
+
+    private fun decodeHomeShortcuts(raw: String): List<HomeShortcutId> {
+        if (raw.isBlank()) return DEFAULT_HOME_SHORTCUT_IDS
+        val parsed = raw.split(",").mapNotNull { name ->
+            runCatching { HomeShortcutId.valueOf(name.trim()) }.getOrNull()
+        }.distinct().take(8)
+        return parsed.ifEmpty { DEFAULT_HOME_SHORTCUT_IDS }
+    }
+
+    private fun decodeShortcutShapeMap(raw: String): Map<HomeShortcutId, M3EShapePreset> {
+        val base = HomeShortcutId.entries.associateWith { it.defaultShape }.toMutableMap()
+        // Migrate legacy 4-slot shapes if map has not been written yet
+        if (raw.isBlank()) {
+            val legacy = _homeShortcutShapes.value
+            DEFAULT_HOME_SHORTCUT_IDS.forEachIndexed { idx, id ->
+                legacy.getOrNull(idx)?.let { base[id] = it }
+            }
+            return base
+        }
+        runCatching {
+            Json.decodeFromString<Map<String, String>>(raw).forEach { (k, v) ->
+                val id = runCatching { HomeShortcutId.valueOf(k) }.getOrNull()
+                val shape = runCatching { M3EShapePreset.valueOf(v) }.getOrNull()
+                if (id != null && shape != null) base[id] = shape
+            }
+        }
+        return base
+    }
+
+    private fun decodeShapeOverrides(raw: String): Map<String, M3EShapePreset> {
+        if (raw.isBlank()) return emptyMap()
+        return runCatching {
+            Json.decodeFromString<Map<String, String>>(raw).mapNotNull { (k, v) ->
+                runCatching { M3EShapePreset.valueOf(v) }.getOrNull()?.let { k to it }
+            }.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
     fun snapshotOcbPrefs(): dev.onlychat.app.data.backup.OcbPrefsRecord =
         dev.onlychat.app.data.backup.OcbPrefsRecord(
             themeMode = _themeMode.value.name,
@@ -791,5 +1045,31 @@ class UiPrefs(context: Context) {
         const val KEY_CHAT_BG_DIM = "chat_bg_dim"
         const val KEY_CHAT_BG_BLUR = "chat_bg_blur"
         const val KEY_SEARCH_HISTORY = "search_history"
+        const val KEY_PALETTE_STYLE = "m3e_palette_style"
+        const val KEY_CONTRAST_LEVEL = "m3e_contrast_level"
+        const val KEY_CUSTOM_SEED_ARGB = "m3e_custom_seed_argb"
+        const val KEY_DEFAULT_AVATAR_SHAPE = "m3e_default_avatar_shape"
+        const val KEY_UI_SHAPE_STYLE = "m3e_ui_shape_style"
+        const val KEY_EXPRESSIVE_MOTION = "m3e_expressive_motion"
+        const val KEY_ASSISTANT_DYNAMIC_COLOR = "m3e_assistant_dynamic_color"
+        const val KEY_ASSISTANT_SHAPE_OVERRIDES = "m3e_assistant_shape_overrides"
+        const val KEY_SETTINGS_ICON_STYLE = "m3e_settings_icon_style"
+        const val KEY_SETTINGS_UNIFIED_SHAPE = "m3e_settings_unified_shape"
+        const val KEY_HOME_SHORTCUT_SHAPES = "m3e_home_shortcut_shapes"
+        const val KEY_HOME_SHORTCUT_IDS = "m3e_home_shortcut_ids"
+        const val KEY_HOME_SHORTCUT_LAYOUT = "m3e_home_shortcut_layout"
+        const val KEY_HOME_SHORTCUT_SHAPE_MAP = "m3e_home_shortcut_shape_map"
+        val DEFAULT_HOME_SHORTCUT_IDS = listOf(
+            HomeShortcutId.PROVIDERS,
+            HomeShortcutId.ASSISTANTS,
+            HomeShortcutId.STATS,
+            HomeShortcutId.SETTINGS
+        )
+        val DEFAULT_HOME_SHORTCUT_SHAPES = listOf(
+            M3EShapePreset.CLOVER_4,
+            M3EShapePreset.COOKIE_9,
+            M3EShapePreset.ARCH,
+            M3EShapePreset.SOFT_BURST
+        )
     }
 }

@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -30,14 +31,16 @@ sealed interface FontSourceSpec {
         val boldUrl: String? = null
     ) : FontSourceSpec
 
-    /** Official GitHub Release `.7z` archive from which only Regular + Bold `.ttf` entries are extracted. */
+    /** Official GitHub Release `.7z` archive from which Regular + optional SemiBold + Bold `.ttf` entries are extracted. */
     data class SevenZArchive(
         val archiveUrl: String,
         val archiveName: String,
         val regularEntryName: String,
         val regularFileName: String,
         val boldEntryName: String,
-        val boldFileName: String
+        val boldFileName: String,
+        val semiBoldEntryName: String? = null,
+        val semiBoldFileName: String? = null
     ) : FontSourceSpec
 }
 
@@ -49,6 +52,7 @@ data class FontPack(
     val supportsNativeBold: Boolean,
     val supportsOpenTypeChws: Boolean,
     val supportsLigatures: Boolean = false,
+    val isVariableFont: Boolean = false,
     val approxSizeLabel: String,
     val licenseLabel: String,
     val recommended: Boolean = false,
@@ -58,6 +62,12 @@ data class FontPack(
         get() = when (val s = source) {
             is FontSourceSpec.DirectFiles -> s.regularFileName
             is FontSourceSpec.SevenZArchive -> s.regularFileName
+        }
+
+    val semiBoldFileName: String?
+        get() = when (val s = source) {
+            is FontSourceSpec.DirectFiles -> null
+            is FontSourceSpec.SevenZArchive -> s.semiBoldFileName
         }
 
     val boldFileName: String?
@@ -76,14 +86,31 @@ object FontPackCatalog {
     private const val SARASA_BASE =
         "https://github.com/be5invis/Sarasa-Gothic/releases/download/v$SARASA_VERSION"
 
-    val SARASA_UI_SC = FontPack(
-        id = "sarasa_ui_sc",
-        displayName = "更纱黑体 UI SC",
-        subtitle = "Sarasa UI SC · 真粗体 + 窄标点 + OpenType 标点挤压",
+    val SOURCE_HAN_SANS_SC_VF = FontPack(
+        id = "noto_sans_sc_vf",
+        displayName = "思源黑体 SC 可变版 (VF)",
+        subtitle = "100–900 无级字重 · 标点挤压",
         track = FontTrack.UI,
         supportsNativeBold = true,
         supportsOpenTypeChws = true,
-        approxSizeLabel = "下载约 46 MB",
+        isVariableFont = true,
+        approxSizeLabel = "约 18 MB",
+        licenseLabel = "SIL OFL-1.1",
+        recommended = true,
+        source = FontSourceSpec.DirectFiles(
+            regularFileName = "NotoSansSC-VF.ttf",
+            regularUrl = "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/Variable/TTF/Subset/NotoSansSC-VF.ttf"
+        )
+    )
+
+    val SARASA_UI_SC = FontPack(
+        id = "sarasa_ui_sc",
+        displayName = "更纱黑体 UI SC",
+        subtitle = "400 / 600 / 700 字重 · 窄标点与标点挤压",
+        track = FontTrack.UI,
+        supportsNativeBold = true,
+        supportsOpenTypeChws = true,
+        approxSizeLabel = "约 46 MB",
         licenseLabel = "SIL OFL-1.1",
         recommended = true,
         source = FontSourceSpec.SevenZArchive(
@@ -91,6 +118,8 @@ object FontPackCatalog {
             archiveName = "SarasaUiSC-TTF-Unhinted-$SARASA_VERSION.7z",
             regularEntryName = "SarasaUiSC-Regular.ttf",
             regularFileName = "SarasaUiSC-Regular.ttf",
+            semiBoldEntryName = "SarasaUiSC-SemiBold.ttf",
+            semiBoldFileName = "SarasaUiSC-SemiBold.ttf",
             boldEntryName = "SarasaUiSC-Bold.ttf",
             boldFileName = "SarasaUiSC-Bold.ttf"
         )
@@ -99,12 +128,12 @@ object FontPackCatalog {
     val SARASA_MONO_SC_CODE = FontPack(
         id = "sarasa_mono_sc",
         displayName = "更纱等宽黑体 SC",
-        subtitle = "Sarasa Mono SC · 严格 2:1 中西文等宽 + 代码连字 + 真粗体",
+        subtitle = "2:1 中西文等宽 · 编程连字",
         track = FontTrack.CODE,
         supportsNativeBold = true,
         supportsOpenTypeChws = true,
         supportsLigatures = true,
-        approxSizeLabel = "下载约 48 MB",
+        approxSizeLabel = "约 48 MB",
         licenseLabel = "SIL OFL-1.1",
         recommended = true,
         source = FontSourceSpec.SevenZArchive(
@@ -112,6 +141,8 @@ object FontPackCatalog {
             archiveName = "SarasaMonoSC-TTF-Unhinted-$SARASA_VERSION.7z",
             regularEntryName = "SarasaMonoSC-Regular.ttf",
             regularFileName = "SarasaMonoSC-Regular.ttf",
+            semiBoldEntryName = "SarasaMonoSC-SemiBold.ttf",
+            semiBoldFileName = "SarasaMonoSC-SemiBold.ttf",
             boldEntryName = "SarasaMonoSC-Bold.ttf",
             boldFileName = "SarasaMonoSC-Bold.ttf"
         )
@@ -181,7 +212,7 @@ object FontPackCatalog {
         )
     )
 
-    val UI_PACKS = listOf(SARASA_UI_SC, SOURCE_HAN_SANS_SC, WQY_MICROHEI, WQY_ZENHEI)
+    val UI_PACKS = listOf(SOURCE_HAN_SANS_SC_VF, SARASA_UI_SC, SOURCE_HAN_SANS_SC, WQY_MICROHEI, WQY_ZENHEI)
     val CODE_PACKS = listOf(SARASA_MONO_SC_CODE, SOURCE_HAN_MONO_SC)
     val ALL_PACKS = UI_PACKS + CODE_PACKS
 
@@ -236,6 +267,7 @@ object FontManager {
             } else {
                 FontPackCatalog.findById(id)?.let { pack ->
                     keepFiles.add(pack.regularFileName)
+                    pack.semiBoldFileName?.let { keepFiles.add(it) }
                     pack.boldFileName?.let { keepFiles.add(it) }
                 }
             }
@@ -267,17 +299,49 @@ object FontManager {
 
         val pack = FontPackCatalog.findById(fontId) ?: return fallback
         val regFile = resolveFontFile(context, pack.regularFileName) ?: return fallback
+        if (pack.isVariableFont) {
+            val weights = listOf(
+                FontWeight.Light,
+                FontWeight.Normal,
+                FontWeight.Medium,
+                FontWeight.SemiBold,
+                FontWeight.Bold,
+                FontWeight.ExtraBold,
+                FontWeight.Black
+            )
+            return runCatching {
+                FontFamily(
+                    weights.map { w ->
+                        Font(
+                            file = regFile,
+                            weight = w,
+                            variationSettings = FontVariation.Settings(FontVariation.weight(w.weight))
+                        )
+                    }
+                )
+            }.getOrDefault(fallback)
+        }
+        val semiBoldFile = resolveFontFile(context, pack.semiBoldFileName)
         val boldFile = resolveFontFile(context, pack.boldFileName)
         return runCatching {
-            if (boldFile != null) {
-                FontFamily(
+            when {
+                semiBoldFile != null && boldFile != null -> FontFamily(
+                    Font(file = regFile, weight = FontWeight.Normal),
+                    Font(file = regFile, weight = FontWeight.Medium),
+                    Font(file = semiBoldFile, weight = FontWeight.SemiBold),
+                    Font(file = boldFile, weight = FontWeight.Bold),
+                    Font(file = boldFile, weight = FontWeight.ExtraBold),
+                    Font(file = boldFile, weight = FontWeight.Black)
+                )
+                boldFile != null -> FontFamily(
                     Font(file = regFile, weight = FontWeight.Normal),
                     Font(file = regFile, weight = FontWeight.Medium),
                     Font(file = boldFile, weight = FontWeight.SemiBold),
-                    Font(file = boldFile, weight = FontWeight.Bold)
+                    Font(file = boldFile, weight = FontWeight.Bold),
+                    Font(file = boldFile, weight = FontWeight.ExtraBold),
+                    Font(file = boldFile, weight = FontWeight.Black)
                 )
-            } else {
-                FontFamily(Font(file = regFile, weight = FontWeight.Normal))
+                else -> FontFamily(Font(file = regFile, weight = FontWeight.Normal))
             }
         }.getOrDefault(fallback)
     }
@@ -351,10 +415,12 @@ object FontManager {
                             rangeEnd = 0.78f,
                             onProgress = onProgress
                         )
-                        onProgress(FontDownloadProgress(0.82f, "正在解压 Regular 与 Bold 字重…"))
+                        onProgress(FontDownloadProgress(0.82f, "正在解压字重文件…"))
                         val regTemp = File(dir, "${src.regularFileName}.tmp")
+                        val semiBoldTemp = src.semiBoldFileName?.let { File(dir, "$it.tmp") }
                         val boldTemp = File(dir, "${src.boldFileName}.tmp")
                         var gotReg = false
+                        var gotSemiBold = false
                         var gotBold = false
 
                         SevenZFile.builder().setFile(tempArchive).get().use { archive ->
@@ -367,22 +433,35 @@ object FontManager {
                                         extractEntry(archive, regTemp)
                                         gotReg = true
                                     }
+                                    src.semiBoldEntryName != null && semiBoldTemp != null &&
+                                        baseName.equals(src.semiBoldEntryName, ignoreCase = true) -> {
+                                        extractEntry(archive, semiBoldTemp)
+                                        gotSemiBold = true
+                                    }
                                     baseName.equals(src.boldEntryName, ignoreCase = true) -> {
                                         extractEntry(archive, boldTemp)
                                         gotBold = true
                                     }
                                 }
-                                if (gotReg && gotBold) break
+                                val needSemi = src.semiBoldEntryName != null
+                                if (gotReg && gotBold && (!needSemi || gotSemiBold)) break
                             }
                         }
 
                         if (!gotReg || !gotBold) {
                             regTemp.delete()
+                            semiBoldTemp?.delete()
                             boldTemp.delete()
                             error("压缩包中未找到预期的 Regular / Bold 字体文件")
                         }
                         onProgress(FontDownloadProgress(0.94f, "正在校验字重文件…"))
                         validateAndCommit(regTemp, File(dir, src.regularFileName))
+                        if (gotSemiBold && semiBoldTemp != null && src.semiBoldFileName != null) {
+                            runCatching { validateAndCommit(semiBoldTemp, File(dir, src.semiBoldFileName)) }
+                                .onFailure { semiBoldTemp.delete() }
+                        } else {
+                            semiBoldTemp?.delete()
+                        }
                         validateAndCommit(boldTemp, File(dir, src.boldFileName))
                     } finally {
                         if (tempArchive.exists()) tempArchive.delete()

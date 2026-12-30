@@ -4,7 +4,8 @@ import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -13,6 +14,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -28,6 +30,10 @@ private val IndigoLightColors = lightColorScheme(
     secondary = Color(0xFF5C5D72),
     secondaryContainer = Color(0xFFE2E2F5),
     onSecondaryContainer = Color(0xFF1A1B2C),
+    tertiary = Color(0xFF7D4E6E),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFFAD8EC),
+    onTertiaryContainer = Color(0xFF311027),
     background = Color(0xFFF8F8FC),
     surface = Color(0xFFF8F8FC),
     surfaceContainerLowest = Color(0xFFFFFFFF),
@@ -46,6 +52,10 @@ private val IndigoDarkColors = darkColorScheme(
     secondary = Color(0xFFC4C4DA),
     secondaryContainer = Color(0xFF3A3B4E),
     onSecondaryContainer = Color(0xFFE2E2F5),
+    tertiary = Color(0xFFECB5D7),
+    onTertiary = Color(0xFF49223C),
+    tertiaryContainer = Color(0xFF633754),
+    onTertiaryContainer = Color(0xFFFAD8EC),
     background = Color(0xFF121218),
     surface = Color(0xFF121218),
     surfaceContainerLowest = Color(0xFF0D0D12),
@@ -64,6 +74,10 @@ private val WarmPaperLightColors = lightColorScheme(
     secondary = Color(0xFF726254),
     secondaryContainer = Color(0xFFEDE2D8),
     onSecondaryContainer = Color(0xFF291D14),
+    tertiary = Color(0xFF536E57),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFD5EBD6),
+    onTertiaryContainer = Color(0xFF112615),
     background = Color(0xFFF8F3EC),
     surface = Color(0xFFF8F3EC),
     surfaceContainerLowest = Color(0xFFFDFBF8),
@@ -84,6 +98,10 @@ private val WarmPaperDarkColors = darkColorScheme(
     secondary = Color(0xFFC9B8A8),
     secondaryContainer = Color(0xFF42362C),
     onSecondaryContainer = Color(0xFFEDE2D8),
+    tertiary = Color(0xFFB3D1B6),
+    onTertiary = Color(0xFF253B28),
+    tertiaryContainer = Color(0xFF3A543E),
+    onTertiaryContainer = Color(0xFFD5EBD6),
     background = Color(0xFF171411),
     surface = Color(0xFF171411),
     surfaceContainerLowest = Color(0xFF110F0C),
@@ -104,6 +122,10 @@ private val SlateInkLightColors = lightColorScheme(
     secondary = Color(0xFF546372),
     secondaryContainer = Color(0xFFDCE5EE),
     onSecondaryContainer = Color(0xFF16212C),
+    tertiary = Color(0xFF6B538C),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFECDCFF),
+    onTertiaryContainer = Color(0xFF251240),
     background = Color(0xFFF4F6F9),
     surface = Color(0xFFF4F6F9),
     surfaceContainerLowest = Color(0xFFFFFFFF),
@@ -124,6 +146,10 @@ private val SlateInkDarkColors = darkColorScheme(
     secondary = Color(0xFFB6C6D6),
     secondaryContainer = Color(0xFF323E4B),
     onSecondaryContainer = Color(0xFFDCE5EE),
+    tertiary = Color(0xFFD4BBF6),
+    onTertiary = Color(0xFF3A2558),
+    tertiaryContainer = Color(0xFF523C71),
+    onTertiaryContainer = Color(0xFFECDCFF),
     background = Color(0xFF10151B),
     surface = Color(0xFF10151B),
     surfaceContainerLowest = Color(0xFF0B0F14),
@@ -144,6 +170,10 @@ private val SageLightColors = lightColorScheme(
     secondary = Color(0xFF53635A),
     secondaryContainer = Color(0xFFDCE6E0),
     onSecondaryContainer = Color(0xFF16221B),
+    tertiary = Color(0xFF8C5E3C),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFF6DFCE),
+    onTertiaryContainer = Color(0xFF331C08),
     background = Color(0xFFF3F6F4),
     surface = Color(0xFFF3F6F4),
     surfaceContainerLowest = Color(0xFFFFFFFF),
@@ -164,6 +194,10 @@ private val SageDarkColors = darkColorScheme(
     secondary = Color(0xFFB5C7BD),
     secondaryContainer = Color(0xFF313F37),
     onSecondaryContainer = Color(0xFFDCE6E0),
+    tertiary = Color(0xFFE3B997),
+    onTertiary = Color(0xFF472A12),
+    tertiaryContainer = Color(0xFF624024),
+    onTertiaryContainer = Color(0xFFF6DFCE),
     background = Color(0xFF111613),
     surface = Color(0xFF111613),
     surfaceContainerLowest = Color(0xFF0C100E),
@@ -184,6 +218,10 @@ private val DuskRoseLightColors = lightColorScheme(
     secondary = Color(0xFF6B5964),
     secondaryContainer = Color(0xFFEBDFE6),
     onSecondaryContainer = Color(0xFF251820),
+    tertiary = Color(0xFF49697D),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFCDE5F7),
+    onTertiaryContainer = Color(0xFF0A2433),
     background = Color(0xFFF7F2F5),
     surface = Color(0xFFF7F2F5),
     surfaceContainerLowest = Color(0xFFFFFFFF),
@@ -204,6 +242,10 @@ private val DuskRoseDarkColors = darkColorScheme(
     secondary = Color(0xFFCBB8C3),
     secondaryContainer = Color(0xFF3E333A),
     onSecondaryContainer = Color(0xFFEBDFE6),
+    tertiary = Color(0xFFAACBE0),
+    onTertiary = Color(0xFF1B3546),
+    tertiaryContainer = Color(0xFF314D5F),
+    onTertiaryContainer = Color(0xFFCDE5F7),
     background = Color(0xFF161215),
     surface = Color(0xFF161215),
     surfaceContainerLowest = Color(0xFF100D0F),
@@ -241,11 +283,23 @@ fun resolveDarkTheme(themeMode: ThemeMode): Boolean = when (themeMode) {
     ThemeMode.DARK -> true
 }
 
+val LocalDefaultAvatarShape = staticCompositionLocalOf { M3EShapePreset.COOKIE_9 }
+val LocalAssistantShapeOverrides = staticCompositionLocalOf<Map<String, M3EShapePreset>> { emptyMap() }
+val LocalUiShapeStyle = staticCompositionLocalOf { UiShapeStyle.EXPRESSIVE }
+
 @Composable
 fun OnlyChatTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     colorPreset: AppColorPreset = AppColorPreset.DYNAMIC,
     pureBlack: Boolean = false,
+    paletteStyle: M3EPaletteStyle = M3EPaletteStyle.EXPRESSIVE,
+    contrastLevel: UiContrastLevel = UiContrastLevel.STANDARD,
+    customSeedArgb: Long = 0L,
+    overrideSeedColor: Color? = null,
+    defaultAvatarShape: M3EShapePreset = M3EShapePreset.COOKIE_9,
+    assistantShapeOverrides: Map<String, M3EShapePreset> = emptyMap(),
+    uiShapeStyle: UiShapeStyle = UiShapeStyle.EXPRESSIVE,
+    expressiveMotion: Boolean = true,
     fontFamily: FontFamily = FontFamily.Default,
     codeFontFamily: FontFamily = FontFamily.Monospace,
     typographyOptions: TypographyOptions = TypographyOptions(),
@@ -253,33 +307,75 @@ fun OnlyChatTheme(
 ) {
     val darkTheme = resolveDarkTheme(themeMode)
     val context = LocalContext.current
-    val baseScheme = when (colorPreset) {
-        AppColorPreset.DYNAMIC -> {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-            } else {
-                if (darkTheme) IndigoDarkColors else IndigoLightColors
+
+    // Resolve the effective HCT seed color:
+    // 1. Optional per-screen seed override (e.g. per-assistant avatar dynamic tint)
+    // 2. Explicit user-picked seed color (customSeedArgb != 0L)
+    // 3. System wallpaper dynamic primary seed on Android 12+ when colorPreset == DYNAMIC
+    // 4. Preset's seed color
+    val dynamicSystemScheme = if (colorPreset == AppColorPreset.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    } else null
+
+    val colorScheme = remember(
+        darkTheme,
+        colorPreset,
+        pureBlack,
+        paletteStyle,
+        contrastLevel,
+        customSeedArgb,
+        overrideSeedColor,
+        dynamicSystemScheme
+    ) {
+        val effectiveSeed: Color? = when {
+            overrideSeedColor != null -> overrideSeedColor
+            customSeedArgb != 0L -> Color(customSeedArgb)
+            dynamicSystemScheme != null -> {
+                // If user wants standard TonalSpot at Standard contrast, honor native Android dynamic scheme directly;
+                // otherwise re-synthesize wallpaper seed through the chosen M3E HCT PaletteStyle (Expressive/Vibrant/etc.)!
+                if (paletteStyle == M3EPaletteStyle.TONAL_SPOT && contrastLevel == UiContrastLevel.STANDARD) {
+                    null
+                } else {
+                    dynamicSystemScheme.primary
+                }
             }
+            else -> ExpressiveSeedCatalog.seedForPreset(colorPreset)
         }
-        AppColorPreset.INDIGO -> if (darkTheme) IndigoDarkColors else IndigoLightColors
-        AppColorPreset.WARM_PAPER -> if (darkTheme) WarmPaperDarkColors else WarmPaperLightColors
-        AppColorPreset.SLATE_INK -> if (darkTheme) SlateInkDarkColors else SlateInkLightColors
-        AppColorPreset.SAGE -> if (darkTheme) SageDarkColors else SageLightColors
-        AppColorPreset.DUSK_ROSE -> if (darkTheme) DuskRoseDarkColors else DuskRoseLightColors
+
+        if (effectiveSeed != null) {
+            M3EColorEngine.buildColorScheme(
+                seedColor = effectiveSeed,
+                isDark = darkTheme,
+                style = paletteStyle,
+                contrast = contrastLevel,
+                pureBlack = pureBlack
+            )
+        } else {
+            val base = dynamicSystemScheme ?: if (darkTheme) IndigoDarkColors else IndigoLightColors
+            if (darkTheme && pureBlack) base.withPureBlack() else base
+        }
     }
-    val colorScheme = if (darkTheme && pureBlack) baseScheme.withPureBlack() else baseScheme
+
     val typography = remember(fontFamily, typographyOptions.punctuationCompression) {
         buildOnlyChatTypography(fontFamily, typographyOptions)
+    }
+    val shapes = remember(uiShapeStyle) { uiShapeStyle.toMaterialShapes() }
+    val motionScheme = remember(expressiveMotion) {
+        if (expressiveMotion) MotionScheme.expressive() else MotionScheme.standard()
     }
 
     CompositionLocalProvider(
         LocalCodeFontFamily provides codeFontFamily,
-        LocalTypographyOptions provides typographyOptions
+        LocalTypographyOptions provides typographyOptions,
+        LocalDefaultAvatarShape provides defaultAvatarShape,
+        LocalAssistantShapeOverrides provides assistantShapeOverrides,
+        LocalUiShapeStyle provides uiShapeStyle
     ) {
-        MaterialTheme(
+        MaterialExpressiveTheme(
             colorScheme = colorScheme,
+            motionScheme = motionScheme,
             typography = typography,
-            shapes = OnlyChatShapes,
+            shapes = shapes,
             content = content
         )
     }

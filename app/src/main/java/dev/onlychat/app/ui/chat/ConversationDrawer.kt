@@ -1,5 +1,11 @@
 package dev.onlychat.app.ui.chat
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -29,8 +35,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,6 +47,8 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SplitButtonDefaults
+import androidx.compose.material3.SplitButtonLayout
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -58,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,9 +73,14 @@ import androidx.compose.ui.unit.dp
 import dev.onlychat.app.R
 import dev.onlychat.app.data.db.AssistantEntity
 import dev.onlychat.app.data.db.ConversationSummary
+import dev.onlychat.app.ui.common.OnlyChatDropdownMenu
+import dev.onlychat.app.ui.common.OnlyChatMenuItem
 import dev.onlychat.app.ui.common.RoleAvatar
 import dev.onlychat.app.ui.common.rememberHaptics
 import dev.onlychat.app.ui.markdown.FormattedTitleText
+import dev.onlychat.app.ui.theme.M3EShapePreset
+import dev.onlychat.app.ui.theme.Motion
+import dev.onlychat.app.ui.theme.SemanticIconMedallion
 import java.util.Calendar
 
 private enum class DateBucket(val label: String) {
@@ -182,7 +195,8 @@ fun ConversationDrawerContent(
                         RoleAvatar(
                             name = activeAssistant?.name ?: "默认助手",
                             avatarPath = activeAssistant?.avatarPath,
-                            size = 28.dp
+                            assistantId = activeAssistant?.id,
+                            size = 30.dp
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
@@ -210,61 +224,147 @@ fun ConversationDrawerContent(
                     }
                 }
 
-                Row(
+                var newChatMenuExpanded by remember { mutableStateOf(false) }
+                val chevronRotation by animateFloatAsState(
+                    targetValue = if (newChatMenuExpanded) 180f else 0f,
+                    animationSpec = Motion.expressiveFast(),
+                    label = "newChatChevron"
+                )
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    ExtendedFloatingActionButton(
-                        onClick = {
-                            haptics.confirm()
-                            onNewConversation()
+                    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+                    SplitButtonLayout(
+                        modifier = Modifier.fillMaxWidth(),
+                        leadingButton = {
+                            SplitButtonDefaults.TonalLeadingButton(
+                                onClick = {
+                                    newChatMenuExpanded = false
+                                    haptics.confirm()
+                                    onNewConversation()
+                                },
+                                modifier = Modifier.width(214.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_edit_square),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "新对话",
+                                    style = MaterialTheme.typography.labelLargeEmphasized,
+                                    maxLines = 1
+                                )
+                            }
                         },
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        elevation = FloatingActionButtonDefaults.elevation(
-                            defaultElevation = 0.dp,
-                            pressedElevation = 0.dp
-                        ),
-                        shape = RoundedCornerShape(16.dp),
-                        icon = {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_edit_square),
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        },
-                        text = { Text("新对话", maxLines = 1) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(46.dp)
+                        trailingButton = {
+                            SplitButtonDefaults.TonalTrailingButton(
+                                checked = newChatMenuExpanded,
+                                onCheckedChange = {
+                                    haptics.tick()
+                                    newChatMenuExpanded = it
+                                }
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_expand_more),
+                                    contentDescription = "更多新建方式",
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .graphicsLayer { rotationZ = chevronRotation }
+                                )
+                            }
+                        }
                     )
-                    Surface(
-                        onClick = {
-                            haptics.confirm()
-                            onNewResearchConversation()
-                        },
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
-                        modifier = Modifier.height(46.dp)
+                    // Smooth inline spring-animated M3E action capsule (replaces sharp jutting square DropdownMenu)
+                    AnimatedVisibility(
+                        visible = newChatMenuExpanded,
+                        enter = expandVertically(Motion.expressiveFast()) + fadeIn(Motion.effectsFast()),
+                        exit = shrinkVertically(Motion.expressiveFast()) + fadeOut(Motion.effectsFast())
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_public),
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "研究",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                maxLines = 1
-                            )
+                            Surface(
+                                onClick = {
+                                    newChatMenuExpanded = false
+                                    haptics.confirm()
+                                    onNewResearchConversation()
+                                },
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    SemanticIconMedallion(
+                                        iconRes = R.drawable.ic_public,
+                                        shapePreset = M3EShapePreset.SUNNY,
+                                        containerColor = MaterialTheme.colorScheme.tertiary,
+                                        contentColor = MaterialTheme.colorScheme.onTertiary,
+                                        size = 28.dp,
+                                        iconSize = 15.dp
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "深度研究",
+                                            style = MaterialTheme.typography.labelLargeEmphasized,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = "多步联网查证",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.78f),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                            Surface(
+                                onClick = {
+                                    newChatMenuExpanded = false
+                                    haptics.confirm()
+                                    onNewConversation()
+                                },
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    SemanticIconMedallion(
+                                        iconRes = R.drawable.ic_edit_square,
+                                        shapePreset = M3EShapePreset.CLOVER_4,
+                                        containerColor = MaterialTheme.colorScheme.secondary,
+                                        contentColor = MaterialTheme.colorScheme.onSecondary,
+                                        size = 28.dp,
+                                        iconSize = 15.dp
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "普通空白",
+                                            style = MaterialTheme.typography.labelLargeEmphasized,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = "标准纯粹对话",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -792,82 +892,51 @@ private fun DrawerConversationRow(
                 }
             }
         }
-        DropdownMenu(
+        OnlyChatDropdownMenu(
             expanded = menuExpanded,
             onDismissRequest = { menuExpanded = false }
         ) {
-            DropdownMenuItem(
-                leadingIcon = {
-                    Icon(
-                        painter = painterResource(
-                            if (summary.isPinned) R.drawable.ic_push_pin_filled else R.drawable.ic_push_pin
-                        ),
-                        contentDescription = null,
-                        modifier = Modifier.size(22.dp)
-                    )
-                },
-                text = { Text(if (summary.isPinned) "取消置顶" else "置顶") },
+            OnlyChatMenuItem(
+                leadingIconRes = if (summary.isPinned) R.drawable.ic_push_pin_filled else R.drawable.ic_push_pin,
+                text = if (summary.isPinned) "取消置顶" else "置顶",
                 onClick = {
                     menuExpanded = false
                     haptics.tick()
                     onTogglePin()
                 }
             )
-            DropdownMenuItem(
-                leadingIcon = {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_edit),
-                        contentDescription = null,
-                        modifier = Modifier.size(22.dp)
-                    )
-                },
-                text = { Text("重命名标题") },
+            OnlyChatMenuItem(
+                leadingIconRes = R.drawable.ic_edit,
+                text = "重命名标题",
                 onClick = {
                     menuExpanded = false
                     haptics.tick()
                     onRename()
                 }
             )
-            DropdownMenuItem(
-                leadingIcon = {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_auto_awesome),
-                        contentDescription = null,
-                        modifier = Modifier.size(22.dp)
-                    )
-                },
-                text = { Text("重新生成标题") },
+            OnlyChatMenuItem(
+                leadingIconRes = R.drawable.ic_auto_awesome,
+                text = "重新生成标题",
                 onClick = {
                     menuExpanded = false
                     haptics.tick()
                     onRegenerateTitle()
                 }
             )
-            DropdownMenuItem(
-                leadingIcon = {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_folder_open),
-                        contentDescription = null,
-                        modifier = Modifier.size(22.dp)
-                    )
-                },
-                text = { Text("转移 / 复制到角色") },
+            OnlyChatMenuItem(
+                leadingIconRes = R.drawable.ic_folder_open,
+                text = "转移 / 复制到角色",
                 onClick = {
                     menuExpanded = false
                     haptics.tick()
                     onMove()
                 }
             )
-            DropdownMenuItem(
-                leadingIcon = {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_delete),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(22.dp)
-                    )
-                },
-                text = { Text("删除", color = MaterialTheme.colorScheme.error) },
+            OnlyChatMenuItem(
+                leadingIconRes = R.drawable.ic_delete,
+                iconTint = MaterialTheme.colorScheme.error,
+                textColor = MaterialTheme.colorScheme.error,
+                text = "删除",
                 onClick = {
                     menuExpanded = false
                     haptics.reject()
